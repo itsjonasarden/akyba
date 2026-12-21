@@ -30,7 +30,7 @@ pub enum Shape {
     Learned { text: String, memory: bool, undone: bool },
     /// A reminder that was set, and what became of it; none while it waits and can be undone.
     Reminder { text: String, outcome: Option<&'static str> },
-    /// A job that was set, changed or stopped, and what became of that; none while it can be undone.
+    /// A job that was set, changed or stopped, or a level of its personality, and what became of that; none while it can be undone.
     Job { text: String, outcome: Option<&'static str> },
 }
 
@@ -87,7 +87,7 @@ pub fn shape(message: &Message) -> Shape {
             Shape::Learned { text: text.clone(), memory: *memory, undone: message.state == Some(CardState::Undone) }
         }
         Card::Reminder { text, .. } => Shape::Reminder { text: text.clone(), outcome: message.state.map(outcome) },
-        Card::Job { text, .. } => {
+        Card::Job { text, .. } | Card::Personality { text, .. } => {
             let outcome = |state| if state == CardState::Dropped { "Changed since" } else { outcome(state) };
             Shape::Job { text: text.clone(), outcome: message.state.map(outcome) }
         }

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::home::{append_line, read_lines};
+use super::personality::Level;
 
 /// Who said a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +81,8 @@ pub enum Card {
     Reminder { reminder: String, text: String },
     /// A job that was set, changed or stopped, in Akyba's words; Undo puts it back as it was.
     Job { change: u64, text: String },
+    /// Its personality was set to another level, as the person asked; Undo sets it back.
+    Personality { before: Level, after: Level, text: String },
     /// A job needs a server that's off: only the person switches it on, here or in Connections.
     Connect { server: String, name: String },
 }

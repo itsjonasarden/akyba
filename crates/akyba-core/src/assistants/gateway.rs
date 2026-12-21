@@ -128,6 +128,14 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
             }, "required": ["id", "quote"]},
         }));
         tools.push(json!({
+            "name": tool_name(OWN, "set_level"),
+            "description": "Show more or less of your character, as the person just asked (\"be less dramatic\", \"you can joke more\"). Anything else about how you write (\"be shorter\", \"write to me in Czech\") is a rule of kind style: use akyba__propose_rule.",
+            "inputSchema": {"type": "object", "properties": {
+                "level": {"type": "string", "enum": ["subtle", "balanced", "expressive"]},
+                "quote": {"type": "string", "description": "The person's words that ask for it, exactly."}
+            }, "required": ["level", "quote"]},
+        }));
+        tools.push(json!({
             "name": tool_name(OWN, "propose_rule"),
             "description": "Propose a rule the person just asked for, about what to tell them or how to write. Quote their words exactly.",
             "inputSchema": {"type": "object", "properties": {
@@ -221,6 +229,7 @@ pub enum Own {
     SetJob(Box<jobs::Wanted>),
     ListJobs,
     StopJob { id: String, quote: String },
+    SetLevel { level: String, quote: String },
 }
 
 /// What becomes of one call.
@@ -324,13 +333,16 @@ fn own(tool: &str, arguments: Value, servers: &[Found], leaves: &Leaves, context
         "stop_job" if context.said.is_some() => {
             Route::Own(Own::StopJob { id: string(&arguments, "id"), quote: string(&arguments, "quote") })
         }
+        "set_level" if context.said.is_some() => {
+            Route::Own(Own::SetLevel { level: string(&arguments, "level"), quote: string(&arguments, "quote") })
+        }
         "set_job" | "stop_job" => Route::Refuse(
             "Jobs are set, changed and stopped only in answer to the person's own message. Don't retry.".to_owned(),
         ),
         "set_reminder" | "cancel_reminder" => Route::Refuse(
             "Reminders are set and cancelled only in answer to the person's own message. Don't retry.".to_owned(),
         ),
-        "remember" | "propose_rule" => {
+        "remember" | "propose_rule" | "set_level" => {
             Route::Refuse("Nothing is learned in a run the person didn't start. Don't retry.".to_owned())
         }
         _ => Route::Refuse(format!("There's no tool {OWN}{SEPARATOR}{tool}.")),
@@ -434,6 +446,7 @@ mod tests {
                 "akyba__stop_job",
                 "akyba__set_reminder",
                 "akyba__cancel_reminder",
+                "akyba__set_level",
                 "akyba__propose_rule",
                 "akyba__remember",
                 "mail__list_messages",

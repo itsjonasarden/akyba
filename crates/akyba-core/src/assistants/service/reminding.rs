@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{Local, TimeZone as _};
 use serde_json::Value;
 
-use super::jobs::{jobs_in, note_run, note_version};
+use super::jobs::{note_run, note_version, stood};
 use super::{Card, CardState, Event, From, Message, Service, Thread};
 use crate::assistants::Assistant;
 use crate::assistants::engine::RunKind;
@@ -254,7 +254,7 @@ impl Service {
             let asked = context.said.as_ref().and_then(|said| {
                 Thread::at(&home.thread()).messages().into_iter().find(|message| message.id == said.message)
             });
-            let (before, mut reminders) = (jobs_in(home), Reminders::load(&home.reminders()));
+            let (before, mut reminders) = (stood(home), Reminders::load(&home.reminders()));
             let set = reminders.set(wanted, context.said.as_ref(), asked.map_or(now, |asked| asked.at), &at)?;
             // The line first: none is set without it.
             let card = Card::Reminder { reminder: set.id.clone(), text: set.line(now) };
@@ -266,7 +266,7 @@ impl Service {
                 return Err(error.to_string());
             }
             if let Some(by) = Self::made_by(context, &wanted.quote) {
-                note_version(home, (&home.load_instructions(), &before), by, now);
+                note_version(home, &before, by, now);
             }
             Ok::<_, String>((set, line.id))
         });
@@ -282,11 +282,11 @@ impl Service {
 
     /// The model cancels one, as the person asked.
     pub(super) fn cancel_asked(&self, assistant: &Assistant, context: &RunContext, (id, quote): (&str, &str), now: i64) -> Value {
-        let before = (self.instructions(&assistant.id), self.jobs(&assistant.id));
+        let before = self.with_files(&assistant.id, stood);
         let cancelled = check_quote(quote, context.said.as_ref())
             .and_then(|()| self.cancel_reminder(&assistant.id, id).map_err(|error| error.to_string()));
         if let (Ok(true), Some(by)) = (&cancelled, Self::made_by(context, quote)) {
-            self.with_files(&assistant.id, |home| note_version(home, (&before.0, &before.1), by, now));
+            self.with_files(&assistant.id, |home| note_version(home, &before, by, now));
         }
         match cancelled {
             Ok(true) => gateway::said("Cancelled.", false),

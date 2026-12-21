@@ -217,7 +217,7 @@ fn kind(message: &Message, thread: &[Message], read: bool) -> Option<Kind> {
         }
         _ if read => None,
         // They come with the answer to the words they're from, which says more.
-        Some(Card::Learned { .. } | Card::Reminder { .. } | Card::Job { .. }) => None,
+        Some(Card::Learned { .. } | Card::Reminder { .. } | Card::Job { .. } | Card::Personality { .. }) => None,
         Some(Card::Urgent { .. }) => Some(Kind::Urgent),
         _ if reminds() => Some(Kind::Urgent),
         _ if message.reply_to.is_some() => Some(Kind::Answer),

@@ -293,6 +293,13 @@ impl Jobs {
         if !matches!(job.when, When::Quiet { .. }) && !once {
             parts = parts.child(render_runs(shown, now));
         }
+        parts = parts.children(shown.asked.clone().map(|asked| {
+            div()
+                .text_scale(text::META)
+                .line_height(px(text::META.line_height))
+                .text_color(theme::color(color::INK_MUTED))
+                .child(asked)
+        }));
         let problem = self.problem.clone().map(|problem| chrome::problem(problem).text_scale(text::META));
         parts.children(problem).into_any_element()
     }

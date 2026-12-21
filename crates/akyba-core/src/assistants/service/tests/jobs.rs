@@ -9,7 +9,7 @@ fn fresh(agent: Agent) -> World {
     let mut world = world(agent);
     world.service.delete(&world.assistant.id).expect("deleted");
     let assistant = Assistant { servers: Vec::new(), ..world.assistant.clone() };
-    world.assistant = world.service.begin(assistant, 1000).expect("made");
+    world.assistant = world.service.begin(assistant, &Personality::default(), 1000).expect("made");
     world
 }
 

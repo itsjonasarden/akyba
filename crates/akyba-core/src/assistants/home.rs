@@ -111,6 +111,12 @@ impl Home {
         self.dir.join("job-runs.json")
     }
 
+    /// How it talks, as the person chose ([`super::personality`]).
+    #[must_use]
+    pub fn personality(&self) -> PathBuf {
+        self.dir.join("personality.json")
+    }
+
     /// What it was told it does, and its jobs, as they were ([`super::versions`]).
     #[must_use]
     pub fn versions(&self) -> PathBuf {

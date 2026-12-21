@@ -32,6 +32,7 @@ use akyba_core::assistants::engine::Usage;
 use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::on_screen::{Said, quiet_now, said};
+use akyba_core::assistants::personality::Personality;
 use akyba_core::assistants::reach::{Look, Places, Reach};
 use akyba_core::assistants::runner::{self, LoginPath};
 use akyba_core::assistants::service::{Act, Connection as Connected, Event, Listed, Row, Service, Setup};
@@ -388,11 +389,12 @@ pub fn pause(id: &str, on: bool, done: impl FnOnce(Result<(), String>, &mut App)
 pub fn begin(
     assistant: Assistant,
     words: String,
+    talks: Personality,
     done: impl FnOnce(Result<Assistant, String>, &mut App) + 'static,
     cx: &mut App,
 ) {
     changing(
-        move |service| service.begin(assistant, now()),
+        move |service| service.begin(assistant, &talks, now()),
         move |made, cx| {
             if let Ok(made) = &made {
                 rewrite(&made.id, &words, |_, _| {}, cx);
@@ -442,11 +444,42 @@ pub fn delete(id: &str, cx: &mut App) {
     .detach();
 }
 
-/// An assistant's instructions, read off the main thread.
-pub fn instructions(id: &str, cx: &App) -> Task<String> {
-    let Some(service) = service(cx) else { return Task::ready(String::new()) };
+/// What an assistant was told it does and how it talks, read off the main thread.
+pub fn told(id: &str, cx: &App) -> Task<(String, Personality)> {
+    let Some(service) = service(cx) else { return Task::ready(<_>::default()) };
     let id = id.to_owned();
-    cx.background_spawn(async move { service.instructions(&id) })
+    cx.background_spawn(async move { (service.instructions(&id), service.personality(&id)) })
+}
+
+/// Chooses how an assistant talks; `done` hears why when it couldn't be kept.
+pub fn talk_as(
+    id: &str,
+    chosen: Personality,
+    done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let id = id.to_owned();
+    changing(move |service| service.set_personality(&id, &chosen, now()), done, cx);
+}
+
+/// What could be asked of `assistant`, one not made yet too, read off the main thread.
+pub fn examples(assistant: Assistant, cx: &App) -> Task<Vec<&'static str>> {
+    let Some(service) = service(cx) else { return Task::ready(Vec::new()) };
+    cx.background_spawn(async move { service.examples(&assistant) })
+}
+
+/// What's typed in an assistant's settings and not saved, by the assistant (a new one is "") and the box. It
+/// outlives the window: closing it loses nothing.
+#[derive(Default)]
+pub struct Unsaved(pub HashMap<(String, Words), String>);
+
+impl Global for Unsaved {}
+
+/// A box of an assistant's settings that waits for Save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Words {
+    Does,
+    Talks,
 }
 
 /// The person writes to an assistant: their message goes in its thread, and its answer follows,
@@ -551,6 +584,8 @@ pub struct ShownJob {
     pub runs: Vec<Ran>,
     /// What it's called of the server it waits for, and its key.
     pub waits_for: Option<(String, String)>,
+    /// Since when, for one asked for in the conversation, in words.
+    pub asked: Option<String>,
 }
 
 /// Everything an assistant does on its own, read off the main thread.
@@ -561,6 +596,7 @@ pub fn jobs(id: &str, cx: &App) -> Task<Vec<ShownJob>> {
         let Some(assistant) = service.get(&id) else { return Vec::new() };
         let shown = service.jobs(&id).into_iter().map(|job| ShownJob {
             runs: service.job_runs(&id, &job.id),
+            asked: service.asked_words(&id, &job),
             waits_for: job.waits_for(&assistant).map(|need| (need.name.clone(), need.key.clone())),
             job,
         });

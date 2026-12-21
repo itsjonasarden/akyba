@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::home::{read_json, write_json};
 use super::jobs::{DIGEST, Job, QUIET, STATUS, When, mid_sentence};
+use super::personality::{Level, Personality};
 use super::reminders::short;
 
 /// How many are kept.
@@ -35,6 +36,22 @@ pub enum By {
     Restore { to: u64, at: i64 },
 }
 
+/// What an assistant was told and does, as it stands at a moment.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Stood {
+    pub text: String,
+    pub personality: Personality,
+    pub jobs: Vec<Job>,
+}
+
+impl Stood {
+    /// Whether nothing was asked of it yet.
+    #[must_use]
+    pub fn is_blank(&self) -> bool {
+        self.text.trim().is_empty() && self.jobs.is_empty() && self.personality == Personality::default()
+    }
+}
+
 /// One version.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Version {
@@ -43,11 +60,20 @@ pub struct Version {
     /// Unix seconds.
     pub at: i64,
     pub text: String,
+    /// The level and the person's own text, never a persona's words: those are always today's.
+    #[serde(default)]
+    pub personality: Personality,
     /// Every job but one-time reminders, which come and go by themselves.
     pub jobs: Vec<Job>,
     pub by: By,
     /// What changed from the one before, on a line.
     pub changed: String,
+}
+
+impl Version {
+    fn is(&self, stood: &Stood) -> bool {
+        self.text == stood.text && self.personality == stood.personality && self.jobs == stood.jobs
+    }
 }
 
 /// An assistant's versions, oldest first.
@@ -92,13 +118,16 @@ impl Versions {
         self.kept.iter().find(|version| version.number == number)
     }
 
-    /// Keeps the text and jobs as they are at `now`; whether anything had changed. `ran` is when the
+    /// Keeps what `stood` at `now`; whether anything had changed. `ran` is when the
     /// assistant last ran: a change by hand soon after another, with no run between them, is the same
     /// edit, as are two that one message asked for.
-    pub fn note(&mut self, text: &str, jobs: &[Job], by: By, ran: i64, now: i64) -> bool {
-        let jobs = lasting(jobs);
-        let text = text.trim();
-        if self.kept.last().is_some_and(|last| last.text == text && last.jobs == jobs) {
+    pub fn note(&mut self, stood: &Stood, by: By, ran: i64, now: i64) -> bool {
+        let stood = Stood {
+            text: stood.text.trim().to_owned(),
+            personality: stood.personality.clone(),
+            jobs: lasting(&stood.jobs),
+        };
+        if self.kept.last().is_some_and(|last| last.is(&stood)) {
             return false;
         }
         let same = self.kept.last().is_some_and(|last| match (&last.by, &by) {
@@ -110,12 +139,13 @@ impl Versions {
         let replaced = if same { self.kept.pop() } else { None };
         let (number, by) = replaced.map_or((number, by), |last| (last.number, last.by));
         let before = self.kept.last();
-        if before.is_some_and(|before| before.text == text && before.jobs == jobs) {
+        if before.is_some_and(|before| before.is(&stood)) {
             // The edit was taken back before anything ran.
             return true;
         }
-        let changed = before.map_or_else(|| "The first one".to_owned(), |before| what_changed(before, text, &jobs));
-        self.kept.push(Version { number, at: now, text: text.to_owned(), jobs, by, changed });
+        let changed = before.map_or_else(|| "The first one".to_owned(), |before| what_changed(before, &stood));
+        let Stood { text, personality, jobs } = stood;
+        self.kept.push(Version { number, at: now, text, personality, jobs, by, changed });
         let past = self.kept.len().saturating_sub(MOST);
         self.kept.drain(..past);
         true
@@ -178,7 +208,8 @@ fn moved(before: &Job, after: &Job) -> String {
 }
 
 /// What changed from `before`, on a line, without a model: the first change, and how many more.
-fn what_changed(before: &Version, text: &str, jobs: &[Job]) -> String {
+fn what_changed(before: &Version, stood: &Stood) -> String {
+    let jobs = &stood.jobs;
     let mut changes = Vec::new();
     for job in jobs {
         let Some(was) = before.jobs.iter().find(|was| was.id == job.id) else {
@@ -203,7 +234,17 @@ fn what_changed(before: &Version, text: &str, jobs: &[Job]) -> String {
     for was in before.jobs.iter().filter(|was| !jobs.iter().any(|job| job.id == was.id)) {
         changes.push(format!("{} stopped", name(was)));
     }
-    if changes.is_empty() && before.text != text {
+    let (was, is) = (&before.personality, &stood.personality);
+    if was.level != is.level {
+        changes.push(format!("Personality set to {}", is.level.name()));
+    } else if was.own != is.own {
+        changes.push(if is.level == Level::Own {
+            "How it talks reworded".to_owned()
+        } else {
+            "Your words for how it talks changed".to_owned()
+        });
+    }
+    if before.text != stood.text && changes.is_empty() {
         return "Other words, the same jobs".to_owned();
     }
     match changes.len() {
@@ -234,6 +275,10 @@ mod tests {
         }
     }
 
+    fn stood(text: &str, jobs: &[Job]) -> Stood {
+        Stood { text: text.into(), jobs: jobs.to_vec(), ..Stood::default() }
+    }
+
     fn lines(versions: &Versions) -> Vec<&str> {
         versions.kept.iter().map(|version| version.changed.as_str()).collect()
     }
@@ -244,7 +289,7 @@ mod tests {
         let mut now = 0;
         let mut note = |jobs: &[Job], text: &str| {
             now += 1000;
-            versions.note(text, jobs, By::Hand, now, now)
+            versions.note(&stood(text, jobs), By::Hand, now, now)
         };
         let digest = |at: &str| Job { when: When::Digest(Schedule::daily(at)), ..job(DIGEST, "what came in", at) };
         let quiet = |from: &str| Job {
@@ -274,25 +319,45 @@ mod tests {
     }
 
     #[test]
+    fn a_version_says_how_it_talked_in_the_persons_choice_and_never_the_built_in_words() {
+        let mut versions = Versions::default();
+        for (level, own, now) in [
+            (Level::Balanced, "", 0),
+            (Level::Subtle, "", 1000),
+            (Level::Own, "Like a ship's log.", 2000),
+            (Level::Own, "Like a captain's log.", 3000),
+        ] {
+            let personality = Personality { level, own: own.into() };
+            assert!(versions.note(&Stood { personality, ..Stood::default() }, By::Hand, i64::MAX, now));
+        }
+        assert_eq!(
+            lines(&versions),
+            ["The first one", "Personality set to Subtle", "Personality set to My own", "How it talks reworded"]
+        );
+        let kept = serde_json::to_string(&versions.kept).expect("JSON");
+        assert!(crate::assistants::persona::PERSONAS.iter().all(|persona| !kept.contains(persona.character)));
+    }
+
+    #[test]
     fn edits_by_hand_close_together_are_one_unless_something_ran_between() {
         let mut versions = Versions::default();
         let list = |at: &str| [job("j1", "my list", at)];
-        versions.note("", &list("08:00"), By::Hand, 0, 1000);
-        versions.note("", &list("08:30"), By::Hand, 900, 1060);
-        versions.note("", &list("09:00"), By::Hand, 900, 1120);
+        versions.note(&stood("", &list("08:00")), By::Hand, 0, 1000);
+        versions.note(&stood("", &list("08:30")), By::Hand, 900, 1060);
+        versions.note(&stood("", &list("09:00")), By::Hand, 900, 1120);
         assert_eq!((versions.kept.len(), versions.kept[0].at), (1, 1120));
-        versions.note("", &list("09:30"), By::Hand, 1130, 1140);
+        versions.note(&stood("", &list("09:30")), By::Hand, 1130, 1140);
         assert_eq!(versions.kept.len(), 2, "it ran between");
-        versions.note("", &list("10:00"), By::Hand, 1130, 1140 + ONE_EDIT + 1);
+        versions.note(&stood("", &list("10:00")), By::Hand, 1130, 1140 + ONE_EDIT + 1);
         assert_eq!(versions.kept.len(), 3, "too long after");
         let chat = |message| By::Chat { quote: "make it eleven".into(), message };
-        versions.note("", &list("11:00"), chat(5), 1130, 1141 + ONE_EDIT);
-        versions.note("", &list("12:00"), chat(5), 1130, 1142 + ONE_EDIT);
-        versions.note("", &list("13:00"), chat(7), 1130, 1143 + ONE_EDIT);
+        versions.note(&stood("", &list("11:00")), chat(5), 1130, 1141 + ONE_EDIT);
+        versions.note(&stood("", &list("12:00")), chat(5), 1130, 1142 + ONE_EDIT);
+        versions.note(&stood("", &list("13:00")), chat(7), 1130, 1143 + ONE_EDIT);
         assert_eq!(versions.kept.len(), 5, "one for each message");
         // Taken back before anything ran, an edit leaves nothing.
-        versions.note("", &list("14:00"), By::Hand, 1130, 2000);
-        versions.note("", &list("13:00"), By::Hand, 1130, 2010);
+        versions.note(&stood("", &list("14:00")), By::Hand, 1130, 2000);
+        versions.note(&stood("", &list("13:00")), By::Hand, 1130, 2010);
         assert_eq!(versions.kept.len(), 5);
     }
 
@@ -302,7 +367,7 @@ mod tests {
         let path = dir.path().join("versions.json");
         let mut versions = Versions::default();
         for number in 0..105 {
-            versions.note(&format!("text {number}"), &[], By::Hand, i64::MAX, number);
+            versions.note(&stood(&format!("text {number}"), &[]), By::Hand, i64::MAX, number);
         }
         assert_eq!((versions.kept.len(), versions.kept[0].number), (MOST, 6), "the oldest go first");
         versions.save(&path).expect("saved");
@@ -317,7 +382,7 @@ mod tests {
         std::fs::write(&path, "{ torn").expect("written");
         let mut versions = Versions::load(&path);
         assert_eq!(versions.kept, []);
-        versions.note("text", &[], By::Hand, 0, 1);
+        versions.note(&stood("text", &[]), By::Hand, 0, 1);
         versions.save(&path).expect("saved");
         assert_eq!(Versions::load(&path).kept.len(), 1);
         assert_eq!(std::fs::read_to_string(dir.path().join("versions.unreadable.json")).ok().as_deref(), Some("{ torn"));

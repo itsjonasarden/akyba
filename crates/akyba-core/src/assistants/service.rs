@@ -30,6 +30,7 @@ use super::items::{self, Item};
 use super::learning::{self, Change, Fact, Rule, Said};
 use super::log::{self, Record};
 use super::mcp;
+use super::personality::{self, Personality};
 use super::policy::{self, ActionKind, ActionState, Known, Leaves, Policy, ToolPolicy, ToolRow};
 use super::reach::{self, Look, Told, Upstream, Who};
 use super::job_runs::Came;
@@ -353,9 +354,15 @@ fn watchable(
     }
 }
 
-/// What a run of `assistant` is told before its prompt: who it is, its rules and what it remembers.
-fn frame_of(home: &Home, assistant: &Assistant, can_learn: bool, now: i64) -> String {
+/// What a run of `assistant` is told before its prompt: who it is, its rules, what it remembers, and in a
+/// turn how it talks. Triage hears nothing of that: its verdicts are the same whoever they're for.
+fn frame_of(home: &Home, assistant: &Assistant, kind: RunKind, can_learn: bool, now: i64) -> String {
     let local = Local.timestamp_opt(now, 0).single();
+    let talks = kind.is_turn().then(|| {
+        let openings = personality::openings(&Thread::at(&home.thread()).page(None, 40).0);
+        let chosen = Personality::load(&home.personality());
+        personality::words(persona::find(&assistant.persona), &assistant.name, &chosen, &openings)
+    });
     frame::frame(&Parts {
         name: &assistant.name,
         instructions: &home.load_instructions(),
@@ -364,6 +371,7 @@ fn frame_of(home: &Home, assistant: &Assistant, can_learn: bool, now: i64) -> St
         jobs: &super::jobs::listed(&jobs::jobs_in(home), assistant, now),
         now: &local.map(|at| at.format("%a %-d %b %Y %H:%M").to_string()).unwrap_or_default(),
         can_learn,
+        talks: talks.as_deref(),
     })
 }
 
@@ -1133,7 +1141,7 @@ impl Service {
             self.works(assistant, kind, false);
             return RunResult { error: Some(why), ..RunResult::default() };
         }
-        let frame_text = frame_of(&home, assistant, said.is_some(), now);
+        let frame_text = frame_of(&home, assistant, kind, said.is_some(), now);
         let agent = assistant.engine.agent;
         let model =
             if kind.is_turn() { assistant.engine.model.as_deref() } else { assistant.engine.triage_model.as_deref() };
@@ -1444,6 +1452,7 @@ impl Service {
             Own::SetJob(wanted) => self.set_job(assistant, context, &wanted, now),
             Own::ListJobs => self.list_jobs(assistant, now),
             Own::StopJob { id, quote } => self.stop_asked(assistant, context, (&id, &quote), now),
+            Own::SetLevel { level, quote } => self.set_level(assistant, context, (&level, &quote), now),
             Own::Post { text } => {
                 let said = self.with_files(&assistant.id, |home| {
                     Thread::at(&home.thread()).say(From::Assistant, &text, None, None, now).ok()
@@ -1542,6 +1551,7 @@ impl Service {
                 Err(error) => Err(error.to_string()),
             },
             (Card::Job { change, .. }, Act::Undo) => self.undo_job(id, card, change, now),
+            (Card::Personality { before, after, .. }, Act::Undo) => self.undo_level(id, card, (before, after), now),
             (Card::Connect { server, .. }, Act::Allow | Act::Deny) => {
                 self.connect(id, card, &server, act == Act::Allow, now)
             }
@@ -2270,6 +2280,7 @@ done
     /// In Akyba Test an assistant runs on the released app's own account folder, and Akyba leaves
     /// nothing in it: Codex is told of the gateway in its command, first turn and resumed.
     mod jobs;
+    mod personality;
 
     #[test]
     fn a_borrowed_account_is_run_on_where_it_is_and_nothing_is_written_in_it_on_every_agent() {

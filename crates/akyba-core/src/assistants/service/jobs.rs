@@ -15,11 +15,12 @@ use crate::assistants::items;
 use crate::assistants::job_runs::{Came, Ran, Runs, SHOWN};
 use crate::assistants::jobs::{self, Around, Job, Kept, MOST, Missing, Need, Origin, Wanted, When};
 use crate::assistants::learning::{Said, check_quote};
+use crate::assistants::personality::{Level, Personality};
 use crate::assistants::reach::Look;
 use crate::assistants::reminders::{Reminders, short};
 use crate::assistants::servers::State;
-use crate::assistants::versions::{By, Version, Versions};
-use crate::assistants::{Assistant, frame, home, log, new_id, watch};
+use crate::assistants::versions::{By, Stood, Version, Versions};
+use crate::assistants::{Assistant, examples, frame, home, log, new_id, watch};
 
 /// An assistant's jobs, as they're changed together.
 struct Change<'a> {
@@ -89,18 +90,26 @@ fn text_of(error: &std::io::Error) -> String {
 
 /// Keeps the text and jobs as they are now as a version, and those from before it when the history
 /// only begins. `before` is as they were.
-pub(super) fn note_version(home: &Home, before: (&str, &[Job]), by: By, now: i64) {
+pub(super) fn note_version(home: &Home, before: &Stood, by: By, now: i64) {
     let Some(assistant) = home.load() else { return };
     let mut versions = Versions::load(&home.versions());
     let mut changed = false;
-    if versions.kept.is_empty() && !(before.0.trim().is_empty() && before.1.is_empty()) {
-        changed = versions.note(before.0, before.1, By::Start, 0, assistant.created.min(now));
+    if versions.kept.is_empty() && !before.is_blank() {
+        changed = versions.note(before, By::Start, 0, assistant.created.min(now));
     }
-    let jobs = Kept::load(&home.jobs()).jobs(&assistant, &Reminders::load(&home.reminders()));
-    changed |= versions.note(&home.load_instructions(), &jobs, by, log::last(&home.runs()), now);
+    changed |= versions.note(&stood(home), by, log::last(&home.runs()), now);
     if changed {
         // Only a history: the change itself stands.
         let _ = versions.save(&home.versions());
+    }
+}
+
+/// What it's told and does, as it stands now.
+pub(super) fn stood(home: &Home) -> Stood {
+    Stood {
+        text: home.load_instructions(),
+        personality: Personality::load(&home.personality()),
+        jobs: jobs_in(home),
     }
 }
 
@@ -132,6 +141,28 @@ impl Service {
             runs.truncate(SHOWN);
         }
         runs
+    }
+
+    /// Since when an assistant does a job asked for in the conversation, in words; none for the others.
+    #[must_use]
+    pub fn asked_words(&self, id: &str, job: &Job) -> Option<String> {
+        if job.from != Origin::Chat {
+            return None;
+        }
+        let versions = Versions::load(&self.home(id).versions()).kept;
+        // From the change that asked for it as it is now; the history may not go back that far.
+        let asks = |version: &&Version| version.jobs.iter().any(|kept| kept.id == job.id && kept.why == job.why);
+        let first = versions.iter().rev().take_while(asks).last().filter(|first| matches!(first.by, By::Chat { .. }));
+        let day = first.and_then(|first| Local.timestamp_opt(first.at, 0).single());
+        let day = day.map(|day| day.format(", %-d %b").to_string()).unwrap_or_default();
+        Some(format!("You asked for this in the chat{day}"))
+    }
+
+    /// What could be asked of an assistant, one not made yet too, by what its agent is signed in to. Blocks
+    /// while the agent is asked, when it never was.
+    #[must_use]
+    pub fn examples(&self, assistant: &Assistant) -> Vec<&'static str> {
+        examples::of(&self.look(assistant, Look::Known).unwrap_or_default())
     }
 
     /// Has the jobs go on whose pause has ended.
@@ -187,7 +218,7 @@ impl Service {
             }
             let _ = write_json(&home.clock(), &clock);
             if let Some(by) = by {
-                note_version(home, (&home.load_instructions(), &before), by, now);
+                note_version(home, &Stood { jobs: before, ..stood(home) }, by, now);
             }
             Ok::<_, String>(done)
         })?;
@@ -197,10 +228,10 @@ impl Service {
 
     /// Runs `change`, which changes an assistant's settings by hand, and notes what became of its jobs.
     pub(super) fn noting<T>(home: &Home, now: i64, change: impl FnOnce() -> T) -> T {
-        let (text, before) = (home.load_instructions(), jobs_in(home));
+        let before = stood(home);
         let done = change();
-        if jobs_in(home) != before || home.load_instructions() != text {
-            note_version(home, (&text, &before), By::Hand, now);
+        if stood(home) != before {
+            note_version(home, &before, By::Hand, now);
         }
         done
     }
@@ -210,7 +241,8 @@ impl Service {
     ///
     /// # Errors
     /// Why it can't be, in words for the person.
-    pub fn begin(&self, mut assistant: Assistant, now: i64) -> Result<Assistant, String> {
+    pub fn begin(&self, mut assistant: Assistant, talks: &Personality, now: i64) -> Result<Assistant, String> {
+        let talks = talks.checked()?;
         assistant.notify.status = None;
         assistant.notify.quiet_hours = None;
         if let Some(problem) = assistant.problem() {
@@ -220,7 +252,10 @@ impl Service {
         assistant.id = new_id(&taken, now);
         assistant.created = now;
         let made = home::create(&self.setup.root, &assistant, "").map_err(|error| text_of(&error))?;
-        Kept::nothing_yet().save(&made.jobs()).map_err(|error| text_of(&error))?;
+        Kept::nothing_yet()
+            .save(&made.jobs())
+            .and_then(|()| talks.save(&made.personality()))
+            .map_err(|error| text_of(&error))?;
         self.changed(&assistant.id);
         Ok(assistant)
     }
@@ -240,10 +275,10 @@ impl Service {
             return Ok(None);
         }
         if text.is_empty() {
-            let (was, before) = (self.instructions(id), self.jobs(id));
+            let before = self.with_files(id, stood);
             self.set_instructions(id, text).map_err(|error| text_of(&error))?;
             self.stop_left_out(id, now);
-            self.with_files(id, |home| note_version(home, (&was, &before), By::Hand, now));
+            self.with_files(id, |home| note_version(home, &before, By::Hand, now));
             return Ok(None);
         }
         // Said first: one on its way to another Mac isn't changed here.
@@ -251,10 +286,10 @@ impl Service {
         self.with_files(id, |home| {
             // What it was before is the history's first, when there's none yet.
             let mut versions = Versions::load(&home.versions());
-            let (was, jobs) = (home.load_instructions(), jobs_in(home));
-            if versions.kept.is_empty() && !(was.trim().is_empty() && jobs.is_empty()) {
+            let was = stood(home);
+            if versions.kept.is_empty() && !was.is_blank() {
                 let made = home.load().map_or(now, |assistant| assistant.created.min(now));
-                versions.note(&was, &jobs, By::Start, 0, made);
+                versions.note(&was, By::Start, 0, made);
                 let _ = versions.save(&home.versions());
             }
             home.save_instructions(text)
@@ -283,7 +318,7 @@ impl Service {
         }
         self.with_files(id, |home| {
             if home.settings().exists() {
-                note_version(home, ("", &[]), By::Hand, chrono::Utc::now().timestamp().max(now));
+                note_version(home, &Stood::default(), By::Hand, chrono::Utc::now().timestamp().max(now));
             }
         });
         self.post_answer(&assistant, &result, None, Some(message.id), now);
@@ -560,9 +595,9 @@ impl Service {
     pub fn stop_job(&self, id: &str, job: &str, now: i64) -> Result<bool, String> {
         if self.jobs(id).iter().any(|known| known.id == job && matches!(known.when, When::Reminder(_))) {
             // Its line in the conversation says so too.
-            let (text, before) = (self.instructions(id), self.jobs(id));
+            let before = self.with_files(id, stood);
             let stopped = self.cancel_reminder(id, job).map_err(|error| text_of(&error))?;
-            self.with_files(id, |home| note_version(home, (&text, &before), By::Hand, now));
+            self.with_files(id, |home| note_version(home, &before, By::Hand, now));
             return Ok(stopped);
         }
         self.change_jobs(id, Some(By::Hand), now, |_, change| {
@@ -572,7 +607,85 @@ impl Service {
         })
     }
 
-    /// What it was told it does and its jobs, as they were, newest first.
+    /// How an assistant talks, as the person chose.
+    #[must_use]
+    pub fn personality(&self, id: &str) -> Personality {
+        Personality::load(&self.home(id).personality())
+    }
+
+    /// The person chooses how an assistant talks.
+    ///
+    /// # Errors
+    /// Why it can't be, in words.
+    pub fn set_personality(&self, id: &str, chosen: &Personality, now: i64) -> Result<(), String> {
+        let chosen = chosen.checked()?;
+        self.with_files(id, |home| {
+            if !home.settings().exists() {
+                return Err("There's no such assistant.".to_owned());
+            }
+            Self::noting(home, now, || chosen.save(&home.personality())).map_err(|error| text_of(&error))
+        })?;
+        self.changed(id);
+        Ok(())
+    }
+
+    /// The model shows more or less of its character, as the person asked in the conversation.
+    pub(super) fn set_level(&self, assistant: &Assistant, context: &RunContext, (level, quote): (&str, &str), now: i64) -> Value {
+        match self.try_set_level(&assistant.id, context, level, quote, now) {
+            Ok(message) => {
+                self.changed(&assistant.id);
+                self.emit(Event::Said { assistant: assistant.id.clone(), message });
+                gateway::said("Changed, and the conversation says so. Talk that way from now on.", false)
+            }
+            Err(why) => gateway::said(&why, true),
+        }
+    }
+
+    fn try_set_level(&self, id: &str, context: &RunContext, level: &str, quote: &str, now: i64) -> Result<u64, String> {
+        check_quote(quote, context.said.as_ref())?;
+        let as_rule = "Keep what they ask as a rule with akyba__propose_rule, of kind style.";
+        let after = Level::named(level).ok_or("A level is subtle, balanced or expressive.")?;
+        self.with_files(id, |home| {
+            let before = stood(home);
+            let was = before.personality.level;
+            if was == Level::Own {
+                return Err(format!("They say themselves how you talk: there's no level. {as_rule}"));
+            }
+            if was == after {
+                return Err(format!("You're at that level already. {as_rule}"));
+            }
+            let thread = Thread::at(&home.thread());
+            for message in thread.messages() {
+                if matches!(message.card, Some(Card::Personality { .. })) && message.state.is_none() {
+                    let _ = thread.mark(message.id, CardState::Dropped, now);
+                }
+            }
+            let text = format!("Personality set to {}", after.name());
+            let card = Card::Personality { before: was, after, text: text.clone() };
+            // The line first: nothing changes without it.
+            let line = thread.say(From::Akyba, &text, Some(card), None, now).map_err(|error| text_of(&error))?;
+            let chosen = Personality { level: after, ..before.personality.clone() };
+            if let Err(error) = chosen.save(&home.personality()) {
+                let _ = thread.mark(line.id, CardState::Failed, now);
+                return Err(text_of(&error));
+            }
+            note_version(home, &before, Self::made_by(context, quote).unwrap_or(By::Hand), now);
+            Ok(line.id)
+        })
+    }
+
+    /// The person undoes a level the assistant set, unless it was changed since.
+    pub(super) fn undo_level(&self, id: &str, card: u64, (before, after): (Level, Level), now: i64) -> Result<(), String> {
+        let chosen = self.personality(id);
+        if chosen.level != after {
+            return Err("Its personality was changed since.".to_owned());
+        }
+        self.set_personality(id, &Personality { level: before, ..chosen }, now)?;
+        self.with_files(id, |home| Thread::at(&home.thread()).mark(card, CardState::Undone, now))
+            .map_err(|error| text_of(&error))
+    }
+
+    /// What it was told and its jobs, as they were, newest first.
     #[must_use]
     pub fn versions(&self, id: &str) -> Vec<Version> {
         let mut versions = Versions::load(&self.home(id).versions()).kept;
@@ -604,9 +717,11 @@ impl Service {
                 change.put(job, now);
             }
             change.assistant.problem().map_or(Ok(()), Err)?;
-            home.save_instructions(&version.text).map_err(|error| text_of(&error))
+            home.save_instructions(&version.text)
+                .and_then(|()| version.personality.save(&home.personality()))
+                .map_err(|error| text_of(&error))
         })?;
-        self.with_files(id, |home| note_version(home, ("", &[]), by, now));
+        self.with_files(id, |home| note_version(home, &Stood::default(), by, now));
         let Some(assistant) = self.get(id) else { return Ok(()) };
         let at = Local.timestamp_opt(version.at, 0).single();
         let at = at.map(|at| at.format("%-d %b %Y at %H:%M").to_string()).unwrap_or_default();
@@ -663,7 +778,7 @@ impl Service {
         let result = self.turn(assistant, RunKind::Chat, &prompt, Some(&said), now);
         if job.from == Origin::Text {
             // In the conversation's own, each change was noted as it was made.
-            self.with_files(&assistant.id, |home| note_version(home, ("", &[]), By::Hand, now));
+            self.with_files(&assistant.id, |home| note_version(home, &Stood::default(), By::Hand, now));
         }
         self.post_answer(assistant, &result, None, None, now);
         self.changed(&assistant.id);

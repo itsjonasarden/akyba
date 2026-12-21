@@ -12,6 +12,7 @@ use akyba_core::agents::Agent;
 use akyba_core::agents::models;
 use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::persona::{self, Mood};
+use akyba_core::assistants::personality::{Level, Personality};
 use akyba_core::assistants::service::Row;
 use akyba_core::assistants::{Assistant, Engine};
 use akyba_design::{color, icon, space, text};
@@ -22,7 +23,7 @@ use gpui_kit::{
     actions, div, img, px,
 };
 
-use super::sprites;
+use super::{Unsaved, Words, sprites};
 use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
@@ -31,9 +32,7 @@ actions!(assistants, [PauseAssistant, ExportAssistant, DeleteAssistant]);
 
 /// How big a persona's portrait is on a line of the list, and in the persona picker.
 pub const LINE_PORTRAIT: f32 = 20.;
-const PICKER_PORTRAIT: f32 = 56.;
-/// How many personas stand side by side in the picker.
-const PICKER_COLUMNS: u16 = 6;
+const PICKER_PORTRAIT: f32 = 32.;
 
 /// What the right side shows.
 #[derive(Clone, PartialEq, Eq)]
@@ -55,13 +54,15 @@ enum Tab {
 /// The picked assistant's settings that aren't typed.
 #[derive(Clone)]
 struct Form {
+    level: Level,
     persona: String,
     engine: Engine,
 }
 
 impl Form {
     fn new(agent: Agent) -> Self {
-        Self { persona: persona::PERSONAS[0].key.to_owned(), engine: Engine { agent, ..Engine::default() } }
+        let persona = persona::PERSONAS[0].key.to_owned();
+        Self { level: Level::default(), persona, engine: Engine { agent, ..Engine::default() } }
     }
 }
 
@@ -71,11 +72,13 @@ pub struct AssistantsView {
     search: Entity<InputState>,
     name: Entity<InputState>,
     instructions: Entity<TextareaState>,
+    /// How it talks, in the person's own words.
+    own_talk: Entity<TextareaState>,
     form: Form,
-    /// What it does as it's kept, for each one read: other words in the field wait for Save.
-    kept_words: HashMap<String, String>,
-    /// Words typed and not saved, of those that aren't picked now.
-    unsaved: HashMap<String, String>,
+    /// What each box holds as it's kept, once it's read: other words in it wait for Save.
+    kept_words: HashMap<(String, Words), String>,
+    /// What a new one could be asked.
+    examples: Vec<&'static str>,
     /// More is unfolded: the models and where it runs.
     more: bool,
     /// Set while the fields are filled from a pick, so filling them isn't saved as an edit.
@@ -104,15 +107,24 @@ impl AssistantsView {
         let search = field(window, cx, "", "Search assistants");
         let name = field(window, cx, "", "e.g. Spool");
         let instructions = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(persona::PERSONAS[0].example).auto_grow(5, 14)
+            TextareaState::new(window, cx).placeholder("What, and when").auto_grow(4, 14)
         });
+        let own_talk =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("Left empty, it talks plainly").auto_grow(3, 14));
         let mut subscriptions = vec![cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.edited(cx);
             }
         })];
         // What it does waits for Save: each saved change is read by a model.
-        subscriptions.push(cx.subscribe(&instructions, |_, _, _: &InputEvent, cx| cx.notify()));
+        for field in [&instructions, &own_talk] {
+            subscriptions.push(cx.subscribe(field, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.set_aside_words(cx);
+                }
+                cx.notify();
+            }));
+        }
         subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
         // Once the assistants are read (or read again), the pick stays or moves to the first.
         subscriptions.push(cx.observe_global_in::<super::Shown>(window, Self::keep_pick));
@@ -130,8 +142,9 @@ impl AssistantsView {
             search,
             name,
             instructions,
+            own_talk,
             kept_words: HashMap::new(),
-            unsaved: HashMap::new(),
+            examples: Vec::new(),
             more: false,
             form: Form::new(crate::agents::agent_choice::current(cx)),
             filling: false,
@@ -235,33 +248,41 @@ impl AssistantsView {
             Some(Selected::Assistant(id)) => Self::assistant(id, cx),
             _ => None,
         };
-        self.set_aside_words(cx);
         self.more = false;
         self.detail_scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         self.filling = true;
         self.form = match &assistant {
             Some(assistant) => Form {
+                level: Level::default(),
                 persona: persona::find(&assistant.persona).key.to_owned(),
                 engine: assistant.engine.clone(),
             },
             None => Form::new(crate::agents::agent_choice::current(cx)),
         };
-        let example = persona::find(&self.form.persona).example;
-        self.instructions.update(cx, |field, cx| field.set_placeholder(example, window, cx));
         let name = assistant.as_ref().map_or_else(|| persona::PERSONAS[0].name.to_owned(), |a| a.name.clone());
         self.name.update(cx, |field, cx| field.set_value(name, window, cx));
-        self.instructions.update(cx, |field, cx| field.set_value("", window, cx));
+        if selected == Some(Selected::Draft) {
+            // What was typed for a new one is there again.
+            self.fill(Words::Does, "", String::new(), window, cx);
+            self.fill(Words::Talks, "", String::new(), window, cx);
+            self.instructions.update(cx, |field, cx| field.focus(window, cx));
+            self.read_examples(cx);
+        } else {
+            for field in [&self.instructions, &self.own_talk] {
+                field.update(cx, |field, cx| field.set_value("", window, cx));
+            }
+        }
         if let Some(assistant) = &assistant {
-            let reading = super::instructions(&assistant.id, cx);
+            let reading = super::told(&assistant.id, cx);
             let id = assistant.id.clone();
             cx.spawn_in(window, async move |this, cx| {
-                let words = reading.await;
+                let (does, talks) = reading.await;
                 let _ = this.update_in(cx, |this, window, cx| {
-                    let words = words.trim().to_owned();
-                    this.kept_words.insert(id.clone(), words.clone());
                     if this.selected == Some(Selected::Assistant(id.clone())) {
-                        let words = this.unsaved.remove(&id).unwrap_or(words);
-                        this.instructions.update(cx, |field, cx| field.set_value(words, window, cx));
+                        this.form.level = talks.level;
+                        this.fill(Words::Does, &id, does.trim().to_owned(), window, cx);
+                        this.fill(Words::Talks, &id, talks.own, window, cx);
+                        cx.notify();
                     }
                 });
             })
@@ -304,44 +325,109 @@ impl AssistantsView {
         }
     }
 
-    /// What the field has of what the picked one does, when that isn't what's kept.
-    fn changed_words(&self, cx: &App) -> Option<(String, String)> {
-        let Some(Selected::Assistant(id)) = &self.selected else { return None };
-        let words = self.instructions.read(cx).value().trim().to_owned();
-        self.kept_words.get(id).filter(|kept| **kept != words).map(|_| (id.clone(), words))
-    }
-
-    /// Keeps typed words that aren't saved for when their assistant is picked again.
-    fn set_aside_words(&mut self, cx: &App) {
-        if let Some((id, words)) = self.changed_words(cx) {
-            self.unsaved.insert(id, words);
+    fn field(&self, words: Words) -> &Entity<TextareaState> {
+        match words {
+            Words::Does => &self.instructions,
+            Words::Talks => &self.own_talk,
         }
     }
 
-    /// Saves what the picked one does: it takes that in, and says in the conversation what it will do.
-    fn save_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, words)) = self.changed_words(cx) else { return };
+    /// Fills a box of `id`'s with what's kept, or what was typed there and never saved.
+    fn fill(&mut self, words: Words, id: &str, kept: String, window: &mut Window, cx: &mut Context<Self>) {
+        let key = (id.to_owned(), words);
+        let typed = cx.default_global::<Unsaved>().0.get(&key).cloned();
+        let shown = typed.unwrap_or_else(|| kept.clone());
+        self.kept_words.insert(key, kept);
+        self.field(words).update(cx, |field, cx| field.set_value(shown, window, cx));
+    }
+
+    /// Whose boxes are shown: a new one's are "".
+    fn shown_id(&self) -> Option<String> {
+        match &self.selected {
+            Some(Selected::Assistant(id)) => Some(id.clone()),
+            Some(Selected::Draft) => Some(String::new()),
+            _ => None,
+        }
+    }
+
+    /// What a box has, when that isn't what's kept.
+    fn changed_words(&self, words: Words, cx: &App) -> Option<(String, String)> {
+        let id = self.shown_id()?;
+        let typed = self.field(words).read(cx).value().trim().to_owned();
+        let kept = self.kept_words.get(&(id.clone(), words))?;
+        (*kept != typed).then_some((id, typed))
+    }
+
+    /// Keeps what's typed and not saved, for when its assistant is shown again.
+    fn set_aside_words(&self, cx: &mut Context<Self>) {
+        let Some(id) = self.shown_id() else { return };
+        for words in [Words::Does, Words::Talks] {
+            let key = (id.clone(), words);
+            if !self.kept_words.contains_key(&key) {
+                continue;
+            }
+            let changed = self.changed_words(words, cx);
+            let unsaved = &mut cx.default_global::<Unsaved>().0;
+            match changed {
+                Some((_, typed)) => drop(unsaved.insert(key, typed)),
+                None => drop(unsaved.remove(&key)),
+            }
+        }
+    }
+
+    /// Saves a box. What the picked one does it takes in, and says in the conversation what it will do.
+    fn save_words(&mut self, which: Words, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, words)) = self.changed_words(which, cx) else { return };
         let view = cx.weak_entity();
-        let (saved, kept) = (id.clone(), words.clone());
-        super::rewrite(
-            &id,
-            &words,
-            move |outcome, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    match outcome {
-                        Ok(()) => drop(this.kept_words.insert(saved, kept)),
-                        Err(why) => this.problem = Some(why),
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-        if !words.is_empty() {
-            self.tab = Tab::Conversation;
-            self.show_tab(window, cx);
+        let (key, kept) = ((id.clone(), which), words.clone());
+        let saved = move |outcome: Result<(), String>, cx: &mut App| {
+            if outcome.is_ok() {
+                cx.default_global::<Unsaved>().0.remove(&key);
+            }
+            let _ = view.update(cx, |this, cx| {
+                match outcome {
+                    Ok(()) => drop(this.kept_words.insert(key, kept)),
+                    Err(why) => this.problem = Some(why),
+                }
+                cx.notify();
+            });
+        };
+        match which {
+            Words::Does => {
+                super::rewrite(&id, &words, saved, cx);
+                if !words.is_empty() {
+                    self.tab = Tab::Conversation;
+                    self.show_tab(window, cx);
+                }
+            }
+            Words::Talks => super::talk_as(&id, Personality { level: self.form.level, own: words }, saved, cx),
         }
         cx.notify();
+    }
+
+    /// Picks how much of its character it shows, or the person's own words; those stay with any level.
+    fn pick_level(&mut self, level: Level, cx: &mut Context<Self>) {
+        self.form.level = level;
+        cx.notify();
+        let Some(Selected::Assistant(id)) = self.selected.clone() else { return };
+        let own = self.kept_words.get(&(id.clone(), Words::Talks)).cloned().unwrap_or_default();
+        let told = Self::told(cx);
+        super::talk_as(&id, Personality { level, own }, told, cx);
+    }
+
+    /// Reads what a new one could be asked, by what the picked agent is signed in to.
+    fn read_examples(&self, cx: &mut Context<Self>) {
+        let mut asked = Assistant::new(String::new(), "", self.form.engine.agent, 0);
+        asked.engine = self.form.engine.clone();
+        let reading = super::examples(asked, cx);
+        cx.spawn(async move |this, cx| {
+            let examples = reading.await;
+            let _ = this.update(cx, |this, cx| {
+                this.examples = examples;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Hears how a change went.
@@ -377,11 +463,9 @@ impl AssistantsView {
         self.edited(cx);
     }
 
-    /// A persona was picked: a new one's name follows while it's still the last persona's, and the example
-    /// with it.
+    /// A persona was picked: a new one's name follows while it's still the last persona's.
     fn pick_persona(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let (before, after) = (persona::find(&self.form.persona), persona::find(key));
-        self.instructions.update(cx, |field, cx| field.set_placeholder(after.example, window, cx));
         if self.selected == Some(Selected::Draft) {
             self.filling = true;
             let name = self.name.read(cx).value().trim().to_owned();
@@ -410,16 +494,20 @@ impl AssistantsView {
             Assistant::new(String::new(), &name, self.form.engine.agent, crate::git::worktrees_view::now());
         assistant.persona.clone_from(&self.form.persona);
         assistant.engine = self.form.engine.clone();
+        let own = self.own_talk.read(cx).value().trim().to_owned();
+        let talks = Personality { level: self.form.level, own };
         let view = cx.weak_entity();
         let window_handle = window.window_handle();
         super::begin(
             assistant,
             words,
+            talks,
             move |made, cx| {
                 let _ = window_handle.update(cx, |_, window, cx| {
                     let _ = view.update(cx, |this, cx| {
                         match made {
                             Ok(made) => {
+                                cx.default_global::<Unsaved>().0.retain(|(id, _), _| !id.is_empty());
                                 this.selected = Some(Selected::Assistant(made.id));
                                 this.tab = Tab::Conversation;
                                 // Its fields fill once it's read.
@@ -730,8 +818,8 @@ impl AssistantsView {
         .into_any_element()
     }
 
-    /// Who it is, what it does in the person's words and the jobs that came of them, and what runs it. A
-    /// new one asks only who it is and what it's for; the rest is under More.
+    /// Who it is and how it talks, what it does in the person's words and the jobs that came of them, and
+    /// what runs it. A new one asks what it should do, and who does it; the rest is under More.
     fn render_settings(&self, draft: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         let chosen = persona::find(&self.form.persona);
@@ -740,39 +828,42 @@ impl AssistantsView {
         let name = slab("Name", None, name.into_any_element(), false);
         if draft {
             rows = rows
-                .child(slab("Persona", Some(chosen.what.to_owned()), self.render_personas(window, cx), true))
-                .child(slab(
-                    "What do you want from it?",
-                    Some("In your words: what, and when. It sets itself up, and does nothing else.".to_owned()),
-                    chrome::text_area(&self.instructions, None).into_any_element(),
-                    true,
-                ))
-                .child(self.render_more("Its name and what runs it", cx));
+                .child(self.render_question(cx))
+                .child(self.render_personas(window, cx))
+                .child(self.render_more("Its name, how it talks and what runs it", cx));
             if self.more {
-                rows = rows.child(name).child(slab("Agent", None, self.render_agents(cx), false));
+                rows = rows.child(name).children(self.render_personality(cx));
+                rows = rows.child(slab("Agent", None, self.render_agents(cx), false));
                 rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
                 rows = rows.children(self.render_engine(cx));
             }
             return rows.into_any_element();
         }
+        let assistant = self.picked(cx);
         rows = rows
-            .child(slab("Persona", Some(chosen.what.to_owned()), self.render_persona_choice(cx), false))
+            .child(slab("Persona", Some(chosen.title.to_owned()), self.render_persona_choice(cx), false))
             .child(name)
-            .child(self.render_words(cx))
+            .children(assistant.as_ref().map(|assistant| {
+                slab(
+                    "On screen",
+                    Some("Beside your panes, to write to and answer there.".to_owned()),
+                    super::on_screen::choice(&assistant.id, cx),
+                    false,
+                )
+            }))
+            .child(self.render_box(
+                Words::Does,
+                "What it does",
+                "In your words: what, and when. Save, and it sets itself up and tells you what it will do.",
+                cx,
+            ))
             .children(self.jobs.clone())
+            .child(chrome::heading("How it talks", None).px_0())
+            .children(self.render_personality(cx))
             .child(chrome::heading("What runs it", None).px_0())
             .child(slab("Agent", None, self.render_agents(cx), false))
-            .children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
-        let assistant = self.picked(cx);
-        if let Some(assistant) = &assistant {
-            rows = rows.child(slab(
-                "On screen",
-                Some("Beside your panes, to write to and answer there.".to_owned()),
-                super::on_screen::choice(&assistant.id, cx),
-                false,
-            ));
-        }
-        rows = rows.child(self.render_more("Models, and the Mac it runs on", cx));
+            .children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)))
+            .child(self.render_more("Models, and the Mac it runs on", cx));
         if self.more {
             rows = rows
                 .children(self.render_engine(cx))
@@ -781,23 +872,88 @@ impl AssistantsView {
         rows.into_any_element()
     }
 
-    /// What it does, in the person's words. Changed, it's saved with Save: the assistant reads it then.
-    fn render_words(&self, cx: &mut Context<Self>) -> AnyElement {
-        let detail = "In your words: what, and when. When you save, it sets itself up and tells you what it will do.";
-        let buttons = self.changed_words(cx).is_some().then(|| {
+    /// The one thing a new one asks, and what it could be answered with: a click puts it in the box.
+    fn render_question(&self, cx: &mut Context<Self>) -> AnyElement {
+        let name = self.name.read(cx).value().trim().to_owned();
+        let name = if name.is_empty() { "it".to_owned() } else { name };
+        let picked = cx.weak_entity();
+        let examples = example_rows(&self.examples, move |example, window, cx| {
+            let _ = picked.update(cx, |this, cx| {
+                let typed = this.instructions.read(cx).value().trim_end().to_owned();
+                // Another joins what's there, on a line of its own.
+                let words = if typed.is_empty() { format!("{example}.") } else { format!("{typed}\n{example}.") };
+                this.instructions.update(cx, |field, cx| {
+                    field.set_value(words, window, cx);
+                    field.focus(window, cx);
+                });
+                this.set_aside_words(cx);
+                cx.notify();
+            });
+        });
+        chrome::slab(false)
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_3))
+            .child(slab_title(
+                format!("What should {name} do for you?"),
+                Some("In your words: what, and when. It does that and nothing else.".to_owned()),
+            ))
+            .child(chrome::text_area(&self.instructions, None))
+            .children(examples)
+            .into_any_element()
+    }
+
+    /// How much of its persona's character it shows, or the person's own words, with their box.
+    fn render_personality(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let values: Vec<chrome::Choice> = Level::ALL.iter().map(|level| chrome::Choice::new(level.name())).collect();
+        let chosen = Level::ALL.iter().position(|level| *level == self.form.level).unwrap_or(1);
+        let view = cx.weak_entity();
+        let choice = chrome::choice("assistant-level", &values, chosen, None, move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| this.pick_level(Level::ALL[index], cx));
+        });
+        let name = persona::find(&self.form.persona).name;
+        let detail = match self.form.level {
+            Level::Subtle => format!("A touch of {name}'s character."),
+            Level::Balanced => format!("{name}'s character, easy to notice and never in the way."),
+            Level::Expressive => format!("All of {name}'s character."),
+            Level::Own => format!("{name}'s character is off."),
+        };
+        let mut rows = vec![slab("Personality", Some(detail), choice, false)];
+        if self.form.level == Level::Own {
+            let detail = "In your words. What it may do and what it asks you first stay the same.";
+            rows.push(self.render_box(Words::Talks, "How it talks", detail, cx));
+        }
+        rows
+    }
+
+    /// A box in the person's words. Once it has others than are kept, Save and the way back stand under it.
+    fn render_box(
+        &self,
+        which: Words,
+        title: &'static str,
+        detail: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let made = self.selected != Some(Selected::Draft);
+        let (back, save) = match which {
+            Words::Does => ("assistant-words-back", "assistant-words-save"),
+            Words::Talks => ("assistant-talk-back", "assistant-talk-save"),
+        };
+        let buttons = (made && self.changed_words(which, cx).is_some()).then(|| {
             div().flex().justify_end().child(chrome::button_group(
                 space::SPACE_3,
                 [
-                    chrome::button("assistant-words-back", "Discard changes", false).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            let Some((id, _)) = this.changed_words(cx) else { return };
-                            let kept = this.kept_words.get(&id).cloned().unwrap_or_default();
-                            this.instructions.update(cx, |field, cx| field.set_value(kept, window, cx));
+                    chrome::button(back, "Discard changes", false).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            let Some((id, _)) = this.changed_words(which, cx) else { return };
+                            let kept = this.kept_words.get(&(id, which)).cloned().unwrap_or_default();
+                            this.field(which).update(cx, |field, cx| field.set_value(kept, window, cx));
+                            this.set_aside_words(cx);
                             cx.notify();
                         },
                     )),
-                    chrome::button("assistant-words-save", "Save", true)
-                        .on_click(cx.listener(|this, _, window, cx| this.save_words(window, cx))),
+                    chrome::button(save, "Save", true)
+                        .on_click(cx.listener(move |this, _, window, cx| this.save_words(which, window, cx))),
                 ],
             ))
         });
@@ -805,8 +961,8 @@ impl AssistantsView {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_3))
-            .child(slab_title("What it does".to_owned(), Some(detail.to_owned())))
-            .child(chrome::text_area(&self.instructions, None))
+            .child(slab_title(title.to_owned(), Some(detail.to_owned())))
+            .child(chrome::text_area(self.field(which), None))
             .children(buttons)
             .into_any_element()
     }
@@ -849,46 +1005,31 @@ impl AssistantsView {
         ]
     }
 
-    /// The twelve personas side by side, the picked one moving and outlined.
+    /// The twelve personas in a strip, and under it who the picked one is and how it may sound.
     fn render_personas(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = persona::find(&self.form.persona);
         let tiles = persona::PERSONAS.iter().enumerate().map(|(index, known)| {
-            let picked = known.key == self.form.persona;
-            let key = known.key;
-            let picture = if picked {
-                let image = sprites::picture(
-                    key,
-                    sprites::Picture::Mood(Mood::Done),
-                    PICKER_PORTRAIT,
-                    window.scale_factor(),
-                    cx,
-                );
-                image.map(|image| {
-                    img(image).id(("assistant-persona-picture", 0_usize)).size(px(PICKER_PORTRAIT)).into_any_element()
-                })
-            } else {
-                Some(portrait(key, PICKER_PORTRAIT, window, cx))
-            };
+            let (picked, key) = (known.key == chosen.key, known.key);
             let tile = div()
                 .id(("assistant-persona", index))
                 .flex()
-                .flex_col()
-                .items_center()
-                .gap(len(space::SPACE_1))
-                .py(len(space::SPACE_3))
+                .flex_1()
+                .justify_center()
+                .py(len(space::SPACE_1))
                 .cursor_pointer();
             // Picked as a group row or a day is: the stronger fill, a fainter one under the pointer.
             chrome::picked_fill(tile, picked)
-                .child(div().size(px(PICKER_PORTRAIT)).children(picture))
-                .child(
-                    div()
-                        .text_scale(text::LABEL)
-                        .font_weight(theme::weight(text::LABEL))
-                        .text_color(chrome::row_name())
-                        .child(known.name),
-                )
+                .child(if picked { moving(key, window, cx) } else { portrait(key, PICKER_PORTRAIT, window, cx) })
+                .tooltip(chrome::tip(known.name))
                 .on_click(cx.listener(move |this, _, window, cx| this.pick_persona(key, window, cx)))
         });
-        div().grid().grid_cols(PICKER_COLUMNS).gap(len(space::SPACE_1)).children(tiles).into_any_element()
+        chrome::slab(false)
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_3))
+            .child(div().flex().children(tiles))
+            .child(slab_title(format!("{}, {}", chosen.name, lower_first(chosen.title)), Some(format!("“{}”", chosen.sounds))))
+            .into_any_element()
     }
 
     /// An assistant's persona, as a dropdown.
@@ -921,6 +1062,9 @@ impl AssistantsView {
                     },
                     cx,
                 );
+                if this.selected == Some(Selected::Draft) {
+                    this.read_examples(cx);
+                }
             });
         })
     }
@@ -1163,13 +1307,45 @@ pub fn portrait(persona_key: &str, points: f32, window: &Window, cx: &mut App) -
     div().flex_none().size(px(points)).children(image.map(|image| img(image).size_full())).into_any_element()
 }
 
+/// The picked persona's picture, which moves.
+fn moving(persona_key: &str, window: &Window, cx: &mut App) -> AnyElement {
+    let look = sprites::Picture::Mood(Mood::Done);
+    let image = sprites::picture(persona_key, look, PICKER_PORTRAIT, window.scale_factor(), cx);
+    let picture = image.map(|image| img(image).id("assistant-persona-picture").size_full());
+    div().flex_none().size(px(PICKER_PORTRAIT)).children(picture).into_any_element()
+}
+
 /// A line of the list: Settings' section row, as Automations' lines are.
 fn list_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     chrome::list_item(id, selected).justify_start().px(len(space::SPACE_2))
 }
 
+/// What could be asked, a line each; `pick` gets the one clicked.
+pub fn example_rows(
+    examples: &[&'static str],
+    pick: impl Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
+) -> Option<AnyElement> {
+    if examples.is_empty() {
+        return None;
+    }
+    let rows = examples.iter().enumerate().map(|(index, example)| {
+        let (example, pick) = (*example, pick.clone());
+        list_row(("assistant-example", index), false)
+            .child(chrome::icon("plus", icon::SM, theme::color(color::INK_MUTED)))
+            .child(div().flex_1().min_w_0().truncate().child(example))
+            .on_click(move |_, window, cx| pick(example, window, cx))
+    });
+    Some(div().flex().flex_col().children(rows).into_any_element())
+}
+
 fn line_name(name: String, tag: Option<&'static str>) -> gpui_kit::Div {
     chrome::row_words(chrome::name_with_tag(name, tag.map(SharedString::from))).flex_1().text_color(chrome::row_name())
+}
+
+/// "the perfectionist", inside a sentence.
+fn lower_first(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
 }
 
 fn quiet_words(words: &'static str) -> gpui_kit::Div {

@@ -374,6 +374,9 @@ pub enum FromPhone {
         /// that saves as you type.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_words: bool,
+        /// How it talks; without it that stays as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        personality: Option<crate::assistants::personality::Personality>,
     },
     /// Deletes an assistant and everything it has, by its id.
     DeleteAssistant { id: String },
@@ -677,6 +680,9 @@ pub enum ToPhone {
 pub struct KeptAssistant {
     pub assistant: crate::assistants::Assistant,
     pub instructions: String,
+    /// The level and the person's own text. A Mac from before it says none.
+    #[serde(default)]
+    pub personality: crate::assistants::personality::Personality,
 }
 
 /// A repo open on the Mac.

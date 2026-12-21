@@ -190,7 +190,7 @@ impl Reach {
                 cx,
             ),
             FromPhone::AssistantBook => self.send_book(client, cx),
-            FromPhone::SaveAssistant { assistant, instructions: Some(words), by_words: true } => {
+            FromPhone::SaveAssistant { assistant, instructions: Some(words), by_words: true, personality } => {
                 let (reach, id) = (self.clone(), assistant.id.clone());
                 let told = move |outcome: Result<(), String>, cx: &mut App| {
                     if let Err(message) = outcome {
@@ -199,7 +199,8 @@ impl Reach {
                     reach.send_book(client, cx);
                 };
                 if id.is_empty() {
-                    crate::assistants::begin(*assistant, words, move |made, cx| told(made.map(drop), cx), cx);
+                    let talks = personality.unwrap_or_default();
+                    crate::assistants::begin(*assistant, words, talks, move |made, cx| told(made.map(drop), cx), cx);
                     return;
                 }
                 let reach = self.clone();
@@ -207,12 +208,24 @@ impl Reach {
                     Ok(_) => crate::assistants::rewrite(&id, &words, told, cx),
                     Err(message) => reach.send(client, &ToPhone::Failed { message }),
                 };
-                crate::assistants::changing(move |service| service.put(*assistant, None, now()), saved, cx);
+                crate::assistants::changing(
+                    move |service| {
+                        let kept = service.put(*assistant, None, now())?;
+                        personality
+                            .map_or(Ok(()), |talks| service.set_personality(&kept.id, &talks, now()))
+                            .map(|()| kept)
+                    },
+                    saved,
+                    cx,
+                );
             }
-            FromPhone::SaveAssistant { assistant, instructions, .. } => {
+            FromPhone::SaveAssistant { assistant, instructions, personality, .. } => {
                 self.change(
                     client,
-                    move |service| service.put(*assistant, instructions.as_deref(), now()).map(drop),
+                    move |service| {
+                        let kept = service.put(*assistant, instructions.as_deref(), now())?;
+                        personality.map_or(Ok(()), |talks| service.set_personality(&kept.id, &talks, now()))
+                    },
                     cx,
                 );
             }
@@ -309,7 +322,11 @@ impl Reach {
             let kept = service
                 .list()
                 .into_iter()
-                .map(|assistant| KeptAssistant { instructions: service.instructions(&assistant.id), assistant });
+                .map(|assistant| KeptAssistant {
+                    instructions: service.instructions(&assistant.id),
+                    personality: service.personality(&assistant.id),
+                    assistant,
+                });
             (kept.collect::<Vec<_>>(), service.servers())
         });
         cx.spawn(async move |_| {

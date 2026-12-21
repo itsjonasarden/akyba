@@ -33,6 +33,8 @@ pub struct Parts<'a> {
     pub now: &'a str,
     /// Whether the run can learn (a turn the person's message started).
     pub can_learn: bool,
+    /// How it talks ([`super::personality`]); none for triage, which talks to no one.
+    pub talks: Option<&'a str>,
 }
 
 /// The frame: `work/AGENTS.md`, and Claude Code's appended system prompt.
@@ -46,7 +48,7 @@ pub fn frame(parts: &Parts) -> String {
     let rules = in_force(parts.rules);
     let facts = facts_in_force(parts.facts);
     let learning = if parts.can_learn {
-        "- When the person's message asks you to change what you tell them or how you write (\"stop telling me about the newsletter\"), propose a rule with akyba__propose_rule, quoting their words exactly. When they tell you a fact worth keeping, use akyba__remember the same way. Nothing else can teach you."
+        "- When the person's message asks you to change what you tell them or how you write (\"stop telling me about the newsletter\"), propose a rule with akyba__propose_rule, quoting their words exactly. When they want more or less of your character, use akyba__set_level. When they tell you a fact worth keeping, use akyba__remember the same way. Nothing else can teach you."
     } else {
         "- Nothing is learned in this run: rules and facts change only from the person's own messages."
     };
@@ -80,7 +82,8 @@ pub fn frame(parts: &Parts) -> String {
          {working}\n\
          {reminding}\n\
          {learning}\n\
-         - Write short, plain sentences. Lead with what matters. No greetings, no sign-off.\n",
+         - Write short sentences. Lead with what matters. No greetings, no sign-off.\n{talks}",
+        talks = parts.talks.map(|talks| format!("\n## How you talk\n\n{talks}\n")).unwrap_or_default(),
         name = parts.name,
         now = parts.now,
         jobs = parts.jobs,
@@ -129,7 +132,7 @@ pub fn recap(messages: &[Message]) -> Option<String> {
                 From::Akyba => "Akyba",
             };
             let card = match &message.card {
-                None | Some(Card::Job { .. } | Card::Connect { .. }) => String::new(),
+                None | Some(Card::Job { .. } | Card::Personality { .. } | Card::Connect { .. }) => String::new(),
                 Some(Card::Urgent { source, title, .. }) => format!(" (urgent, from {source}: {title})"),
                 Some(Card::Brief { .. }) => " (the digest)".to_owned(),
                 Some(Card::Draft { action, to, text }) => format!(" (action {action}, a draft to {to}: {text})"),
@@ -445,6 +448,7 @@ mod tests {
             jobs: "- [j1] Weekdays at 09:00: what's on my list",
             now: "Sun 20 Dec 09:41",
             can_learn: false,
+            talks: None,
         };
         let text = frame(&parts);
         for expected in [

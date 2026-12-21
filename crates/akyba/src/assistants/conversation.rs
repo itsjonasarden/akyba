@@ -61,6 +61,8 @@ pub struct Conversation {
     /// Cards whose button was pressed and haven't answered yet.
     pressed: Vec<u64>,
     read: bool,
+    /// What it could be asked, shown while nothing was said; none until they're read.
+    examples: Option<Vec<&'static str>>,
     reading: Option<Task<()>>,
     _composer: Subscription,
     _shown: Subscription,
@@ -101,6 +103,7 @@ impl Conversation {
             exact: std::env::var("AKYBA_ASSISTANT_EXACT").into_iter().filter_map(|id| id.parse().ok()).collect(),
             pressed: Vec::new(),
             read: false,
+            examples: None,
             reading: None,
             _composer: subscription,
             _shown: shown,
@@ -157,6 +160,7 @@ impl Conversation {
                 let before = std::mem::replace(&mut this.messages, messages);
                 this.earlier = earlier;
                 this.read = true;
+                this.read_examples(cx);
                 this.pressed
                     .retain(|card| this.messages.iter().any(|message| message.id == *card && message.state.is_none()));
                 if changed {
@@ -168,6 +172,27 @@ impl Conversation {
                 }
             });
         }));
+    }
+
+    /// Reads what it could be asked, once, when nothing was said yet.
+    fn read_examples(&mut self, cx: &mut Context<Self>) {
+        if !self.messages.is_empty() || self.examples.is_some() {
+            return;
+        }
+        let known = super::shown(cx).1.iter().find(|assistant| assistant.id == self.assistant).cloned();
+        let Some(assistant) = known else { return };
+        self.examples = Some(Vec::new());
+        let reading = super::examples(assistant, cx);
+        cx.spawn(async move |this, cx| {
+            let examples = reading.await;
+            let _ = this.update(cx, |this, cx| {
+                this.examples = Some(examples);
+                // The row grew: it's measured again.
+                this.list.splice(0..this.lines.len(), this.lines.len());
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The rows the list shows, from the messages; rows that stay the same keep their place.
@@ -297,15 +322,27 @@ impl Conversation {
                 .child(chrome::state_mark(AgentState::Working))
                 .child(format!("{} is writing…", self.name))
                 .into_any_element(),
-            Some(Line::Empty) => div()
-                .text_scale(text::LABEL)
-                .text_color(theme::color(color::INK_FAINT))
-                .child(if self.read {
-                    format!("Nothing said yet. Write to {} below.", self.name)
+            Some(Line::Empty) => {
+                let view = cx.weak_entity();
+                let pick = move |example: &'static str, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.put_back(format!("{example}."), window, cx);
+                        this.focus(window, cx);
+                    });
+                };
+                let words = if self.read {
+                    format!("What should {} do for you?", self.name)
                 } else {
                     "Reading the conversation…".to_owned()
-                })
-                .into_any_element(),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_2))
+                    .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(words))
+                    .children(super::window::example_rows(self.examples.as_deref().unwrap_or_default(), pick))
+                    .into_any_element()
+            }
             None => div().into_any_element(),
         };
         // The last row is as far from the message box as from the row above it: its room under it and
