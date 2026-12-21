@@ -2058,7 +2058,7 @@ impl Workspace {
             roots,
             root: project.clone(),
             // Off to begin with: the sidebar stays on the repo until you ask it to follow panes.
-            follow_pane: false,
+            follow_pane: saved_settings.follow_pane,
             workplaces: HashMap::new(),
             trails: Some(workplaces::Trails::default()),
             editor,
@@ -2202,9 +2202,12 @@ impl Workspace {
         .detach();
     }
 
-    /// Turns the sidebar's following on or off, as its button does.
+    /// Turns the sidebar's following on or off, as its button does, and remembers it for the next
+    /// start and new windows.
     fn toggle_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.follow_pane = !self.follow_pane;
+        let follow = !self.follow_pane;
+        self.follow_pane = follow;
+        self.change_settings(|settings| settings.follow_pane = follow, cx);
         self.sync_root(window, cx);
         cx.notify();
     }
@@ -2304,7 +2307,8 @@ impl Workspace {
     }
 
     /// Shows `project` in the sidebar and makes it where new tabs open. Choosing a repo by hand
-    /// stops the sidebar following panes, so the choice sticks.
+    /// stops the sidebar following panes, so the choice sticks: in this window until it's turned on
+    /// again, as only the button is remembered.
     pub fn select_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_remote(cx);
         self.follow_pane = false;

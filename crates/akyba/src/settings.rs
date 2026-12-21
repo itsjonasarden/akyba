@@ -97,6 +97,8 @@ pub struct Settings {
     /// The panels showing when Akyba last quit or one was shown or hidden; new windows open
     /// with the same.
     pub panels: Panels,
+    /// The sidebar follows the focused pane, as its button was left; new windows start with the same.
+    pub follow_pane: bool,
     /// The agent picked last (Claude Code or Codex), which new panes start while it's ready.
     pub agent: Option<Agent>,
     /// How panes with an agent show it: its terminal, or its conversation formatted. Missing in
@@ -381,6 +383,7 @@ impl Default for Settings {
             phone: false,
             phone_quiet_minutes: PHONE_QUIET_MINUTES,
             panels: Panels::default(),
+            follow_pane: false,
             agent: None,
             pane_view: akyba_core::agents::conversation::PaneView::Terminal,
             codex_status_line: false,

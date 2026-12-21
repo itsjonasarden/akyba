@@ -347,7 +347,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   within a second or two, for Claude Code, Codex and Antigravity alike, and so do the pane's branch and pull request, Undo,
   Overlaps and what the iPhone shows as its changes. Writing files, running commands and committing in a worktree
   count; reading in one, or a single file written there, doesn't. When the worktree is removed, or the agent quits, the sidebar
-  is back at the pane's own folder.
+  is back at the pane's own folder. Follow stays as you left it, also after a restart; a click on a repository's tab
+  turns it off in that window until you turn it on again or restart.
 
 ## Worktrees
 
