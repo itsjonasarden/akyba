@@ -30,6 +30,19 @@ pub struct Account {
     /// Everything but the login comes from the main account's folder.
     #[serde(default = "share_by_default")]
     pub share_settings: bool,
+    /// The released app's `accounts` folder, for an account Akyba Test uses there
+    /// (`channel::copy`). Its login isn't this app's: it's started on and read, and nothing in the
+    /// folder is made, logged in to, logged out of or deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub borrowed_from: Option<PathBuf>,
+}
+
+impl Account {
+    /// Whether it's another app's, only used here.
+    #[must_use]
+    pub fn is_borrowed(&self) -> bool {
+        self.borrowed_from.is_some()
+    }
 }
 
 fn share_by_default() -> bool {
@@ -81,10 +94,11 @@ fn akyba_file(agent: Agent) -> Option<String> {
     }
 }
 
-/// The folder an account lives in, under Akyba's `accounts` folder.
+/// The folder an account lives in, under Akyba's `accounts` folder, or the one it's borrowed from:
+/// spelt as the app that made it does, since the login is found by that path.
 #[must_use]
 pub fn folder(accounts: &Path, account: &Account) -> PathBuf {
-    accounts.join(format!("{}-{}", account.agent.program(), account.id))
+    account.borrowed_from.as_deref().unwrap_or(accounts).join(format!("{}-{}", account.agent.program(), account.id))
 }
 
 /// An id no account in `taken` has: six hex digits from the clock.
@@ -235,7 +249,7 @@ mod tests {
     }
 
     fn account(id: &str, agent: Agent) -> Account {
-        Account { id: id.to_owned(), agent, name: "Work".to_owned(), share_settings: true }
+        Account { id: id.to_owned(), agent, name: "Work".to_owned(), share_settings: true, borrowed_from: None }
     }
 
     #[test]

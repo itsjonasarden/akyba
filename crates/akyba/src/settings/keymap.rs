@@ -126,6 +126,14 @@ pub fn bind(chosen: &BTreeMap<String, String>, cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
+/// Moves every shortcut `chosen` changes from the keys it came with, for settings that arrive after
+/// `bind`.
+pub fn bind_changed(chosen: &BTreeMap<String, String>, cx: &mut App) {
+    for shortcut in SHORTCUTS.iter().filter(|shortcut| chosen.contains_key(shortcut.id)) {
+        rebind(shortcut, &keys_of(shortcut, &BTreeMap::new()), chosen, cx);
+    }
+}
+
 /// Moves `shortcut` from the keys it had (`before`) to the ones now chosen. GPUI has no way to take
 /// one binding out, so the old keys get an `Unbind` for this action, which outranks them.
 pub fn rebind(shortcut: &Shortcut, before: &[String], chosen: &BTreeMap<String, String>, cx: &mut App) {

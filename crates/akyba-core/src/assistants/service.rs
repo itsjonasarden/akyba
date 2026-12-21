@@ -726,6 +726,7 @@ impl Service {
             agent: assistant.engine.agent,
             name: String::new(),
             share_settings: true,
+            borrowed_from: None,
         };
         Some((variable, accounts::folder(&self.setup.accounts, &account)))
     }

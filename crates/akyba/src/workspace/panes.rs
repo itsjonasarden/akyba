@@ -25,6 +25,7 @@ impl Workspace {
             let opened_for =
                 self.pane_accounts.get(&tab).filter(|(opened, _)| *opened == agent).map(|(_, id)| id.clone());
             let account = opened_for.clone().unwrap_or(picked);
+            command = crate::agents::accounts::profiled(&command, agent, &account, &self.settings);
             let (typed, ready) = crate::agents::accounts::prepare(&command, agent, &account, &self.settings);
             if opened_for.is_none() {
                 command = typed;

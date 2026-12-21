@@ -141,9 +141,26 @@ pub fn folder(agent: Agent, id: &str, settings: &Settings) -> Option<PathBuf> {
     Some(accounts::folder(&dir()?, find(agent, id, settings)?))
 }
 
+/// Whether the account `id` is the released app's, which Akyba Test only uses
+/// (`akyba_core::channel::copy`).
+pub fn is_borrowed(agent: Agent, id: &str, settings: &Settings) -> bool {
+    find(agent, id, settings).is_some_and(Account::is_borrowed)
+}
+
+/// `command`, as typed to start `agent`, for the account `id`: on a borrowed Codex account, with the
+/// profile its folder has.
+pub fn profiled(command: &str, agent: Agent, id: &str, settings: &Settings) -> String {
+    match folder(agent, id, settings) {
+        Some(folder) if agent == Agent::Codex && is_borrowed(agent, id, settings) => {
+            akyba_core::agents::with_released_profile(command, folder.join("akyba.config.toml").exists())
+        }
+        _ => command.to_owned(),
+    }
+}
+
 /// What a pane runs to start `agent` on the account `id`: `command` with the account's folder set,
 /// and what has to happen first, off the main thread (its folder furnished). The main account's
-/// command is left as it is.
+/// command is left as it is, and a borrowed account's folder too.
 pub fn prepare(
     command: &str,
     agent: Agent,
@@ -154,14 +171,14 @@ pub fn prepare(
         return (command.to_owned(), None);
     };
     let Some(folder) = dir().map(|dir| accounts::folder(&dir, account)) else { return (command.to_owned(), None) };
-    let (main, share) = (agent.home(), account.share_settings);
+    let (main, share) = (agent.home().filter(|_| !account.is_borrowed()), account.share_settings);
     let typed = accounts::with_account(command, variable, &folder);
-    let furnish = move || {
-        if let Some(main) = main {
+    let furnish = main.map(|main| {
+        move || {
             let _ = accounts::furnish(&main, &folder, agent, share);
         }
-    };
-    (typed, Some(furnish))
+    });
+    (typed, furnish)
 }
 
 /// Adds an account named `name` for `agent`, its folder made and furnished; returns it, for the
@@ -173,6 +190,7 @@ pub fn add(agent: Agent, name: &str, share_settings: bool, settings: &mut Settin
         agent,
         name: name.trim().to_owned(),
         share_settings,
+        borrowed_from: None,
     };
     let folder = accounts::folder(&dir()?, &account);
     if let Some(main) = agent.home() {
@@ -208,7 +226,8 @@ pub fn name_problem(agent: Agent, id: Option<&str>, name: &str, settings: &Setti
 }
 
 /// Forgets an added account and, off the main thread, logs it out and deletes its folder (Akyba's
-/// own, under `dir`; links in it go, never what they point at).
+/// own, under `dir`; links in it go, never what they point at). A borrowed one is only forgotten: its
+/// login and folder are the released app's.
 pub fn remove(agent: Agent, id: &str, settings: &mut Settings, cx: &mut App) {
     let Some(index) = settings.accounts.iter().position(|account| account.agent == agent && account.id == id) else {
         return;
@@ -216,6 +235,9 @@ pub fn remove(agent: Agent, id: &str, settings: &mut Settings, cx: &mut App) {
     let account = settings.accounts.remove(index);
     if settings.default_accounts.get(&agent).is_some_and(|default| *default == account.id) {
         settings.default_accounts.remove(&agent);
+    }
+    if account.is_borrowed() {
+        return;
     }
     let Some(folder) = dir().map(|dir| accounts::folder(&dir, &account)) else { return };
     let path = crate::editor::lsp::login_path();
@@ -456,8 +478,20 @@ mod tests {
     fn with_accounts() -> Settings {
         let mut settings = Settings::default();
         settings.accounts = vec![
-            Account { id: "a1".to_owned(), agent: Agent::Claude, name: "Work".to_owned(), share_settings: true },
-            Account { id: "b2".to_owned(), agent: Agent::Codex, name: "Team".to_owned(), share_settings: true },
+            Account {
+                id: "a1".to_owned(),
+                agent: Agent::Claude,
+                name: "Work".to_owned(),
+                share_settings: true,
+                borrowed_from: None,
+            },
+            Account {
+                id: "b2".to_owned(),
+                agent: Agent::Codex,
+                name: "Team".to_owned(),
+                share_settings: true,
+                borrowed_from: None,
+            },
         ];
         settings
     }
@@ -481,6 +515,23 @@ mod tests {
         assert_eq!(default_for(Agent::Claude, &settings), "a1");
         settings.default_accounts.insert(Agent::Codex, "a1".to_owned());
         assert_eq!(default_for(Agent::Codex, &settings), MAIN, "another agent's account isn't Codex's");
+    }
+
+    /// Starting on the released app's account makes nothing in its folder: no preparation at all.
+    #[test]
+    fn a_borrowed_account_is_started_on_where_it_is_and_never_furnished() {
+        let mut settings = with_accounts();
+        let (_, furnish) = prepare("claude", Agent::Claude, "a1", &settings);
+        assert!(furnish.is_some(), "one of its own is made ready");
+        for account in &mut settings.accounts {
+            account.borrowed_from = Some("/released/accounts".into());
+        }
+        let (typed, furnish) = prepare("claude", Agent::Claude, "a1", &settings);
+        assert_eq!(typed, "CLAUDE_CONFIG_DIR='/released/accounts/claude-a1' claude");
+        assert!(furnish.is_none());
+        let codex = profiled("codex -p akyba-test 'Fix it'", Agent::Codex, "b2", &settings);
+        assert_eq!(codex, "codex 'Fix it'", "its folder has no profile to name");
+        assert_eq!(profiled("claude", Agent::Claude, "a1", &settings), "claude");
     }
 
     #[test]

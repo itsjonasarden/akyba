@@ -2,12 +2,14 @@
 //! settings (`akyba_core::onboarding`); Help → Getting started shows it again. Six steps:
 //! welcome, the agents (installed and logged in here, live), how agents show (their terminal or
 //! their conversation), a repository, your issue trackers and the macOS permissions. Done opens the repository and starts the tour of the window.
+//! Akyba Test asks first whether to start from a copy of the released app's settings, which skips setup.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use akyba_core::agents::Agent;
+use akyba_core::channel::copy::{self, Offer};
 use akyba_design::{color, icon, space, text};
 use gpui_kit::{
     AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight,
@@ -114,6 +116,12 @@ pub fn setup_script(words: &str, command: &str) -> String {
     }
 }
 
+/// What Akyba Test can start from a copy of, until its onboarding was seen.
+fn offered() -> Option<Offer> {
+    let seen = crate::settings::load().onboarding_seen >= akyba_core::onboarding::VERSION;
+    copy::offer(&crate::settings::released_dir()?).filter(|_| !seen)
+}
+
 /// Whether the welcome's words rise into place or are just there.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Entrance {
@@ -122,6 +130,12 @@ enum Entrance {
 }
 
 pub struct Setup {
+    /// Akyba Test's question before setup: start from the released app's settings, or fresh.
+    offer: Option<Offer>,
+    /// The copy is being made: a second press waits for it.
+    copying: bool,
+    /// Why the copy didn't work.
+    copy_problem: Option<String>,
     /// Its steps: all of them, or for someone who used Akyba before only what's still missing,
     /// known once the agents and permissions have been read.
     steps: Option<Vec<&'static str>>,
@@ -187,6 +201,9 @@ impl Setup {
         Self::watch(cx);
         crate::agents::agent_choice::rescan(cx);
         Self {
+            offer: offered(),
+            copying: false,
+            copy_problem: None,
             steps: (plan != Plan::Short).then(|| STEPS.to_vec()),
             ending: false,
             step: spike_step().unwrap_or(0),
@@ -276,7 +293,85 @@ impl Setup {
         .detach();
     }
 
+    /// Starts from a copy of the released app's settings: everything they decide is drawn and bound
+    /// again, and setup is over, its answers being among them.
+    fn copy_settings(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.copying, true) {
+            return;
+        }
+        let (Some(released), Some(own)) = (crate::settings::released_dir(), crate::settings::data_dir()) else {
+            return;
+        };
+        let copied = cx.background_spawn(async move { copy::copy(&released, &own) });
+        cx.spawn(async move |this, cx| {
+            let copied = copied.await;
+            let _ = this.update(cx, |this, cx| {
+                this.copying = false;
+                if let Err(why) = copied {
+                    this.copy_problem = Some(why);
+                    cx.notify();
+                    return;
+                }
+                let settings = crate::settings::load();
+                theme::apply(&settings, cx);
+                theme::set_text_size(settings.text_size, cx);
+                crate::settings::keymap::bind_changed(&settings.keymap, cx);
+                crate::set_menus(cx);
+                crate::shell::menu_bar::set_shown(settings.menu_bar && !crate::spike::is_automated());
+                crate::workspace::apply_app_settings(&settings, cx);
+                // Setup's last step would have asked.
+                if (settings.notify_needs_you || settings.notify_your_turn) && !crate::spike::is_automated() {
+                    crate::shell::notify::request_permission();
+                }
+                // A window open behind setup has the settings it started with, and would save them back.
+                if let Some(workspace) = this.workspace.as_ref().and_then(WeakEntity::upgrade) {
+                    workspace.update(cx, |workspace, cx| workspace.change_settings(|now| *now = settings, cx));
+                }
+                cx.emit(SetupEvent::Skipped);
+            });
+        })
+        .detach();
+    }
+
+    /// Akyba Test's question: what the copy brings, and what stays in the released app.
+    fn render_offer(&self, offer: &Offer, cx: &mut Context<Self>) -> AnyElement {
+        let repositories = match offer.repositories {
+            0 => "Your look, shortcuts and commands".to_owned(),
+            1 => "1 repository, your look, shortcuts and commands".to_owned(),
+            several => format!("{several} repositories, your look, shortcuts and commands"),
+        };
+        let line = |title: &'static str, detail: String| {
+            chrome::step_row().child(Line::new(title, detail).render(cx)).into_any_element()
+        };
+        let mut rows = chrome::step_rows().child(line("Settings and repositories", repositories));
+        if !offer.accounts.is_empty() {
+            rows = rows.child(line(
+                "Accounts",
+                format!("{}. Used from Akyba, which keeps them signed in.", offer.accounts.join(", ")),
+            ));
+        }
+        rows = rows
+            .child(line("Not copied", "Panes, automations, assistants, devices and trackers' sign-ins".to_owned()))
+            .children(self.copy_problem.clone().map(|why| {
+                chrome::step_row().child(Line::failed("The copy didn't work", why).render(cx)).into_any_element()
+            }));
+        let fresh = chrome::button("start-fresh", "Start fresh", false).on_click(cx.listener(|this, _, _, cx| {
+            this.offer = None;
+            cx.notify();
+        }));
+        let copy = chrome::button("copy-settings", "Use a copy", true)
+            .on_click(cx.listener(|this, _, _, cx| this.copy_settings(cx)));
+        let lead = "Akyba Test works on a copy. Akyba itself isn't changed.";
+        let footer = chrome::step_footer(None, Some(chrome::row_action(fresh)), copy);
+        self.page("Start from Akyba's settings?", None, lead, rows.into_any_element(), footer, cx)
+    }
+
     fn forward(&mut self, cx: &mut Context<Self>) {
+        // Return, on the question before the steps.
+        if self.offer.is_some() {
+            self.copy_settings(cx);
+            return;
+        }
         let Some(steps) = &self.steps else { return };
         // How agents show is picked, not defaulted: Continue waits for it.
         if self.current() == Some("view") && self.view.is_none() {
@@ -577,6 +672,9 @@ fn repository_row(project: &Path) -> gpui_kit::Div {
 
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(offer) = self.offer.clone() {
+            return self.render_offer(&offer, cx);
+        }
         // The short setup waits a moment to know what's missing; with nothing, straight to the tour.
         if self.steps.is_none() {
             self.steps = self.short_steps(cx);
@@ -605,9 +703,6 @@ impl Render for Setup {
         let (number, shown) = akyba_core::onboarding::step_number(&steps, step, repository);
         let (title, lead, body) = self.step_content(name, window, cx);
         let last = akyba_core::onboarding::step_from(&steps, step + 1, repository).is_none();
-        // A step whose title says it all has no line under it.
-        let lead = (!lead.is_empty())
-            .then(|| div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead));
         // Going on is blue once the step has what it's for; with no agent ready or no repository
         // picked it still goes on, quieter.
         let done = match name {
@@ -618,6 +713,37 @@ impl Render for Setup {
         };
         let waits = name == "view" && self.view.is_none();
         let forward = if last { "Done" } else { "Continue" };
+        // Nothing to go back to from the first step (the short setup has no welcome).
+        let footer = chrome::step_footer(
+            akyba_core::onboarding::step_before(&steps, step, repository)
+                .map(|_| chrome::button("back", "Back", false).on_click(cx.listener(|this, _, _, cx| this.back(cx)))),
+            (!last).then(|| {
+                chrome::quiet_button("skip-all", "Skip setup")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped)))
+            }),
+            chrome::button("forward", forward, done)
+                .when(waits, |button| button.opacity(0.4).cursor_default()) // off-scale: not yet, until a view is picked
+                .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+        );
+        self.page(title, Some((number, shown)), lead, body, footer, cx)
+    }
+}
+
+impl Setup {
+    /// A page of setup: its title, where it is among the steps, the line under it, what it shows and
+    /// its foot.
+    fn page(
+        &self,
+        title: &'static str,
+        count: Option<(usize, usize)>,
+        lead: &'static str,
+        body: AnyElement,
+        footer: gpui_kit::Div,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // A step whose title says it all has no line under it.
+        let lead = (!lead.is_empty())
+            .then(|| div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead));
         let content = div()
             .w(px(COLUMN))
             .flex()
@@ -644,24 +770,12 @@ impl Render for Setup {
                                     .text_color(theme::color(color::INK))
                                     .child(title),
                             )
-                            .child(chrome::step_count(number, shown)),
+                            .children(count.map(|(number, of)| chrome::step_count(number, of))),
                     )
                     .children(lead),
             )
             .child(body)
-            // Nothing to go back to from the first step (the short setup has no welcome).
-            .child(chrome::step_footer(
-                akyba_core::onboarding::step_before(&steps, step, repository).map(|_| {
-                    chrome::button("back", "Back", false).on_click(cx.listener(|this, _, _, cx| this.back(cx)))
-                }),
-                (!last).then(|| {
-                    chrome::quiet_button("skip-all", "Skip setup")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped)))
-                }),
-                chrome::button("forward", forward, done)
-                    .when(waits, |button| button.opacity(0.4).cursor_default()) // off-scale: not yet, until a view is picked
-                    .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
-            ));
+            .child(footer);
         // In the middle of the window, and scrolling where it's taller than that (a job's details open
         // in the smallest one).
         let middle = div()
@@ -674,9 +788,7 @@ impl Render for Setup {
             .child(content);
         self.frame(cx).child(div().id("setup-step").size_full().overflow_y_scroll().child(middle)).into_any_element()
     }
-}
 
-impl Setup {
     /// A step's title, the line under it, and what it shows.
     fn step_content(
         &mut self,

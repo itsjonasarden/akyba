@@ -4,6 +4,8 @@
 //! here, from the app's own bundle: an environment variable would reach the panes' shells, and
 //! anything started there would take itself for the test app.
 
+pub mod copy;
+
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 

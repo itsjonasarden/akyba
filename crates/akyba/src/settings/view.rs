@@ -916,6 +916,7 @@ impl SettingsView {
         let main = account.id == akyba_core::agents::accounts::MAIN;
         let is_default = account.id == crate::agents::accounts::default_for(agent, settings);
         let several = crate::agents::accounts::of(agent, settings).len() > 1;
+        let borrowed = crate::agents::accounts::is_borrowed(agent, &account.id, settings);
         let login = crate::agents::accounts::login(agent, &account.id, cx);
         let key = (agent, account.id.clone());
         let (waiting, just) = self.workspace.upgrade().map_or((false, false), |workspace| {
@@ -925,6 +926,7 @@ impl SettingsView {
         let detail = match &login {
             _ if waiting => "Log in in its pane".to_owned(),
             None => "Looking it up…".to_owned(),
+            Some(Login::LoggedOut) if borrowed => "Not logged in. Log in to it in Akyba".to_owned(),
             Some(Login::LoggedOut) => "Not logged in".to_owned(),
             Some(Login::As(None)) if just => format!("{} is logged in", account.name),
             Some(Login::As(None)) => "Logged in".to_owned(),
@@ -947,7 +949,7 @@ impl SettingsView {
         let id = SharedString::from(format!("account-{}-{index}", agent.program()));
         let workspace = self.workspace.clone();
         let mut controls = div().flex().items_center().gap(len(space::SPACE_1));
-        if !waiting && ((!main && matches!(login, Some(Login::LoggedOut))) || !same.is_empty()) {
+        if !waiting && !borrowed && ((!main && matches!(login, Some(Login::LoggedOut))) || !same.is_empty()) {
             let folder = crate::agents::accounts::folder(agent, &account.id, settings);
             let workspace = workspace.clone();
             let id_for_login = account.id.clone();
@@ -965,7 +967,7 @@ impl SettingsView {
         // A spike opens one account's menu by its name (`AKYBA_ACCOUNT_MENU=Work`).
         let spiked = std::env::var("AKYBA_ACCOUNT_MENU").is_ok_and(|name| name == account.name);
         let open = self.account_menu.as_ref() == Some(&key) || (spiked && self.account_menu.is_none());
-        let menu = open.then(|| self.account_menu(agent, &account, main, is_default && several, cx));
+        let menu = open.then(|| self.account_menu(agent, &account, (main, borrowed), is_default && several, cx));
         controls = controls.child(
             div()
                 .relative()
@@ -991,7 +993,7 @@ impl SettingsView {
         &self,
         agent: Agent,
         account: &crate::agents::accounts::Choice,
-        main: bool,
+        (main, borrowed): (bool, bool),
         is_default: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
@@ -1035,10 +1037,14 @@ impl SettingsView {
                 let (workspace, removed) = (workspace.clone(), id.clone());
                 chrome::confirm(
                     format!("Remove {name}?"),
-                    format!(
-                        "Akyba logs it out of {} and forgets it. Agents running on it keep going until they end.",
-                        agent.name()
-                    ),
+                    if borrowed {
+                        "Only here. It stays in Akyba, logged in.".to_owned()
+                    } else {
+                        format!(
+                            "Akyba logs it out of {} and forgets it. Agents running on it keep going until they end.",
+                            agent.name()
+                        )
+                    },
                     "Remove",
                     move |_, cx| {
                         let removed = removed.clone();

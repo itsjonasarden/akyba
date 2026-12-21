@@ -51,6 +51,10 @@ impl Workspace {
         else {
             return;
         };
+        // Its login is the released app's, to change there.
+        if crate::agents::accounts::is_borrowed(agent, id, &self.settings) {
+            return;
+        }
         let project = self.project.clone();
         let Some(tab) = self.spawn_terminal(&project, window, cx) else { return };
         self.place_new(tab);

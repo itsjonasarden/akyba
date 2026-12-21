@@ -345,6 +345,7 @@ impl Workspace {
             agent.resume_with(&session, limit_switch::GO_ON, settings::shell_quote)
         };
         let command = crate::agents::agent_choice::as_typed(&command, cx);
+        let command = crate::agents::accounts::profiled(&command, agent, &account, &self.settings);
         let folder = crate::agents::accounts::folder(agent, &account, &self.settings);
         let shell = std::env::var("SHELL").unwrap_or_default();
         let command = akyba_core::agents::accounts::moved(&command, variable, folder.as_deref(), &shell);

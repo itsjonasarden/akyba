@@ -1065,7 +1065,9 @@ impl AssistantsView {
         let settings = crate::settings::load();
         let agent = self.form.engine.agent;
         let default = crate::agents::accounts::default_for(agent, &settings);
-        let accounts = crate::agents::accounts::of(agent, &settings);
+        // A borrowed one isn't offered: a Codex assistant's profile would have to be written in its folder.
+        let mut accounts = crate::agents::accounts::of(agent, &settings);
+        accounts.retain(|choice| !crate::agents::accounts::is_borrowed(agent, &choice.id, &settings));
         if accounts.len() < 2 {
             return None;
         }

@@ -256,6 +256,17 @@ pub fn with_codex_profile(command: &str) -> String {
     format!("codex{profile}{inline}{rest}")
 }
 
+/// `command`, which starts Codex with the test app's profile, for an account borrowed from the
+/// released app: its folder has only that app's profile, and nothing is added there. That one's
+/// hooks find the pane they run in by its environment, so they reach this app. Without it either
+/// (`there` is false), Codex starts with no profile.
+#[must_use]
+pub fn with_released_profile(command: &str, there: bool) -> String {
+    let own = format!(" -p {}", codex_profile_name(Channel::Test));
+    let released = if there { format!(" -p {}", codex_profile_name(Channel::Released)) } else { String::new() };
+    command.replacen(&own, &released, 1)
+}
+
 /// `command`, which starts an agent as Akyba writes it (`claude …`, `codex -p akyba resume …`),
 /// started with `own` instead: the person's own command for that agent, an alias such as `cdsk`.
 /// Akyba keeps writing the agent's own name until the last moment, so it can still tell which
@@ -512,6 +523,9 @@ mod tests {
         assert_eq!(with_codex_profile("codex -p work"), "codex --no-alt-screen -p work", "a profile of its own stays");
         assert_eq!(with_codex_profile("codex --no-alt-screen"), "codex -p akyba --no-alt-screen");
         assert_eq!(with_codex_profile("claude 'Fix it'"), "claude 'Fix it'");
+        let borrowed = "codex -p akyba-test --no-alt-screen 'Fix it'";
+        assert_eq!(with_released_profile(borrowed, true), "codex -p akyba --no-alt-screen 'Fix it'");
+        assert_eq!(with_released_profile(borrowed, false), "codex --no-alt-screen 'Fix it'");
         let profile =
             codex_profile("", Some("/Applications/Akyba.app/Contents/Resources/plugin/bin/codex-notify"), false);
         assert!(profile.contains("notify = [\"/Applications/Akyba.app/Contents/Resources/plugin/bin/codex-notify\"]"));
