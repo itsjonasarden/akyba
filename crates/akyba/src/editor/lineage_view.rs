@@ -468,8 +468,8 @@ impl LineageView {
     }
 }
 
-/// Each `ref()` and `source()` as a curve from the right edge of what's read to the left edge of
-/// what reads it.
+/// Each `ref()` and `source()` as a line at right angles from the right edge of what's read to the
+/// left edge of what reads it (`elbow`).
 fn edges(view: &LineageView, lit: Option<&[bool]>) -> impl IntoElement {
     let z = view.zoom;
     let offset = view.offset;
@@ -504,11 +504,13 @@ fn edges(view: &LineageView, lit: Option<&[bool]>) -> impl IntoElement {
                 point(bounds.origin.x + offset.x + px(p.x * z), bounds.origin.y + offset.y + px(p.y * z))
             };
             for (from, to, highlighted, dim) in &curves {
-                let (start, end) = (at(*from), at(*to));
-                let reach = (end.x - start.x).max(px(32. * z)) / 2.;
-                let mut path = PathBuilder::stroke(px(if *highlighted { 2. } else { 1.2 }));
+                let [start, turn, back, end] = akyba_core::editor::elbow::elbow((from.x, from.y), (to.x, to.y), false)
+                    .map(|(x, y)| at(Point { x, y }));
+                let mut path = PathBuilder::stroke(px(if *highlighted { 2. } else { 1. }));
                 path.move_to(start);
-                path.cubic_bezier_to(end, point(start.x + reach, start.y), point(end.x - reach, end.y));
+                path.line_to(turn);
+                path.line_to(back);
+                path.line_to(end);
                 let colour: Hsla = if *highlighted {
                     theme::color(color::BLUE)
                 } else if *dim {

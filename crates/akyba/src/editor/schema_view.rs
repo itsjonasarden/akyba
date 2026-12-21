@@ -456,17 +456,16 @@ fn relations(view: &SchemaView, related: Option<&[bool]>) -> impl IntoElement {
                 point(bounds.origin.x + offset.x + px(p.x * z), bounds.origin.y + offset.y + px(p.y * z))
             };
             for (from, to, lit, dim) in &curves {
-                let (start, end) = (at(*from), at(*to));
-                let reach = px((40. * z).max(16.)) * if end.x >= start.x { 1. } else { -1. };
+                // At right angles (`elbow`); between two right edges it turns past both.
                 let same_side = (from.x - to.x).abs() < 1.;
-                let (c1, c2) = if same_side {
-                    (point(start.x + px(40. * z), start.y), point(end.x + px(40. * z), end.y))
-                } else {
-                    (point(start.x + reach, start.y), point(end.x - reach, end.y))
-                };
-                let mut path = PathBuilder::stroke(px(if *lit { 2. } else { 1.2 }));
+                let [start, turn, back, end] =
+                    akyba_core::editor::elbow::elbow((from.x, from.y), (to.x, to.y), same_side)
+                        .map(|(x, y)| at(Point { x, y }));
+                let mut path = PathBuilder::stroke(px(if *lit { 2. } else { 1. }));
                 path.move_to(start);
-                path.cubic_bezier_to(end, c1, c2);
+                path.line_to(turn);
+                path.line_to(back);
+                path.line_to(end);
                 let colour: Hsla = if *lit {
                     theme::color(color::BLUE)
                 } else if *dim {
