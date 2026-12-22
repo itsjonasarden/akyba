@@ -15,6 +15,7 @@ use crate::assistants::items;
 use crate::assistants::job_runs::{Came, Ran, Runs, SHOWN};
 use crate::assistants::jobs::{self, Around, Job, Kept, MOST, Missing, Need, Origin, Wanted, When};
 use crate::assistants::learning::{Said, check_quote};
+use crate::assistants::length::Length;
 use crate::assistants::personality::{Level, Personality};
 use crate::assistants::reach::Look;
 use crate::assistants::reminders::{Reminders, short};
@@ -108,7 +109,12 @@ pub(super) fn note_version(home: &Home, before: &Stood, by: By, now: i64) {
 
 /// What it's told and does, as it stands now.
 pub(super) fn stood(home: &Home) -> Stood {
-    Stood { text: home.load_instructions(), personality: Personality::load(&home.personality()), jobs: jobs_in(home) }
+    Stood {
+        text: home.load_instructions(),
+        personality: Personality::load(&home.personality()),
+        length: Length::load(&home.length()),
+        jobs: jobs_in(home),
+    }
 }
 
 pub(super) fn jobs_in(home: &Home) -> Vec<Job> {
@@ -701,6 +707,28 @@ impl Service {
         Ok(())
     }
 
+    /// How long an assistant's messages are, as the person chose.
+    #[must_use]
+    pub fn length(&self, id: &str) -> Length {
+        Length::load(&self.home(id).length())
+    }
+
+    /// The person chooses how long an assistant's messages are.
+    ///
+    /// # Errors
+    /// Why it can't be, in words.
+    pub fn set_length(&self, id: &str, chosen: &Length, now: i64) -> Result<(), String> {
+        let chosen = chosen.checked()?;
+        self.with_files(id, |home| {
+            if !home.settings().exists() {
+                return Err("There's no such assistant.".to_owned());
+            }
+            Self::noting(home, now, || chosen.save(&home.length())).map_err(|error| text_of(&error))
+        })?;
+        self.changed(id);
+        Ok(())
+    }
+
     /// The model shows more or less of its character, as the person asked in the conversation.
     pub(super) fn set_level(
         &self,
@@ -803,6 +831,7 @@ impl Service {
             change.assistant.problem().map_or(Ok(()), Err)?;
             home.save_instructions(&version.text)
                 .and_then(|()| version.personality.save(&home.personality()))
+                .and_then(|()| version.length.save(&home.length()))
                 .map_err(|error| text_of(&error))
         })?;
         self.with_files(id, |home| note_version(home, &Stood::default(), by, now));

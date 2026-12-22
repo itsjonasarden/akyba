@@ -31,6 +31,7 @@ use akyba_core::assistants::engine::Usage;
 use akyba_core::assistants::job_runs::Ran;
 use akyba_core::assistants::jobs::Job;
 use akyba_core::assistants::learning::{Change, Fact, Rule};
+use akyba_core::assistants::length::Length;
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::on_screen::{Said, quiet_now, said};
 use akyba_core::assistants::personality::Personality;
@@ -444,12 +445,20 @@ pub fn delete(id: &str, cx: &mut App) {
     .detach();
 }
 
-/// What an assistant was told it does, how it talks and whether it asks weekly what to remember, read off
-/// the main thread.
-pub fn told(id: &str, cx: &App) -> Task<(String, Personality, bool)> {
+/// What an assistant was told it does, how it talks, how long it writes and whether it asks weekly what to
+/// remember, read off the main thread.
+pub fn told(id: &str, cx: &App) -> Task<(String, Personality, Length, bool)> {
     let Some(service) = service(cx) else { return Task::ready(<_>::default()) };
     let id = id.to_owned();
-    cx.background_spawn(async move { (service.instructions(&id), service.personality(&id), service.asks_weekly(&id)) })
+    cx.background_spawn(async move {
+        (service.instructions(&id), service.personality(&id), service.length(&id), service.asks_weekly(&id))
+    })
+}
+
+/// Chooses how long an assistant's messages are; `done` hears why when it couldn't be kept.
+pub fn write_as(id: &str, chosen: Length, done: impl FnOnce(Result<(), String>, &mut App) + 'static, cx: &mut App) {
+    let id = id.to_owned();
+    changing(move |service| service.set_length(&id, &chosen, now()), done, cx);
 }
 
 /// Has an assistant ask once a week what to remember, or not.
@@ -482,6 +491,8 @@ impl Global for Unsaved {}
 pub enum Words {
     Does,
     Talks,
+    /// How long it writes, in the person's words.
+    Length,
 }
 
 /// The person writes to an assistant: their message goes in its thread, and its answer follows,
@@ -617,6 +628,7 @@ pub fn versions(id: &str, cx: &App) -> Task<versions::Shown> {
             versions: service.versions(&id),
             text: service.instructions(&id),
             personality: service.personality(&id),
+            length: service.length(&id),
             jobs: service.jobs(&id),
         }
     })

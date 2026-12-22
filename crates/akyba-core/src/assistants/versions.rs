@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::home::{read_json, write_json};
 use super::jobs::{DIGEST, Job, QUIET, STATUS, When, mid_sentence};
+use super::length::{self, Length};
 use super::personality::{Level, Personality};
 use super::reminders::{said, short};
 
@@ -42,6 +43,7 @@ pub enum By {
 pub struct Stood {
     pub text: String,
     pub personality: Personality,
+    pub length: Length,
     pub jobs: Vec<Job>,
 }
 
@@ -49,8 +51,15 @@ impl Stood {
     /// Whether nothing was asked of it yet.
     #[must_use]
     pub fn is_blank(&self) -> bool {
-        self.text.trim().is_empty() && self.jobs.is_empty() && self.personality == Personality::default()
+        self.text.trim().is_empty()
+            && self.jobs.is_empty()
+            && self.personality == Personality::default()
+            && self.length == Length::default()
     }
+}
+
+fn is_normal(length: &Length) -> bool {
+    *length == Length::default()
 }
 
 /// One version.
@@ -64,6 +73,9 @@ pub struct Version {
     /// The level and the person's own text, never a persona's words: those are always today's.
     #[serde(default)]
     pub personality: Personality,
+    /// How long its messages are: the choice and the person's text, never the built-in words.
+    #[serde(default, skip_serializing_if = "is_normal")]
+    pub length: Length,
     /// Every job but one-time reminders, which come and go by themselves.
     pub jobs: Vec<Job>,
     pub by: By,
@@ -183,7 +195,10 @@ impl Version {
     }
 
     fn is(&self, stood: &Stood) -> bool {
-        self.text == stood.text && self.personality == stood.personality && self.jobs == stood.jobs
+        self.text == stood.text
+            && self.personality == stood.personality
+            && self.length == stood.length
+            && self.jobs == stood.jobs
     }
 }
 
@@ -236,6 +251,7 @@ impl Versions {
         let stood = Stood {
             text: stood.text.trim().to_owned(),
             personality: stood.personality.clone(),
+            length: stood.length.clone(),
             jobs: lasting(&stood.jobs),
         };
         if self.kept.last().is_some_and(|last| last.is(&stood)) {
@@ -255,8 +271,8 @@ impl Versions {
             return true;
         }
         let changed = before.map_or_else(|| "The first one".to_owned(), |before| what_changed(before, &stood));
-        let Stood { text, personality, jobs } = stood;
-        self.kept.push(Version { number, at: now, text, personality, jobs, by, changed });
+        let Stood { text, personality, length, jobs } = stood;
+        self.kept.push(Version { number, at: now, text, personality, length, jobs, by, changed });
         let past = self.kept.len().saturating_sub(MOST);
         self.kept.drain(..past);
         true
@@ -360,6 +376,16 @@ fn what_changed(before: &Version, stood: &Stood) -> String {
             "Your words for how it talks changed".to_owned()
         });
     }
+    let (was, is) = (&before.length, &stood.length);
+    if was.level != is.level {
+        changes.push(format!("Length set to {}", is.level.name()));
+    } else if was.own != is.own {
+        changes.push(if is.level == length::Level::Own {
+            "How long it writes reworded".to_owned()
+        } else {
+            "Your words for how long it writes changed".to_owned()
+        });
+    }
     if before.text != stood.text && changes.is_empty() {
         return "Other words, the same jobs".to_owned();
     }
@@ -452,6 +478,27 @@ mod tests {
         );
         let kept = serde_json::to_string(&versions.kept).expect("JSON");
         assert!(crate::assistants::persona::PERSONAS.iter().all(|persona| !kept.contains(persona.character)));
+    }
+
+    #[test]
+    fn a_version_says_how_long_it_wrote_and_never_the_built_in_words() {
+        let mut versions = Versions::default();
+        for (level, own, now) in [
+            (length::Level::Normal, "", 0),
+            (length::Level::Short, "", 1000),
+            (length::Level::Own, "Bullet points.", 2000),
+            (length::Level::Own, "Numbered points.", 3000),
+        ] {
+            let length = Length { level, own: own.into() };
+            assert!(versions.note(&Stood { length, ..Stood::default() }, By::Hand, i64::MAX, now));
+        }
+        assert_eq!(
+            lines(&versions),
+            ["The first one", "Length set to Short", "Length set to My own", "How long it writes reworded"]
+        );
+        let kept = serde_json::to_string(&versions.kept).expect("JSON");
+        assert!(!kept.contains("one or two sentences"), "{kept}");
+        assert!(!serde_json::to_string(&versions.kept[0]).expect("JSON").contains("length"), "Normal writes nothing");
     }
 
     #[test]

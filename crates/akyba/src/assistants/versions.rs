@@ -3,6 +3,7 @@
 //! and brings them back.
 
 use akyba_core::assistants::jobs::Job;
+use akyba_core::assistants::length::{self, Length};
 use akyba_core::assistants::personality::{Level, Personality};
 use akyba_core::assistants::versions::{Side, Version, compared};
 use akyba_design::{color, icon, space, text, tone};
@@ -23,6 +24,7 @@ pub struct Shown {
     pub versions: Vec<Version>,
     pub text: String,
     pub personality: Personality,
+    pub length: Length,
     pub jobs: Vec<Job>,
 }
 
@@ -131,6 +133,14 @@ impl Versions {
         }
         if then.own != is.own && (then.level == Level::Own || is.level == Level::Own) {
             parts = parts.child(part("How it talks", marked(&compared(&then.own, &is.own), cx)));
+        }
+        let (then, is) = (&version.length, &self.shown.length);
+        if then.level != is.level {
+            let levels = [(Side::Now, format!("{} ", is.level.name())), (Side::Then, then.level.name().to_owned())];
+            parts = parts.child(part("Length", marked(&levels, cx)));
+        }
+        if then.own != is.own && (then.level == length::Level::Own || is.level == length::Level::Own) {
+            parts = parts.child(part("How long it writes", marked(&compared(&then.own, &is.own), cx)));
         }
         // The newest is how it is now.
         let restore = (index > 0).then(|| {

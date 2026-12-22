@@ -12,6 +12,7 @@ use akyba_core::agents::Agent;
 use akyba_core::agents::models;
 use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::examples::COUNT;
+use akyba_core::assistants::length::{self, Length};
 use akyba_core::assistants::persona::{self, Mood};
 use akyba_core::assistants::personality::{Level, Personality};
 use akyba_core::assistants::service::Row;
@@ -56,6 +57,7 @@ enum Tab {
 #[derive(Clone)]
 struct Form {
     level: Level,
+    length: length::Level,
     persona: String,
     engine: Engine,
 }
@@ -63,7 +65,12 @@ struct Form {
 impl Form {
     fn new(agent: Agent) -> Self {
         let persona = persona::PERSONAS[0].key.to_owned();
-        Self { level: Level::default(), persona, engine: Engine { agent, ..Engine::default() } }
+        Self {
+            level: Level::default(),
+            length: length::Level::default(),
+            persona,
+            engine: Engine { agent, ..Engine::default() },
+        }
     }
 }
 
@@ -76,6 +83,8 @@ pub struct AssistantsView {
     instructions: Entity<TextareaState>,
     /// How it talks, in the person's own words.
     own_talk: Entity<TextareaState>,
+    /// How long it writes, in the person's own words.
+    own_length: Entity<TextareaState>,
     form: Form,
     /// What each box holds as it's kept, once it's read: other words in it wait for Save.
     kept_words: HashMap<(String, Words), String>,
@@ -117,13 +126,16 @@ impl AssistantsView {
         let instructions = cx.new(|cx| TextareaState::new(window, cx).placeholder("What, and when").auto_grow(4, 14));
         let own_talk =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Left empty, it talks plainly").auto_grow(3, 14));
+        let own_length = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder("e.g. Bullet points, at most five lines").auto_grow(3, 14)
+        });
         let mut subscriptions = vec![cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.edited(cx);
             }
         })];
         // What it does waits for Save: each saved change is read by a model.
-        for field in [&instructions, &own_talk] {
+        for field in [&instructions, &own_talk, &own_length] {
             subscriptions.push(cx.subscribe(field, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.set_aside_words(cx);
@@ -149,6 +161,7 @@ impl AssistantsView {
             name,
             instructions,
             own_talk,
+            own_length,
             kept_words: HashMap::new(),
             examples: Vec::new(),
             more: false,
@@ -264,6 +277,7 @@ impl AssistantsView {
         self.form = match &assistant {
             Some(assistant) => Form {
                 level: Level::default(),
+                length: length::Level::default(),
                 persona: persona::find(&assistant.persona).key.to_owned(),
                 engine: assistant.engine.clone(),
             },
@@ -278,7 +292,7 @@ impl AssistantsView {
             self.instructions.update(cx, |field, cx| field.focus(window, cx));
             self.read_examples(cx);
         } else {
-            for field in [&self.instructions, &self.own_talk] {
+            for field in [&self.instructions, &self.own_talk, &self.own_length] {
                 field.update(cx, |field, cx| field.set_value("", window, cx));
             }
         }
@@ -286,13 +300,15 @@ impl AssistantsView {
             let reading = super::told(&assistant.id, cx);
             let id = assistant.id.clone();
             cx.spawn_in(window, async move |this, cx| {
-                let (does, talks, weekly) = reading.await;
+                let (does, talks, length, weekly) = reading.await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     if this.selected == Some(Selected::Assistant(id.clone())) {
                         this.form.level = talks.level;
+                        this.form.length = length.level;
                         this.asks_weekly = weekly;
                         this.fill(Words::Does, &id, does.trim().to_owned(), window, cx);
                         this.fill(Words::Talks, &id, talks.own, window, cx);
+                        this.fill(Words::Length, &id, length.own, window, cx);
                         cx.notify();
                     }
                 });
@@ -346,6 +362,7 @@ impl AssistantsView {
         match words {
             Words::Does => &self.instructions,
             Words::Talks => &self.own_talk,
+            Words::Length => &self.own_length,
         }
     }
 
@@ -378,7 +395,7 @@ impl AssistantsView {
     /// Keeps what's typed and not saved, for when its assistant is shown again.
     fn set_aside_words(&self, cx: &mut Context<Self>) {
         let Some(id) = self.shown_id() else { return };
-        for words in [Words::Does, Words::Talks] {
+        for words in [Words::Does, Words::Talks, Words::Length] {
             let key = (id.clone(), words);
             if !self.kept_words.contains_key(&key) {
                 continue;
@@ -418,6 +435,7 @@ impl AssistantsView {
                 }
             }
             Words::Talks => super::talk_as(&id, Personality { level: self.form.level, own: words }, saved, cx),
+            Words::Length => super::write_as(&id, Length { level: self.form.length, own: words }, saved, cx),
         }
         cx.notify();
     }
@@ -430,6 +448,16 @@ impl AssistantsView {
         let own = self.kept_words.get(&(id.clone(), Words::Talks)).cloned().unwrap_or_default();
         let told = Self::told(cx);
         super::talk_as(&id, Personality { level, own }, told, cx);
+    }
+
+    /// Picks how long its messages are, or the person's own words; those stay with any choice.
+    fn pick_length(&mut self, level: length::Level, cx: &mut Context<Self>) {
+        self.form.length = level;
+        cx.notify();
+        let Some(Selected::Assistant(id)) = self.selected.clone() else { return };
+        let own = self.kept_words.get(&(id.clone(), Words::Length)).cloned().unwrap_or_default();
+        let told = Self::told(cx);
+        super::write_as(&id, Length { level, own }, told, cx);
     }
 
     /// Reads what a new one could be asked, by what the picked agent is signed in to.
@@ -881,6 +909,7 @@ impl AssistantsView {
             .children(self.jobs.clone())
             .child(chrome::heading("Its character", None).px_0())
             .children(self.render_personality(cx))
+            .children(self.render_length(cx))
             .child(chrome::heading("What runs it", None).px_0())
             .child(slab("Agent", None, self.render_agents(cx), false))
             .children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)))
@@ -948,6 +977,29 @@ impl AssistantsView {
         rows
     }
 
+    /// How long its messages are, or the person's own words, with their box: as Personality is chosen.
+    fn render_length(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let levels = length::Level::ALL;
+        let values: Vec<chrome::Choice> = levels.iter().map(|level| chrome::Choice::new(level.name())).collect();
+        let chosen = levels.iter().position(|level| *level == self.form.length).unwrap_or(0);
+        let view = cx.weak_entity();
+        let choice = chrome::choice("assistant-length", &values, chosen, None, move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| this.pick_length(levels[index], cx));
+        });
+        let detail = match self.form.length {
+            length::Level::Normal => "As long as it takes.",
+            length::Level::Short => "Much shorter: one or two sentences for each thing.",
+            length::Level::Shortest => "Only what you can act on, a line for each thing.",
+            length::Level::Own => "In your words below.",
+        };
+        let mut rows = vec![slab("Length", Some(detail.to_owned()), choice, false)];
+        if self.form.length == length::Level::Own {
+            let detail = "In your words. Who, what's asked of you, when, links and drafts always stay.";
+            rows.push(self.render_box(Words::Length, "How long it writes", detail, cx));
+        }
+        rows
+    }
+
     /// Its versions, under the way back to its settings.
     fn render_versions(versions: Entity<super::versions::Versions>, cx: &mut Context<Self>) -> AnyElement {
         div()
@@ -986,6 +1038,7 @@ impl AssistantsView {
         let (back, save) = match which {
             Words::Does => ("assistant-words-back", "assistant-words-save"),
             Words::Talks => ("assistant-talk-back", "assistant-talk-save"),
+            Words::Length => ("assistant-length-back", "assistant-length-save"),
         };
         let buttons = (made && self.changed_words(which, cx).is_some()).then(|| {
             div().flex().justify_end().child(chrome::button_group(

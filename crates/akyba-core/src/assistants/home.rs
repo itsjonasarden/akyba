@@ -135,6 +135,12 @@ impl Home {
         self.dir.join("personality.json")
     }
 
+    /// How long its messages are, as the person chose ([`super::length`]).
+    #[must_use]
+    pub fn length(&self) -> PathBuf {
+        self.dir.join("length.json")
+    }
+
     /// What it was told it does, and its jobs, as they were ([`super::versions`]).
     #[must_use]
     pub fn versions(&self) -> PathBuf {

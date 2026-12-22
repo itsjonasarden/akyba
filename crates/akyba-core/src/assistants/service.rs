@@ -34,6 +34,7 @@ use super::items::{self, Item};
 use super::job_runs::Came;
 use super::jobs::Kept;
 use super::learning::{self, Change, Fact, Rule, Said};
+use super::length::Length;
 use super::log::{self, Record};
 use super::mcp;
 use super::personality::{self, Personality};
@@ -350,7 +351,13 @@ fn how_to_write(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
         return String::new();
     }
     let chosen = Personality::load(&home.personality());
-    personality::note(persona::find(&assistant.persona), &assistant.name, &chosen)
+    let note = personality::note(persona::find(&assistant.persona), &assistant.name, &chosen);
+    // After the character, so it wins on length; inside the note's parentheses.
+    let length = Length::load(&home.length()).note();
+    match note.strip_suffix(')') {
+        Some(open) => format!("{open}{length})"),
+        None => note + &length,
+    }
 }
 
 /// What of a run's frame holds through its session, with how it talks for a turn.
@@ -358,6 +365,7 @@ fn standing_of(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
     let talks = kind.is_turn().then(|| {
         let chosen = Personality::load(&home.personality());
         personality::words(persona::find(&assistant.persona), &assistant.name, &chosen, &[])
+            + &Length::load(&home.length()).words()
     });
     frame::standing(talks.as_deref())
 }
@@ -370,6 +378,7 @@ fn frame_of(home: &Home, assistant: &Assistant, kind: RunKind, can_learn: bool, 
         let openings = personality::openings(&Thread::at(&home.thread()).page(None, 40).0);
         let chosen = Personality::load(&home.personality());
         personality::words(persona::find(&assistant.persona), &assistant.name, &chosen, &openings)
+            + &Length::load(&home.length()).words()
     });
     frame::frame(&Parts {
         name: &assistant.name,
@@ -2486,6 +2495,7 @@ done
     /// nothing in it: Codex is told of the gateway in its command, first turn and resumed.
     mod checks;
     mod jobs;
+    mod length;
     mod noticing;
     mod personality;
 

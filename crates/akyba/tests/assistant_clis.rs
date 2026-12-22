@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use akyba_bridge::Bridge;
 use akyba_core::agents::{Agent, accounts};
 use akyba_core::assistants::canary::Canary;
+use akyba_core::assistants::length::{self, Length};
 use akyba_core::assistants::mcp::{Pool, WANTS_SIGN_IN};
 use akyba_core::assistants::policy::Policy;
 use akyba_core::assistants::reach::{Look, Places, Reach};
@@ -1016,6 +1017,32 @@ fn check_instructions(agent: Agent) {
     );
 }
 
+/// Each length the person picks reaches the agent's model, after the character, and their own words
+/// replace the built-in ones.
+fn check_length(agent: Agent) {
+    const MINE: &str = "Numbered points, never more than five.";
+    let world = World::new(agent);
+    let (name, id) = (agent.name(), world.assistant.id.as_str());
+    let since = |before: usize| world.model.heard.lock().expect("heard")[before..].to_owned();
+    world.asked("Hello.", clock(), &[]);
+    assert!(!since(0).contains("How long you write"), "{name}: Normal adds nothing");
+    for (level, says, not) in [
+        (length::Level::Short, "one or two sentences per item", "one line per item"),
+        (length::Level::Shortest, "one line per item", "one or two sentences per item"),
+        (length::Level::Own, MINE, "one or two sentences per item"),
+    ] {
+        world.service.set_length(id, &Length { level, own: MINE.into() }, clock()).expect("kept");
+        let before = world.model.heard.lock().expect("heard").len();
+        world.asked("And now?", clock(), &[]);
+        let heard = since(before);
+        // What this turn asked, past what the conversation had before.
+        let asked = heard.rfind("And now?").map_or(heard.as_str(), |at| &heard[at..]);
+        assert!(asked.contains(says) && !asked.contains(not), "{name} {level:?}: {asked}");
+        assert_eq!(asked.contains(MINE), level == length::Level::Own, "{name} {level:?}: the person's words wait");
+    }
+    println!("{name}: each length reaches its model, and the person's own words replace the built-in ones");
+}
+
 /// What Codex itself says its model is given, in the folder of the assistant's runs.
 fn check_codex_roles(world: &World, own: &Path) {
     let work =
@@ -1186,6 +1213,12 @@ fn a_job_is_tried_told_of_when_it_fails_and_stopped_and_the_week_asked_about_on_
 #[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
 fn an_assistant_hears_akybas_rules_and_character_and_no_other_style_on_every_agent() {
     on_every_agent(check_instructions);
+}
+
+#[test]
+#[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
+fn each_length_reaches_the_model_and_my_own_replaces_it_on_every_agent() {
+    on_every_agent(check_length);
 }
 
 #[test]

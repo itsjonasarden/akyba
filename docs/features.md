@@ -194,7 +194,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   and in their form (one writes a tidy list, another three short sentences), and only there: not in what's urgent, what
   it may do, what it writes for others, or Akyba's own lines. A message starts with the plain fact. At Balanced it
   ends with one line in character, at Expressive all that follows is, and neither when someone is upset or came to
-  harm.
+  harm. Length, under it, is how long it writes to you: Normal, Short (one or two sentences for each thing),
+  Shortest (only what you can act on, a line for each thing), or My own, in your words under How long it writes.
+  It holds for its answers, what its jobs tell you, digests and the weekly question, and never drops who, what's
+  asked of you, when, links or drafts. A change of it is a version too.
   Under them: its agent and account; More has its model, the model that sorts what comes in, the Mac it
   runs on (moved to a linked Mac, it takes everything it knows along) and whether it asks once a week
   what to remember: at most five things it noticed in what you wrote to it and in what you did with its

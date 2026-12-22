@@ -65,6 +65,8 @@ impl Service {
             }
             let habits = noticing::habits(&messages, &Thread::at(&home.thread()).edits(), now);
             let Some(prompt) = noticing::prompt(&messages, &habits, &known.refused, now) else { return };
+            // What it asks is written as long as the person chose, as everything it writes.
+            let prompt = prompt + &crate::assistants::length::Length::load(&home.length()).words();
             let result = self.turn(assistant, RunKind::Notice, &prompt, None, now);
             let found = noticing::noticed(
                 result.json.as_ref().filter(|_| result.error.is_none()),
