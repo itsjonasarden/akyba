@@ -1481,11 +1481,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         Point::default()
     }
     /// Akyba's patch: lets the system drag the window from the left press that's going on, as a
-    /// title bar does, smoothly and across displays. `done` is called when the drag is over, its
-    /// release taken, or at once when the button was already up.
-    fn drag_from_press(&self, done: Box<dyn FnOnce()>) {
-        drop(done);
-    }
+    /// title bar does, smoothly and across displays.
+    fn drag_from_press(&self) {}
     /// Akyba's patch: whether the left mouse button is down now, wherever the pointer is.
     fn left_button_down(&self) -> bool {
         false

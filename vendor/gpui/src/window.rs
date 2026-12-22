@@ -3716,15 +3716,9 @@ impl Window {
     }
 
     /// Akyba's patch: has the system drag the window from the left press going on now, as a title
-    /// bar does; a press that's let go before it starts stays a click. The receiver hears when
-    /// the drag is over (the window server's own loop takes the button's release), and is
-    /// cancelled when no drag could start.
-    pub fn drag_from_press(&self) -> futures::channel::oneshot::Receiver<()> {
-        let (over, heard) = futures::channel::oneshot::channel();
-        self.platform_window.drag_from_press(Box::new(move || {
-            let _ = over.send(());
-        }));
-        heard
+    /// bar does; a press that's let go before it starts stays a click.
+    pub fn drag_from_press(&self) {
+        self.platform_window.drag_from_press()
     }
 
     /// Akyba's patch: whether the left mouse button is down now, also outside the window.

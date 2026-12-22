@@ -46,8 +46,7 @@ Every change is marked "Akyba's patch":
   the window at once, `Window::take_keyboard` makes it the key window without activating the app,
   for a click into its text field, `Window::drag_from_press` has AppKit drag it from the press
   going on (`performWindowDragWithEvent:` with that press's mouse-down event, once GPUI has handled
-  it, since the drag runs AppKit's own loop and moving the window calls back into GPUI) and says
-  when that loop returned, which it does when the button comes up, and
+  it, since the drag runs AppKit's own loop and moving the window calls back into GPUI), and
   `origin_on_desktop` and `left_button_down` tell a drag from a click once it's over. The card
   beside an assistant is a child window of its window, attached by Akyba itself through the
   window's AppKit handle.
