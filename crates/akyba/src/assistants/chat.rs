@@ -37,6 +37,8 @@ pub(super) fn measure(words: &Words, more: bool, most: f32, cx: &App) -> [f32; 2
         Kind::Urgent => 3. * space::SPACE_3,
         Kind::Answer | Kind::News => 0.,
     };
+    let head = if words.headed { chrome::CONTROL_HEIGHT + space::SPACE_2 } else { 0. };
+    let said = said + head;
     let step = if more { text::META.line_height + space::SPACE_1 } else { 0. };
     let message_box = chrome::CONTROL_HEIGHT + 2. * space::SPACE_1;
     let high = size::BAR + step + said + card + space::SPACE_3 + space::SPACE_1 + message_box + space::SPACE_3;

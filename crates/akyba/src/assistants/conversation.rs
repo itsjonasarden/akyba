@@ -9,6 +9,7 @@ use akyba_core::assistants::held::{HeldCall, Input, Shown};
 use akyba_core::assistants::on_screen::Stack;
 use akyba_core::assistants::service::Act;
 use akyba_core::assistants::shape::{self, Body, NoticedLine, Shape};
+use akyba_core::assistants::telling::Link;
 use akyba_core::assistants::thread::Message;
 use akyba_design::{color, icon, shadow, space, text, tone};
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -438,6 +439,9 @@ impl Conversation {
         match shape::shape(message) {
             Shape::You(words) => you_said(&words, None),
             Shape::Answer(words) => answer(id, &words),
+            Shape::Telling { source, place, needs_you, links, text, also } => {
+                Self::render_telling(id, (&source, &place, needs_you), &links, &text, &also)
+            }
             Shape::Note(words) => quiet(div().child(words)).into_any_element(),
             Shape::Digest { text, muted } => {
                 let kept = (muted > 0).then(|| {
@@ -591,6 +595,57 @@ impl Conversation {
             .p_0()
             .child(chrome::ask_bar(title))
             .child(div().flex().flex_col().gap(len(space::SPACE_2)).p(len(space::SPACE_3)).children(rows).children(all))
+            .into_any_element()
+    }
+
+    /// What a job's look found, as the assistant told it: a quiet line of where it came from (or that it
+    /// needs your answer, in orange words, the one colour it has), a link to each conversation, the
+    /// message as any of its answers, and the small things in a quiet line under it.
+    fn render_telling(
+        id: u64,
+        (source, place, needs_you): (&str, &str, bool),
+        links: &[Link],
+        text: &str,
+        also: &str,
+    ) -> AnyElement {
+        let open = links.iter().enumerate().map(|(index, link)| {
+            let words = if links.len() == 1 || link.name.is_empty() {
+                format!("Open in {}", if source.is_empty() { "browser" } else { source })
+            } else {
+                format!("Open {}", link.name)
+            };
+            let url = link.url.clone();
+            chrome::quiet_button(("assistant-told-open", id * 8 + index as u64), words)
+                .on_click(move |_, _, cx| cx.open_url(&url))
+                .into_any_element()
+        });
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .min_h(len(chrome::CONTROL_HEIGHT))
+            .text_scale(text::META)
+            .text_color(theme::color(color::INK_MUTED))
+            .when(needs_you, |head| {
+                head.child(div().text_color(theme::color(color::STATUS_NEEDS_YOU)).child("Needs your answer"))
+                    .when(!place.is_empty(), |head| head.child("·"))
+            })
+            .child(place.to_owned())
+            .child(div().flex_1());
+        // One link sits on that line; several, a row of their own under the message, by name, their
+        // words on the message's edge.
+        let (one, several) = if links.len() > 1 { (Vec::new(), open.collect()) } else { (open.collect(), Vec::new()) };
+        let several = (!several.is_empty())
+            .then(|| div().flex().flex_wrap().items_center().ml(px(-space::SPACE_3)).children(several));
+        div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_2))
+            .child(head.children(one))
+            .children((!text.trim().is_empty()).then(|| answer(id, text)))
+            .children((!also.is_empty()).then(|| quiet(div().child(format!("Also: {also}")))))
+            .children(several)
             .into_any_element()
     }
 

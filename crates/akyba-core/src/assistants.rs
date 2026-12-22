@@ -42,6 +42,7 @@ pub mod servers;
 pub mod service;
 pub mod shape;
 pub mod talk;
+pub mod telling;
 pub mod thread;
 pub mod versions;
 pub mod watch;

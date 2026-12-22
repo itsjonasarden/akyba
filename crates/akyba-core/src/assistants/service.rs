@@ -260,6 +260,9 @@ pub struct Service {
     me: Mutex<String>,
     /// What wakes its reminders' thread.
     reminding: reminding::Reminding,
+    /// The drafts made while an assistant tells what a look found, by its id: they come after the
+    /// message that says so, never before it.
+    held_back: Mutex<HashMap<String, Vec<(String, Card)>>>,
 }
 
 /// Marks a part of an assistant's tick as running until it's dropped, a panic included.
@@ -418,6 +421,7 @@ impl Service {
             leaving: Mutex::new(HashMap::new()),
             me: Mutex::new(String::new()),
             reminding: reminding::Reminding::default(),
+            held_back: Mutex::new(HashMap::new()),
         }
     }
 
@@ -516,7 +520,9 @@ impl Service {
                     on: assistant.on,
                     working: live.contains_key(&assistant.id),
                     waiting,
-                    urgent_unread: unread_card(|card| matches!(card, Card::Urgent { .. })),
+                    urgent_unread: unread_card(|card| {
+                        matches!(card, Card::Urgent { .. } | Card::Telling { needs_you: true, .. })
+                    }),
                     brief_unread: unread_card(|card| matches!(card, Card::Brief { .. })),
                     problem: problem.is_some(),
                     asleep: local.is_some_and(|now| persona::asleep(&notify, &now)),
@@ -1446,6 +1452,10 @@ impl Service {
                 Card::Draft { to, text, .. } => Card::Draft { action: action.id, to, text },
                 other => other,
             };
+            if let Some(later) = self.held_back.lock().expect("not poisoned").get_mut(&assistant.id) {
+                later.push((text.to_owned(), card));
+                return Some((action.id, None));
+            }
             let message = Thread::at(&home.thread()).say(From::Assistant, text, Some(card), None, now).ok()?;
             Some((action.id, Some(message.id)))
         });
@@ -2056,35 +2066,71 @@ impl Service {
     /// that quiet. When the job's condition isn't met, nothing; when the turn fails, it's said once.
     fn tell<Tz: TimeZone>(&self, assistant: &Assistant, job: &super::jobs::Job, items: &[Item], at: &DateTime<Tz>) {
         let now = at.timestamp();
+        self.held_back.lock().expect("not poisoned").insert(assistant.id.clone(), Vec::new());
         let mut result =
             self.turn(assistant, RunKind::Task, &frame::tell_prompt(&job.what, &job.why, items), None, now);
         super::job_runs::honest(&mut result);
         let came = Came::of(&result);
         self.with_files(&assistant.id, |home| jobs::note_run(home, &job.id, came.clone(), now));
-        let Came::Told { .. } = came else {
+        if let Came::Told { .. } = came {
+            self.report(assistant, job, None, now);
+            self.post_telling(assistant, items, &result, at);
+        } else {
             match &result.error {
                 Some(why) if why != live::STOPPED => self.report(assistant, job, Some(why), now),
                 _ => self.changed(&assistant.id),
             }
-            return;
-        };
-        self.report(assistant, job, None, now);
-        let text = result.text.trim().to_owned();
-        let mut lines = text.lines().filter(|line| !line.trim().is_empty());
-        let title = lines.next().unwrap_or_default().trim().to_owned();
-        let why = lines.map(str::trim).collect::<Vec<_>>().join("\n");
+        }
+        self.let_out(assistant, now);
+    }
+
+    /// Posts what a job's look found as the assistant told it, a message of its own: where it came from
+    /// over it, its links, and its small things in a line. The person hears of it unless it's only
+    /// small things, which come without a sound.
+    fn post_telling<Tz: TimeZone>(&self, assistant: &Assistant, items: &[Item], result: &RunResult, at: &DateTime<Tz>) {
+        let now = at.timestamp();
+        let telling = super::telling::read(&result.text);
         let source = items.first().map(|item| item.source.clone()).unwrap_or_default();
-        let card = Card::Urgent { source: source.clone(), title, why };
-        let Some(message) = self.post_answer(assistant, &result, Some(card), None, now) else { return };
+        let text = if telling.only_small() { telling.also.clone() } else { telling.text.clone() };
+        let card = Card::Telling {
+            source: source.clone(),
+            from: telling.from.clone(),
+            links: telling.links.clone(),
+            needs_you: telling.needs_you,
+            also: telling.also.clone(),
+        };
+        let told = RunResult { text: text.clone(), ..result.clone() };
+        let Some(message) = self.post_answer(assistant, &told, Some(card), None, now) else { return };
         let quiet = schedule::is_quiet(assistant.notify.quiet_hours.as_ref(), at);
-        if !(quiet && assistant.notify.quiet_means_silent) {
+        if !(telling.only_small() || quiet && assistant.notify.quiet_means_silent) {
+            let place = [source, telling.from].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+            let title = if telling.needs_you { "Needs your answer".to_owned() } else { place.join(" · ") };
             self.emit(Event::Urgent {
                 assistant: assistant.id.clone(),
                 name: assistant.name.clone(),
-                title: source,
+                title,
                 body: text,
                 message: message.id,
             });
+        }
+    }
+
+    /// Posts the drafts held back while an assistant told something, after it, each waiting for the
+    /// person.
+    fn let_out(&self, assistant: &Assistant, now: i64) {
+        let held = self.held_back.lock().expect("not poisoned").remove(&assistant.id).unwrap_or_default();
+        for (text, card) in held {
+            let said = self.with_files(&assistant.id, |home| {
+                Thread::at(&home.thread()).say(From::Assistant, &text, Some(card), None, now).ok()
+            });
+            if let Some(message) = said {
+                self.emit(Event::Action {
+                    assistant: assistant.id.clone(),
+                    name: assistant.name.clone(),
+                    title: text,
+                    message: message.id,
+                });
+            }
         }
     }
 

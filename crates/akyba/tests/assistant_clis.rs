@@ -1098,11 +1098,19 @@ fn check_telling(agent: Agent) {
     let thread =
         "Thread about the acme-web launch: you shared the launch plan; Sam: looks good; Lee: timing?; Ana: yep.";
     write(&calls.with_extension("jsonl.thread"), &json!({"content": [{"type": "text", "text": thread}]}).to_string());
-    let words = "Sam asks in a DM whether the deploy can move to 4. Ana asks you to review ABC-123 today, and in your \
-                 launch thread she agrees with the plan; she sent a picture I can't see.";
-    *world.model.says.lock().expect("says") = Some(words.to_owned());
+    let body = "- **Ana** asks you to review ABC-123 today. Draft below.\n- **Sam** asks whether the deploy can move \
+                to 4; in your launch thread he agrees with the plan, with a picture I can't see.";
+    let words = format!(
+        "From: two conversations\nLink: DM with Ana Ruiz | https://desk.example.com/d/2\n\
+         Link: DM with Sam Lee | https://desk.example.com/d/1\nNeeds you: yes\n{body}\nAlso: a reaction from Lee, nothing for you."
+    );
+    *world.model.says.lock().expect("says") = Some(words.clone());
+    let draft = json!({"tool": format!("{}__send_message", desk.key), "arguments": {"to": "ana", "text": "On it today."},
+        "to": "Ana Ruiz", "text": "On it today."});
     *world.model.plan.lock().expect("plan") =
-        [Step::Desk("read_conversation", json!({"thread": "launch"}))].into_iter().collect();
+        [Step::Desk("read_conversation", json!({"thread": "launch"})), Step::Akyba("draft", draft)]
+            .into_iter()
+            .collect();
     // A look that takes a model comes every half hour. Watching and speaking start together, and
     // speaking asks this week's question meanwhile.
     service.tick_all(now + 31 * 60);
@@ -1120,8 +1128,15 @@ fn check_telling(agent: Agent) {
     }
     let ran = service.usage(id, 0);
     assert!(ran.contains_key("task") && beside(&ran), "{name}: both started together: {:?}", ran.keys());
-    assert_eq!(message.text, words, "{name}: in its own words");
-    assert!(matches!(message.card, Some(Card::Urgent { .. })), "{name}");
+    assert_eq!(message.text, body, "{name}: in its own words");
+    let Some(Card::Telling { from, links, needs_you, also, .. }) = &message.card else { panic!("{name}: {message:?}") };
+    assert_eq!((from.as_str(), links.len(), *needs_you), ("two conversations", 2, true), "{name}");
+    assert_eq!(also, "a reaction from Lee, nothing for you.", "{name}");
+    let after: Vec<_> = service.thread(id, None, 100).0.into_iter().filter(|later| later.id > message.id).collect();
+    assert!(
+        after.iter().any(|later| matches!(later.card, Some(Card::Draft { .. }))),
+        "{name}: the draft comes after the message: {after:?}"
+    );
     let heard = world.model.heard.lock().expect("heard").clone();
     assert!(heard.contains("New from what you watch") && heard.contains("DM with Sam Lee"), "{name}");
     assert!(heard.contains("DM with Ana Ruiz") && !heard.contains("Sort these"), "{name}: nothing sorted");

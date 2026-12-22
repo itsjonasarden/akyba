@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::home::{append_line, read_lines};
 use super::noticing::Noticed;
 use super::personality::Level;
+use super::telling::Link;
 
 /// Who said a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +73,20 @@ pub enum Card {
     Brief { sections: Vec<BriefSection>, muted: usize },
     /// One item that couldn't wait.
     Urgent { source: String, title: String, why: String },
+    /// What a job's look found, told in the assistant's words (the message's text): the service it
+    /// came from and the conversation, a link to each, whether something waits for the person, and
+    /// the small things in a line.
+    Telling {
+        source: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        links: Vec<Link>,
+        #[serde(default)]
+        needs_you: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        also: String,
+    },
     /// A reply it wrote for you; Send makes the held call, after any edit.
     Draft { action: u64, to: String, text: String },
     /// A tool call held for your yes.

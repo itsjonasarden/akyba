@@ -616,9 +616,105 @@ fn what_a_jobs_look_finds_is_told_by_the_assistant_itself_and_nothing_is_sorted_
         assert!(!told.contains("Search results") && !told.contains("DM with Lee Park"), "{name}: only what's new");
         assert!(told.contains("read tools of its server") && told.contains("a picture or a file"), "{name}: {told}");
         let message = last(&world);
-        assert!(matches!(message.card, Some(Card::Urgent { .. })) && message.from == From::Assistant, "{name}");
+        assert!(matches!(message.card, Some(Card::Telling { .. })) && message.from == From::Assistant, "{name}");
         let events = world.service.take_events();
         assert!(events.iter().any(|event| matches!(event, Event::Urgent { .. })), "{name}: the person is told");
         assert!(world.service.job_runs(&id, "j1")[0].came.words().starts_with("Told you"), "{name}");
     }
+}
+
+/// A turn whose answer is `words`, as `agent` streams it.
+fn answers_with(world: &World, agent: Agent, words: &str) {
+    let turn = stream(&TURN, agent).to_owned();
+    let fixture = answer_of(agent, &turn);
+    let escaped = serde_json::to_string(words).expect("words");
+    let escaped = &escaped[1..escaped.len() - 1];
+    // Antigravity's comes in pieces.
+    let said = fixture
+        .split_inclusive(". ")
+        .enumerate()
+        .fold(turn, |turn, (index, piece)| turn.replace(piece.trim_end(), if index == 0 { escaped } else { "" }));
+    std::fs::write(world.bin.join("turn.jsonl"), said).expect("written");
+}
+
+/// A job that tells as it comes, with one look of mail, and its first look taken.
+fn telling_job(world: &World) {
+    let id = world.assistant.id.clone();
+    let mut settings = world.service.get(&id).expect("there");
+    settings.servers = vec!["mail".into()];
+    world.service.save(&settings).expect("saved");
+    let run = say(world, "Tell me of every message to me.", 1000);
+    let job = json!({"what": "every message to me", "quote": "tell me of every message to me",
+        "watch": [{"tool": "mail__list_messages", "arguments": {}, "label": "Chat"}], "watching": "Chat: messages to you"});
+    set(world, &run, &job, 1000);
+    *world.mail.written.lock().expect("written") = Some(search(""));
+    tick(world, &at(9, 0));
+    *world.mail.written.lock().expect("written") = Some(search("1. DM with Sam Lee\n   are the notes ready?\n\n"));
+}
+
+#[test]
+fn a_telling_is_a_message_that_says_where_it_came_from_and_whether_it_needs_you_on_every_agent() {
+    for agent in Agent::ALL {
+        let (world, name) = (fresh(agent), agent.name());
+        telling_job(&world);
+        answers_with(
+            &world,
+            agent,
+            "From: DM with Sam Lee\nLink: DM with Sam Lee | https://chat.example.com/d/1/p2\nNeeds you: yes\n\
+             Sam asks whether the notes are ready.\nHe needs them for Friday.\nAlso: a thanks from Ana, nothing for you.",
+        );
+        world.service.take_events();
+        tick(&world, &at(9, 6));
+        let message = last(&world);
+        let Some(Card::Telling { source, from, links, needs_you, also }) = message.card.clone() else {
+            panic!("{name}: a telling: {message:?}")
+        };
+        assert_eq!((source.as_str(), from.as_str(), needs_you), ("Chat", "DM with Sam Lee", true), "{name}");
+        assert_eq!(links.len(), 1, "{name}");
+        assert_eq!(also, "a thanks from Ana, nothing for you.", "{name}");
+        assert_eq!(message.text, "Sam asks whether the notes are ready.\nHe needs them for Friday.", "{name}");
+        let events = world.service.take_events();
+        let told = events.iter().find_map(|event| match event {
+            Event::Urgent { title, .. } => Some(title.clone()),
+            _ => None,
+        });
+        assert_eq!(told.as_deref(), Some("Needs your answer"), "{name}");
+
+        // Nothing but small things: told, without a sound.
+        *world.mail.written.lock().expect("written") = Some(search("1. DM with Sam Lee\n   thanks!\n\n"));
+        answers_with(&world, agent, "From: DM with Sam Lee\nNeeds you: no\nAlso: a thanks from Sam, nothing for you.");
+        tick(&world, &at(9, 12));
+        let message = last(&world);
+        assert_eq!(message.text, "a thanks from Sam, nothing for you.", "{name}");
+        assert!(matches!(message.card, Some(Card::Telling { needs_you: false, .. })), "{name}");
+        let events = world.service.take_events();
+        assert!(!events.iter().any(|event| matches!(event, Event::Urgent { .. })), "{name}: no sound");
+    }
+}
+
+#[test]
+fn a_draft_made_while_telling_comes_after_the_message_that_says_so() {
+    let world = world(Agent::Codex);
+    let id = world.assistant.id.clone();
+    world.service.held_back.lock().expect("held").insert(id.clone(), Vec::new());
+    let run = running(&world, None);
+    let draft = json!({"tool": "mail__send_reply", "arguments": {"to": "sam@example.com", "body": "Ready."}, "to": "Sam", "text": "Ready."});
+    let (words, refused) = own(&world, &run, "draft", &draft, 1000);
+    assert!(!refused && words.starts_with("Drafted as action"), "{words}");
+    assert!(world.service.thread(&id, None, 1).0.is_empty(), "held back while it tells");
+    own(&world, &run, "post", &json!({"text": "Sam asks whether the notes are ready. Draft below."}), 1001);
+    let told = last(&world).id;
+    let assistant = world.service.get(&id).expect("there");
+    world.service.let_out(&assistant, 1002);
+    let message = last(&world);
+    assert!(matches!(message.card, Some(Card::Draft { .. })) && message.id > told, "after the message");
+    // Out of a telling, a draft comes at once.
+    let (_, refused) = own(
+        &world,
+        &run,
+        "draft",
+        &json!({"tool": "mail__send_reply", "arguments": {"to": "ana@example.com"}, "to": "Ana", "text": "Yes."}),
+        1003,
+    );
+    assert!(!refused && matches!(last(&world).card, Some(Card::Draft { .. })) && last(&world).id > message.id);
 }

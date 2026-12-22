@@ -8,6 +8,7 @@ use super::engine::Usage;
 use super::held::{HeldCall, visible};
 use super::noticing::{self, Answer};
 use super::service::Act;
+use super::telling::Link;
 use super::thread::{Card, CardState, From, Message};
 
 /// One message, as shown.
@@ -23,6 +24,10 @@ pub enum Shape {
     Digest { text: String, muted: usize },
     /// Something that couldn't wait.
     Urgent { title: String, why: String, source: String },
+    /// What a job's look found, in its words: where it came from ("Slack · DM with Sam"), whether
+    /// something waits for you, a link to each conversation, the message in Markdown, and the small
+    /// things in a quiet line.
+    Telling { source: String, place: String, needs_you: bool, links: Vec<Link>, text: String, also: String },
     /// A draft or a call that waits for you: the question, what it would send, and the buttons.
     Ask { question: String, body: Body, answers: Vec<(Act, &'static str)> },
     /// A draft or a call you answered: the question, what it would have sent, and what became of it.
@@ -75,6 +80,24 @@ pub fn shape(message: &Message) -> Shape {
             text: if message.text.trim().is_empty() { listed(sections) } else { message.text.clone() },
             muted: *muted,
         },
+        Card::Telling { source, from, links, needs_you, also } => {
+            let place = [source.as_str(), from.as_str()]
+                .iter()
+                .filter(|part| !part.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            // Only small things: their line is the message.
+            let text = if message.text.trim() == also.trim() { String::new() } else { message.text.clone() };
+            Shape::Telling {
+                source: source.clone(),
+                place,
+                needs_you: *needs_you,
+                links: links.clone(),
+                text,
+                also: also.clone(),
+            }
+        }
         Card::Urgent { source, title, why } => {
             Shape::Urgent { title: title.clone(), why: why.clone(), source: source.clone() }
         }

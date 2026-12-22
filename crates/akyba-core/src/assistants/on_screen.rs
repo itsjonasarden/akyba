@@ -212,6 +212,8 @@ pub struct Words {
     pub lines: Vec<String>,
     /// You haven't read it.
     pub unread: bool,
+    /// It has a line over it, of where it came from and its links.
+    pub headed: bool,
 }
 
 /// What an assistant's thread has for you now.
@@ -316,7 +318,8 @@ pub fn said(messages: &[Message], unread: usize, on: bool, quiet: bool) -> Said 
         let read = seen > 0;
         seen = seen.saturating_sub(1);
         if let Some(kind) = kind(message, messages, read) {
-            words.push(Words { message: message.id, kind, lines: lines(message), unread: !read });
+            let headed = matches!(message.card, Some(Card::Telling { .. }));
+            words.push(Words { message: message.id, kind, lines: lines(message), unread: !read, headed });
         }
     }
     let yours = messages.iter().rev().find(|message| message.from == From::You);
@@ -339,7 +342,7 @@ fn kind(message: &Message, thread: &[Message], read: bool) -> Option<Kind> {
         _ if read => None,
         // They come with the answer to the words they're from, which says more.
         Some(Card::Learned { .. } | Card::Reminder { .. } | Card::Job { .. } | Card::Personality { .. }) => None,
-        Some(Card::Urgent { .. }) => Some(Kind::Urgent),
+        Some(Card::Urgent { .. } | Card::Telling { needs_you: true, .. }) => Some(Kind::Urgent),
         _ if reminds() => Some(Kind::Urgent),
         _ if message.reply_to.is_some() => Some(Kind::Answer),
         _ => Some(Kind::News),
@@ -353,6 +356,7 @@ fn lines(message: &Message) -> Vec<String> {
         Shape::Ask { question, body: Body::Reply(words), .. } => vec![question, words],
         Shape::Ask { question, .. } => vec![question],
         Shape::Urgent { title, why, .. } => vec![title, why],
+        Shape::Telling { text, also, .. } => vec![text, also],
         Shape::Digest { text, .. } | Shape::Answer(text) | Shape::Note(text) => {
             // What it says, past the headings over it.
             let blocks = shape::blocks(&text);
