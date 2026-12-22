@@ -33,7 +33,7 @@ struct SettingsScreen: View {
                         // Only with a Mac that has assistants.
                         if macs.macs.contains(where: { !(macs.session(for: $0).assistants.rows ?? []).isEmpty }) {
                             SettingRow(title: String(localized: "News from assistants")) { Switch(label: String(localized: "News from assistants"), isOn: $notifyAssistants) }
-                            SettingRow(title: String(localized: "Assistant sounds"), detail: String(localized: "Each one's own, on its news and when you pet it.")) {
+                            SettingRow(title: String(localized: "Assistant sounds"), detail: String(localized: "Each one's own, on its news and when you pick it up.")) {
                                 Switch(label: String(localized: "Assistant sounds"), isOn: $assistantSounds)
                             }
                         }

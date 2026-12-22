@@ -7,12 +7,12 @@ struct AssistantSoundsTests {
         #expect(AssistantSounds.file(persona: "Yin", .needsYou) == "akyba-yin-needs-you.caf")
         #expect(AssistantSounds.file(persona: "reel", .briefReady) == "akyba-reel-brief-ready.caf")
         // A persona with no files wears Yin's.
-        #expect(AssistantSounds.file(persona: "nobody", .pet) == "akyba-yin-pet.caf")
+        #expect(AssistantSounds.file(persona: "nobody", .land) == "akyba-yin-land.caf")
     }
 
     @Test func everyFileIsInTheApp() {
         let personas = ["yin", "spool", "ping", "cache", "tab", "socket", "byte", "relay", "reel", "chip", "amp", "null"]
-        let events: [AssistantSounds.Event] = [.pet, .pickup, .land, .done, .notification, .needsYou, .briefReady]
+        let events: [AssistantSounds.Event] = [.pickup, .land, .done, .notification, .needsYou, .briefReady]
         for persona in personas {
             for event in events {
                 let name = AssistantSounds.file(persona: persona, event)

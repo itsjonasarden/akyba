@@ -1,13 +1,13 @@
 import Foundation
 import Security
 
-/// The assistants' own sounds: each persona has one for being petted, picked up and put down, a job
-/// done, news, needing you and a digest (`akyba-<persona>-<event>.caf`, the Mac's files). Whether they
+/// The assistants' own sounds: each persona has one for being picked up and put down, a job done,
+/// news, needing you and a digest (`akyba-<persona>-<event>.caf`, the Mac's files). Whether they
 /// play, and which persona each assistant wears, are kept in the Keychain group the app and its
 /// notification extension share, so a push can sound like the assistant it's from.
 nonisolated enum AssistantSounds {
     enum Event: String, Sendable {
-        case pet, pickup, land, done, notification
+        case pickup, land, done, notification
         case needsYou = "needs-you"
         case briefReady = "brief-ready"
     }

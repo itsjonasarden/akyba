@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// The assistants' sounds in the app: a persona petted, picked up and put down. Ambient, so the silent
+/// The assistants' sounds in the app: a persona picked up and put down. Ambient, so the silent
 /// switch quiets them and music playing goes on; the Assistant sounds switch turns them off.
 @MainActor
 enum PersonaSounds {
@@ -36,31 +36,23 @@ enum PersonaSounds {
 }
 
 extension View {
-    /// A persona to pet and pick up, as on the Mac: a tap pets it; held, it lifts and follows the finger
-    /// a little, and lands where it was when let go. Each with its sound.
-    func pettable(_ persona: String) -> some View {
-        modifier(Pettable(persona: persona))
+    /// A persona to pick up, as on the Mac: held, it lifts with its sound and follows the finger a
+    /// little, and lands where it was when let go, with another. A tap does nothing: no sound.
+    func liftable(_ persona: String) -> some View {
+        modifier(Liftable(persona: persona))
     }
 }
 
-private struct Pettable: ViewModifier {
+private struct Liftable: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let persona: String
     @State private var lifted = false
     @State private var moved = CGSize.zero
-    @State private var hop = false
 
     func body(content: Content) -> some View {
         content
-            .offset(x: moved.width, y: moved.height + (hop ? -6 : 0) + (lifted ? -8 : 0))
+            .offset(x: moved.width, y: moved.height + (lifted ? -8 : 0))
             .contentShape(Rectangle())
-            .onTapGesture {
-                PersonaSounds.play(persona, .pet)
-                guard !reduceMotion else { return }
-                withAnimation(.easeOut(duration: 0.12)) { hop = true } completion: {
-                    withAnimation(.easeIn(duration: 0.16)) { hop = false }
-                }
-            }
             .gesture(
                 LongPressGesture(minimumDuration: 0.3)
                     .sequenced(before: DragGesture(minimumDistance: 0))
@@ -81,10 +73,5 @@ private struct Pettable: ViewModifier {
                         withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { (lifted, moved) = (false, .zero) }
                     }
             )
-            .accessibilityElement()
-            .accessibilityLabel(Text("\(persona.capitalized)"))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(Text("Pets it"))
-            .accessibilityAction { PersonaSounds.play(persona, .pet) }
     }
 }
