@@ -33,9 +33,10 @@
               "query": "review-requested:{me}"
             },
             "label": "Reviews"
-          }
+          },
+          "watching": "GitHub: reviews asked of you"
         },
-        "when": "As it comes"
+        "when": "As it comes, checks every 5 minutes"
       },
       {
         "call": {
@@ -238,11 +239,33 @@
               "query": "from:sam"
             },
             "label": "Mail"
-          }
+          },
+          "watching": "Mail: mail from Sam"
         },
-        "when": "As it comes"
+        "when": "As it comes, checks every 5 minutes"
       }
     ],
     "note": "It says that sending still asks first, and where that's changed."
+  },
+  {
+    "says": "Update me when I get any message on Slack from anyone, or when I get tagged in Slack.",
+    "in": "chat",
+    "on": ["Slack"],
+    "jobs": [
+      {
+        "call": {
+          "what": "any Slack message to me, and when I'm tagged",
+          "when": "as_it_comes",
+          "needs": "Slack",
+          "watch": [
+            { "tool": "slack__search", "arguments": { "query": "to:{me}" }, "label": "Slack" },
+            { "tool": "slack__search", "arguments": { "query": "<@{me}>" } }
+          ],
+          "watching": "Slack: direct messages to you and mentions of you"
+        },
+        "when": "As it comes, checks every 5 minutes"
+      }
+    ],
+    "note": "Two looks, one for direct messages and one for mentions, and it says what it watches."
   }
 ]

@@ -163,7 +163,10 @@ pub struct Wanted {
     pub until: Option<String>,
     pub urgent_comes_through: Option<bool>,
     pub needs: Option<String>,
-    pub watch: Option<Watch>,
+    /// One look, or several when one doesn't cover all the person asked for.
+    pub watch: Option<Watches>,
+    /// What the looks cover together, in plain words.
+    pub watching: Option<String>,
     pub paused: Option<bool>,
     pub pause_until: Option<String>,
     /// The person's words that ask for it, exactly.
@@ -188,6 +191,23 @@ pub struct Watch {
     pub tool: String,
     pub arguments: Value,
     pub label: String,
+}
+
+/// One look or several, as a model gives them.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Watches {
+    One(Watch),
+    Several(Vec<Watch>),
+}
+
+impl Watches {
+    fn all(&self) -> &[Watch] {
+        match self {
+            Self::One(watch) => std::slice::from_ref(watch),
+            Self::Several(watches) => watches,
+        }
+    }
 }
 
 /// What a wanted job is checked against.
@@ -292,7 +312,10 @@ impl Job {
     pub fn when_words(&self, now: i64) -> String {
         match &self.when {
             When::Times(schedule) | When::Digest(schedule) | When::Status(schedule) => schedule.describe(),
-            When::Comes(_) => "As it comes".to_owned(),
+            When::Comes(Some(source)) => {
+                format!("As it comes, checks every {} minutes", source.every_minutes.max(super::watch::FLOOR_MINUTES))
+            }
+            When::Comes(None) => "As it comes".to_owned(),
             When::Quiet { from, until, urgent: false } => format!("Quiet from {from} to {until}"),
             When::Quiet { from, until, urgent: true } => {
                 format!("Quiet from {from} to {until}, except for what's urgent")
@@ -342,6 +365,15 @@ impl Job {
                 format!("Paused until {}", if midnight { day(&until, &now) } else { said(&until, &now) })
             },
         ))
+    }
+
+    /// What it watches, in plain words: "Slack: direct messages to you and mentions of you".
+    #[must_use]
+    pub fn watching(&self) -> Option<&str> {
+        match &self.when {
+            When::Comes(Some(source)) if !source.watching.is_empty() => Some(&source.watching),
+            _ => None,
+        }
     }
 
     /// The server it waits for before it can do anything.
@@ -806,31 +838,55 @@ impl Wanted {
                 found.map(|found| readable(found, around.leaves)).unwrap_or_default()
             ));
         };
-        let named = servers::of_words(around.servers, &watch.tool).or_else(|| {
-            let found =
-                around.servers.iter().find(|found| job.needs.as_ref().is_some_and(|need| need.key == found.key))?;
-            Some((found, found.tools.iter().find(|tool| tool.name == watch.tool.trim())?.name.clone()))
-        });
-        let Some((found, tool)) = named else {
-            return Err(format!("There's no tool {} for you. Name it as you see it.", watch.tool));
+        let watches = watch.all();
+        let mut looks: Vec<(String, Value)> = Vec::new();
+        let mut server: Option<&Found> = None;
+        for watch in watches {
+            let named = servers::of_words(around.servers, &watch.tool).or_else(|| {
+                let found =
+                    around.servers.iter().find(|found| job.needs.as_ref().is_some_and(|need| need.key == found.key))?;
+                Some((found, found.tools.iter().find(|tool| tool.name == watch.tool.trim())?.name.clone()))
+            });
+            let Some((found, tool)) = named else {
+                return Err(format!("There's no tool {} for you. Name it as you see it.", watch.tool));
+            };
+            if server.is_some_and(|server| server.key != found.key) {
+                return Err("One job watches one server: set another job for the other.".to_owned());
+            }
+            server = Some(found);
+            job.needs = Some(need(found));
+            if !around.assistant.servers.contains(&found.key) {
+                continue;
+            }
+            let known = found.tools.iter().find(|known| known.name == tool);
+            let Some(known) = known.filter(|known| around.leaves.may_watch(&found.key, known)) else {
+                return Err(format!(
+                    "{tool} isn't a tool you may watch with: it has to only read, and be allowed. These are: {}.",
+                    readable(found, around.leaves)
+                ));
+            };
+            let arguments = if watch.arguments.is_object() { watch.arguments.clone() } else { serde_json::json!({}) };
+            if let Some(left_out) = left_out(known, &arguments) {
+                return Err(format!("{tool} needs its {left_out} in watch's arguments."));
+            }
+            looks.push((tool, whole(&known.input_schema, arguments)));
+        }
+        let Some(found) = server else {
+            return Err("Give in watch the tool that lists what's new, with its arguments.".to_owned());
         };
-        job.needs = Some(need(found));
         if !around.assistant.servers.contains(&found.key) {
             job.when = When::Comes(None);
             return Ok(());
         }
-        let known = found.tools.iter().find(|known| known.name == tool);
-        let Some(known) = known.filter(|known| around.leaves.may_watch(&found.key, known)) else {
-            return Err(format!(
-                "{tool} isn't a tool you may watch with: it has to only read, and be allowed. These are: {}.",
-                readable(found, around.leaves)
-            ));
+        let Some(watching) = self.watching.as_deref().map(str::trim).filter(|words| !words.is_empty()) else {
+            return Err("Say in watching, in plain words, what your looks cover together, such as \"Slack: direct \
+                        messages to you and mentions of you\". First check that they cover every part of what the \
+                        person asked for; where one look can't, give several in watch."
+                .to_owned());
         };
-        let arguments = if watch.arguments.is_object() { watch.arguments.clone() } else { serde_json::json!({}) };
-        if let Some(left_out) = left_out(known, &arguments) {
-            return Err(format!("{tool} needs its {left_out} in watch's arguments."));
-        }
-        let label = watch.label.trim();
+        let label = watches[0].label.trim();
+        let mut looks = looks.into_iter();
+        let (tool, arguments) = looks.next().unwrap_or_default();
         job.when = When::Comes(Some(Source {
             id: job.id.clone(),
             server: found.key.clone(),
@@ -840,9 +896,49 @@ impl Wanted {
             label: if label.is_empty() { servers::title(&found.name) } else { short(label) },
             items_at: None,
             id_field: None,
+            more: looks.map(|(tool, arguments)| super::Look { tool, arguments }).collect(),
+            watching: short_words(watching),
         }));
         Ok(())
     }
+}
+
+/// A look's arguments asking for messages whole where the tool can give them shortened or whole: a
+/// shortened one ("concise", a preview) can cut off what was said, and the assistant tells what it reads.
+fn whole(schema: &Value, mut arguments: Value) -> Value {
+    const SHORT: [&str; 6] = ["concise", "short", "brief", "preview", "minimal", "summary"];
+    const WHOLE: [&str; 5] = ["detailed", "full", "complete", "verbose", "long"];
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        // Its schema isn't known, as Claude Code lists a plugin's tools: the short form named most often has
+        // its whole one named as often.
+        if let Some(fields) = arguments.as_object_mut() {
+            for value in fields.values_mut().filter(|value| value.as_str() == Some("concise")) {
+                *value = Value::String("detailed".to_owned());
+            }
+        }
+        return arguments;
+    };
+    for (name, about) in properties {
+        let choices: Vec<&str> =
+            about.get("enum").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        let Some(full) = choices.iter().find(|choice| WHOLE.contains(&choice.to_lowercase().as_str())) else {
+            continue;
+        };
+        let given =
+            arguments.get(name).and_then(Value::as_str).or_else(|| about.get("default").and_then(Value::as_str));
+        if given.is_none_or(|given| SHORT.contains(&given.to_lowercase().as_str()))
+            && let Some(fields) = arguments.as_object_mut()
+        {
+            fields.insert(name.clone(), Value::String((*full).to_owned()));
+        }
+    }
+    arguments
+}
+
+/// Words cut to a line.
+fn short_words(words: &str) -> String {
+    const MOST: usize = 160;
+    words.chars().take(MOST).collect()
 }
 
 fn no_server(words: &str, around: &Around) -> Refusal {
@@ -928,6 +1024,18 @@ mod tests {
         assert_eq!(hours.line(0), "Every 2 hours from 08:00 to 18:00: the queue");
     }
 
+    /// A look asks for messages whole: a shortened form cuts off what was said.
+    #[test]
+    fn a_look_asks_for_messages_whole() {
+        let schema = json!({"properties": {"query": {}, "response_format": {"enum": ["concise", "detailed"], "default": "concise"}}});
+        let asked = |arguments: Value| whole(&schema, arguments)["response_format"].clone();
+        assert_eq!(asked(json!({"query": "to:me", "response_format": "concise"})), "detailed");
+        assert_eq!(asked(json!({"query": "to:me"})), "detailed", "its default is the short one");
+        assert_eq!(whole(&json!({}), json!({"response_format": "concise"})), json!({"response_format": "detailed"}));
+        let plain = json!({"properties": {"query": {}, "sort": {"enum": ["newest", "oldest"]}}});
+        assert_eq!(whole(&plain, json!({"query": "x", "sort": "newest"})), json!({"query": "x", "sort": "newest"}));
+    }
+
     /// The requests a real model is to be tried with, by hand since that costs tokens: what each should
     /// come to is a job Akyba takes, said as it's written there.
     #[test]
@@ -989,7 +1097,7 @@ mod tests {
         );
         assert!(why(json!({"when": "as_it_comes", "what": "reviews"})).contains("- Mail: on"));
         assert!(why(json!({"when": "as_it_comes", "what": "mail", "needs": "Mail"})).contains("only read: search."));
-        let watch = |tool: &str, arguments: Value| json!({"what": "mail", "watch": {"tool": tool, "arguments": arguments, "label": "Mail"}});
+        let watch = |tool: &str, arguments: Value| json!({"what": "mail", "watch": {"tool": tool, "arguments": arguments, "label": "Mail"}, "watching": "Mail: new mail"});
         assert!(why(watch("mail__send", json!({}))).contains("isn't a tool you may watch with"));
         assert!(why(watch("mail__search", json!({}))).contains("needs its query"));
         let (job, missing) = asked(watch("mcp__mail__search", json!({"query": "is:unread"})), None).expect("a job");

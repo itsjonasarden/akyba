@@ -1877,32 +1877,25 @@ impl Service {
         let mut fresh = Vec::new();
         let mut looked: Vec<(String, Result<(), checks::Blind>)> = Vec::new();
         for source in due {
-            let cursor = cursors.entry(source.id.clone()).or_default();
-            if let Err(blind) = checks::watchable(&servers, &may.leaves(), &source, who.agent) {
-                cursor.failed(&blind.why, now);
-                looked.push((source.id, Err(blind)));
-                continue;
-            }
-            let since = if cursor.fetched == 0 { now - 86_400 } else { cursor.fetched };
-            let arguments = items::fill(&source.arguments, since, &me);
-            match self.upstream.call(&who, &source.server, &source.tool, &arguments) {
-                Ok(called) => {
-                    self.note_carried(assistant, called.usage, now);
-                    if mcp::is_error(&called.result) {
-                        let why = first_line(&mcp::result_text(&called.result));
-                        cursor.failed(&why, now);
-                        looked.push((source.id, Err(checks::Blind::passing(why))));
+            // Each look of a job keeps what it saw apart; the job hears of its failing once.
+            let mut outcome: Result<(), checks::Blind> = Ok(());
+            for look in source.looks() {
+                let cursor = cursors.entry(look.id.clone()).or_default();
+                let failed = match self.look_once(assistant, &look, (&servers, &may.leaves(), &who, &me), cursor, now) {
+                    Ok(mut found) => {
+                        for item in &mut found {
+                            item.job.clone_from(&source.id);
+                        }
+                        fresh.extend(found);
                         continue;
                     }
-                    let (at, id) = (source.items_at.as_deref(), source.id_field.as_deref());
-                    fresh.extend(cursor.fresh(items::split(&called.result, &source.label, at, id), now));
-                    looked.push((source.id, Ok(())));
-                }
-                Err(error) => {
-                    cursor.failed(&error, now);
-                    looked.push((source.id, Err(checks::Blind::passing(error))));
+                    Err(blind) => blind,
+                };
+                if outcome.is_ok() {
+                    outcome = Err(failed);
                 }
             }
+            looked.push((source.id, outcome));
         }
         self.with_files(&assistant.id, |home| {
             let _ = items::save_cursors(&home.cursors(), &cursors);
@@ -1922,6 +1915,50 @@ impl Service {
         }
     }
 
+    /// One look of a source: what's new in what it brings, each item a message where its answer can be split
+    /// into them. One block that can't be comes with what the same look brought last time.
+    fn look_once(
+        &self,
+        assistant: &Assistant,
+        look: &super::Source,
+        (servers, leaves, who, me): (&Result<Vec<Found>, String>, &Leaves, &Who, &str),
+        cursor: &mut items::Cursor,
+        now: i64,
+    ) -> Result<Vec<Item>, checks::Blind> {
+        if let Err(blind) = checks::watchable(servers, leaves, look, who.agent) {
+            cursor.failed(&blind.why, now);
+            return Err(blind);
+        }
+        let since = if cursor.fetched == 0 { now - 86_400 } else { cursor.fetched };
+        let arguments = items::fill(&look.arguments, since, me);
+        match self.upstream.call(who, &look.server, &look.tool, &arguments) {
+            Ok(called) => {
+                self.note_carried(assistant, called.usage, now);
+                if mcp::is_error(&called.result) {
+                    let why = first_line(&mcp::result_text(&called.result));
+                    cursor.failed(&why, now);
+                    return Err(checks::Blind::passing(why));
+                }
+                let found =
+                    items::split(&called.result, &look.label, look.items_at.as_deref(), look.id_field.as_deref());
+                let whole = (found.len() == 1).then(|| found[0].text.clone());
+                let before = cursor.last.take().unwrap_or_default();
+                let mut fresh = cursor.fresh(found, now);
+                if whole.is_some() {
+                    for item in &mut fresh {
+                        item.before.clone_from(&before);
+                    }
+                }
+                cursor.last = whole;
+                Ok(fresh)
+            }
+            Err(error) => {
+                cursor.failed(&error, now);
+                Err(checks::Blind::passing(error))
+            }
+        }
+    }
+
     /// Triages one batch of what's waiting, if anything is.
     fn triage<Tz: TimeZone>(&self, assistant: &Assistant, at: &DateTime<Tz>) {
         let now = at.timestamp();
@@ -1937,11 +1974,39 @@ impl Service {
         if batch.is_empty() {
             return;
         }
+        let digest = !assistant.notify.digest.days.is_empty();
+        // What a job's look found is told as the job's words say, by the assistant itself; only what
+        // watched sources from before jobs bring for the digest is sorted.
+        let jobs = self.jobs(&assistant.id);
+        let job_of = |item: &Item| {
+            let id = if item.job.is_empty() {
+                assistant.sources.iter().find(|source| source.label == item.source).map(|source| source.id.as_str())
+            } else {
+                Some(item.job.as_str())
+            };
+            jobs.iter().find(|job| Some(job.id.as_str()) == id && (job.from != super::jobs::Origin::Hand || !digest))
+        };
+        let mut told: Vec<(&super::jobs::Job, Vec<Item>)> = Vec::new();
+        let mut batch_left = Vec::new();
+        for item in batch {
+            match job_of(&item) {
+                Some(job) => match told.iter_mut().find(|(known, _)| known.id == job.id) {
+                    Some((_, items)) => items.push(item),
+                    None => told.push((job, vec![item])),
+                },
+                None => batch_left.push(item),
+            }
+        }
+        for (job, items) in told {
+            self.tell(assistant, job, &items, at);
+        }
+        let batch = batch_left;
+        if batch.is_empty() {
+            return;
+        }
         let home = self.home(&assistant.id);
         let rules = learning::load_rules(&home.rules());
-        let digest = !assistant.notify.digest.days.is_empty();
         let result = self.turn(assistant, RunKind::Triage, &frame::triage_prompt(&batch, digest), None, now);
-        let unsorted = result.error.is_some() || result.json.is_none();
         let sorted = frame::sorted(result.json.as_ref().filter(|_| result.error.is_none()), &batch, &rules);
         let quiet = schedule::is_quiet(assistant.notify.quiet_hours.as_ref(), at);
         let urgent = self.with_files(&assistant.id, |home| {
@@ -1964,8 +2029,6 @@ impl Service {
                             urgent.push((sorted.item.title, sorted.why, message.id));
                         }
                     }
-                    // With no digest it isn't asked for; but what couldn't be sorted isn't lost.
-                    Verdict::Digest if !digest && !unsorted => {}
                     Verdict::Urgent | Verdict::Digest => {
                         let was_urgent = sorted.verdict == Verdict::Urgent;
                         let _ = append_line(&home.inbox(), &Waiting { item: sorted.item, why: sorted.why, was_urgent });
@@ -1984,6 +2047,43 @@ impl Service {
                 title,
                 body,
                 message,
+            });
+        }
+    }
+
+    /// Tells what a job's look found, in the assistant's own words and as the job asks: one message for
+    /// all of it, with the card of news that came, and a notification unless its quiet hours keep even
+    /// that quiet. When the job's condition isn't met, nothing; when the turn fails, it's said once.
+    fn tell<Tz: TimeZone>(&self, assistant: &Assistant, job: &super::jobs::Job, items: &[Item], at: &DateTime<Tz>) {
+        let now = at.timestamp();
+        let mut result =
+            self.turn(assistant, RunKind::Task, &frame::tell_prompt(&job.what, &job.why, items), None, now);
+        super::job_runs::honest(&mut result);
+        let came = Came::of(&result);
+        self.with_files(&assistant.id, |home| jobs::note_run(home, &job.id, came.clone(), now));
+        let Came::Told { .. } = came else {
+            match &result.error {
+                Some(why) if why != live::STOPPED => self.report(assistant, job, Some(why), now),
+                _ => self.changed(&assistant.id),
+            }
+            return;
+        };
+        self.report(assistant, job, None, now);
+        let text = result.text.trim().to_owned();
+        let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+        let title = lines.next().unwrap_or_default().trim().to_owned();
+        let why = lines.map(str::trim).collect::<Vec<_>>().join("\n");
+        let source = items.first().map(|item| item.source.clone()).unwrap_or_default();
+        let card = Card::Urgent { source: source.clone(), title, why };
+        let Some(message) = self.post_answer(assistant, &result, Some(card), None, now) else { return };
+        let quiet = schedule::is_quiet(assistant.notify.quiet_hours.as_ref(), at);
+        if !(quiet && assistant.notify.quiet_means_silent) {
+            self.emit(Event::Urgent {
+                assistant: assistant.id.clone(),
+                name: assistant.name.clone(),
+                title: source,
+                body: text,
+                message: message.id,
             });
         }
     }
@@ -2074,6 +2174,8 @@ mod tests {
         state: Mutex<Option<State>>,
         /// What it answers every call with, as an error.
         broken: Mutex<Option<String>>,
+        /// What its list answers with as text, in place of its mails as JSON: a search's written list.
+        written: Mutex<Option<String>>,
     }
 
     impl FakeMail {
@@ -2090,6 +2192,7 @@ mod tests {
                 stopped: Mutex::default(),
                 state: Mutex::default(),
                 broken: Mutex::default(),
+                written: Mutex::default(),
             }
         }
 
@@ -2123,7 +2226,10 @@ mod tests {
             self.asked_of.lock().expect("asked").push(who.clone());
             self.calls.lock().expect("calls").push((server.to_owned(), tool.to_owned(), arguments.clone()));
             let text = match tool {
-                "list_messages" => Value::Array(self.mails.lock().expect("mails").clone()).to_string(),
+                "list_messages" => match self.written.lock().expect("written").clone() {
+                    Some(written) => json!({ "results": written }).to_string(),
+                    None => Value::Array(self.mails.lock().expect("mails").clone()).to_string(),
+                },
                 _ => "Sent.".to_owned(),
             };
             let carried = *self.carried.lock().expect("carried");
@@ -2636,6 +2742,7 @@ done
                 label: "Mail".into(),
                 items_at: None,
                 id_field: None,
+                ..Default::default()
             };
             world.service.watch(&id, source).expect("watched");
             let before = world.service.get(&id).expect("there");
@@ -3062,6 +3169,7 @@ done
                 label: "Mail".into(),
                 items_at: None,
                 id_field: None,
+                ..Default::default()
             }];
             assistant.notify.status = None;
             assistant.notify.digest = every_minute.clone();
@@ -3079,7 +3187,13 @@ done
         );
         let home = Home::of(&world.service.setup.root, &slow.id);
         let waited = Waiting {
-            item: Item { key: "k".into(), source: "Mail".into(), title: "A mail".into(), text: "A mail".into() },
+            item: Item {
+                key: "k".into(),
+                source: "Mail".into(),
+                title: "A mail".into(),
+                text: "A mail".into(),
+                ..Default::default()
+            },
             why: String::new(),
             was_urgent: false,
         };
@@ -3127,6 +3241,7 @@ done
                 label: "Mail".into(),
                 items_at: None,
                 id_field: None,
+                ..Default::default()
             }];
             assistant.notify.digest =
                 Schedule { days: Day::ALL.to_vec(), at: "10:00".into(), every: None, until: None };
@@ -3195,6 +3310,7 @@ done
             label: "Mail".into(),
             items_at: None,
             id_field: None,
+            ..Default::default()
         }];
         world.service.save(&assistant).expect("saved");
         for minute in [0, 5, 10, 15] {

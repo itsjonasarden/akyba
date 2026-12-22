@@ -361,7 +361,8 @@ impl Service {
                 change.put(job, now);
             }
             change.assistant.problem().map_or(Ok(()), Err)?;
-            let text = format!("{verb}: {}", told.told(now));
+            let watches = told.watching().map(|watching| format!(". Watches {watching}")).unwrap_or_default();
+            let text = format!("{verb}: {}{watches}", told.told(now));
             let thread = Thread::at(&home.thread());
             // An earlier line of the same job can't be undone past this one.
             let earlier = change.kept.lines_before(&told.id, undoes);
@@ -457,7 +458,17 @@ impl Service {
         let replaces = was.map(|was| was.id.clone()).unwrap_or_default();
         let by = Self::made_by(context, &wanted.quote);
         let job = self.change_with_line(id, by, verb, &replaces, Some(&job), now)?;
-        let mut words = format!("Kept as {}: {}.", job.id, job.line(now).trim_end_matches('.'));
+        let watches = job.watching().map(|watching| format!(" It watches {watching}.")).unwrap_or_default();
+        let mut words = format!("Kept as {}: {}.{watches}", job.id, job.line(now).trim_end_matches('.'));
+        // Its first look comes within the minute, and only learns what's already there.
+        self.with_files(id, |home| {
+            let mut cursors = items::load_cursors(&home.cursors());
+            let before = cursors.len();
+            cursors.retain(|source, _| source != &job.id && !source.starts_with(&format!("{}.", job.id)));
+            if cursors.len() != before {
+                let _ = items::save_cursors(&home.cursors(), &cursors);
+            }
+        });
         match missing {
             Some(Missing::Off(need)) => {
                 self.ask_to_connect(assistant, &need, now);

@@ -114,7 +114,7 @@ pub struct Engine {
 
 /// Something an assistant watches: one read tool of one server, called every few minutes (without a
 /// model wherever its agent can), whose answer is split into items and kept only when new.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Source {
     pub id: String,
     /// The server's key.
@@ -137,6 +137,39 @@ pub struct Source {
     /// The field that names an item, when it isn't one of [`items::ID_FIELDS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id_field: Option<String>,
+    /// More looks at the same server, for what one look doesn't cover of what the person asked: each its
+    /// own tool and arguments, what it finds seen apart from the others'.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<Look>,
+    /// What its looks cover together, in plain words: "Slack: direct messages to you and mentions of you".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub watching: String,
+}
+
+/// One more look of a source: a read tool of its server, and its arguments.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Look {
+    pub tool: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+}
+
+impl Source {
+    /// Each look as a source of its own, the first with this one's id and each other with `<id>.<n>`, so
+    /// each keeps what it has seen apart.
+    #[must_use]
+    pub fn looks(&self) -> Vec<Source> {
+        let first = Source { more: Vec::new(), ..self.clone() };
+        let others = self.more.iter().enumerate().map(|(index, look)| Source {
+            id: format!("{}.{}", self.id, index + 2),
+            tool: look.tool.clone(),
+            arguments: look.arguments.clone(),
+            items_at: None,
+            id_field: None,
+            ..first.clone()
+        });
+        std::iter::once(first.clone()).chain(others).collect()
+    }
 }
 
 fn five() -> u32 {

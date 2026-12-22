@@ -51,11 +51,12 @@ fn job_tools() -> [Value; 2] {
                 "until": {"type": "string", "description": "17:00: the last of the day with every_hours, or when quiet ends."},
                 "urgent_comes_through": {"type": "boolean", "description": "For quiet: what can't wait still comes."},
                 "needs": {"type": "string", "description": "The server it can't do without, as list_jobs names it, also when it's off: ClickUp. Only the person can switch one on; Akyba asks them."},
-                "watch": {"type": "object", "description": "For as_it_comes: the read tool that lists what's new, which Akyba calls every few minutes, comparing what comes back.", "properties": {
+                "watch": {"type": "array", "description": "For as_it_comes: the read tools of one server that list what's new, which Akyba calls every few minutes, comparing what comes back. One look, or several when one doesn't cover every part of what the person asked: for direct messages and mentions, a look for each unless one query finds both. Ask for messages whole where a tool can answer shortened or whole (a response_format of detailed, not concise).", "items": {"type": "object", "properties": {
                     "tool": {"type": "string", "description": "Its full name, as you see it."},
                     "arguments": {"type": "object", "description": "Its arguments. {since}, {since_iso} and {me} are filled in each time: since the last look, and the person's address."},
-                    "label": {"type": "string", "description": "What it's called where its news shows: Reviews."}
-                }, "required": ["tool", "arguments"]},
+                    "label": {"type": "string", "description": "What it's called where its news shows: Slack."}
+                }, "required": ["tool", "arguments"]}},
+                "watching": {"type": "string", "description": "For as_it_comes: what the looks cover together, in plain words the person reads: Slack: direct messages to you and mentions of you. Check first that it covers every part of what they asked."},
                 "paused": {"type": "boolean", "description": "true pauses the job, false has it go on."},
                 "pause_until": {"type": "string", "description": "Pause it until then, when it goes on by itself: 2026-12-28 for the start of that day, or 2026-12-28 09:00."},
                 "quote": {"type": "string", "description": "The person's words that ask for it, exactly."}

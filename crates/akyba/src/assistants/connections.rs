@@ -659,6 +659,7 @@ impl Connections {
             label: if label.is_empty() { server.name.clone() } else { label },
             items_at: None,
             id_field: None,
+            ..Default::default()
         };
         self.source_label.update(cx, |field, cx| field.set_value("", window, cx));
         self.change(move |service, id| service.watch(id, source), cx);

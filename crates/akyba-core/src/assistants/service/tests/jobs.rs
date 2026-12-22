@@ -200,7 +200,7 @@ fn a_job_waits_for_its_server_until_the_person_switches_it_on_on_every_agent() {
         assert!(asked[0].contains("tell me when Ana writes") && asked[0].contains("is on now"), "{name}: {asked:?}");
         world.service.start_waiting(&id, eight);
         assert_eq!(runs(&world).len(), 1, "{name}: once");
-        let finished = json!({"id": "j2", "quote": "tell me when Ana writes", "watch": {"tool": "mail__list_messages", "arguments": {}, "label": "Mail"}});
+        let finished = json!({"id": "j2", "quote": "tell me when Ana writes", "watching": "Mail: mail from Ana", "watch": {"tool": "mail__list_messages", "arguments": {}, "label": "Mail"}});
         set(&world, &run, &finished, eight);
         assert_eq!(world.service.get(&id).expect("there").sources.len(), 1, "{name}");
         tick(&world, &at(9, 59));
@@ -370,7 +370,13 @@ fn without_a_digest_what_had_to_wait_still_comes_and_what_isnt_asked_for_doesnt(
     world.service.stop_job(&id, "digest", 1).expect("stopped");
     world.service.stop_job(&id, "status", 1).expect("stopped");
     let waiting = Waiting {
-        item: Item { key: "k".into(), source: "Mail".into(), title: "acme-web is down".into(), text: "x".into() },
+        item: Item {
+            key: "k".into(),
+            source: "Mail".into(),
+            title: "acme-web is down".into(),
+            text: "x".into(),
+            ..Default::default()
+        },
         why: "It's down.".into(),
         was_urgent: true,
     };
@@ -561,5 +567,58 @@ fn going_back_runs_nothing_and_says_only_that_it_did_on_every_agent() {
         );
         tick(&world, &(at(9, 0) + chrono::Duration::days(1)));
         assert_eq!(runs(&world).len(), 1, "{name}: it runs at its next time");
+    }
+}
+
+/// A made-up search's written list: a heading, then each message under a number or a channel's heading.
+fn search(first: &str) -> String {
+    format!(
+        "# Search results for: to:me\n\n{first}1. DM with Lee Park\n   lunch on friday?\n\n### #acme-web\n\
+         Ana Ruiz, in the thread you started about the launch (3 replies): @you yep.\n   [image attached]"
+    )
+}
+
+#[test]
+fn what_a_jobs_look_finds_is_told_by_the_assistant_itself_and_nothing_is_sorted_away_on_every_agent() {
+    for agent in Agent::ALL {
+        let (world, name) = (fresh(agent), agent.name());
+        let id = world.assistant.id.clone();
+        let mut settings = world.service.get(&id).expect("there");
+        settings.servers = vec!["mail".into()];
+        world.service.save(&settings).expect("saved");
+        assert!(world.service.get(&id).expect("there").notify.digest.days.is_empty() || lines(&world).is_empty());
+        let run = say(&world, "Tell me of any message to me, or when I'm tagged.", 1000);
+        let job = json!({"what": "any message to me, or when I'm tagged", "quote": "tell me of any message to me, or when I'm tagged",
+            "watch": [{"tool": "mail__list_messages", "arguments": {}, "label": "Chat"}, {"tool": "mail__list_messages", "arguments": {"tagged": true}}],
+            "watching": "Chat: direct messages to you and mentions of you"});
+        let words = set(&world, &run, &job, 1000);
+        assert!(words.contains("It watches Chat: direct messages to you and mentions of you."), "{name}: {words}");
+        assert!(last(&world).text.ends_with("Watches Chat: direct messages to you and mentions of you"), "{name}");
+        assert!(lines(&world)[0].starts_with("As it comes, checks every 5 minutes"), "{name}");
+        *world.mail.written.lock().expect("written") = Some(search(""));
+        let (said, turns) = (texts(&world).len(), runs(&world).len());
+        // The first look comes within the minute, and only learns what's there.
+        tick(&world, &at(9, 0));
+        assert_eq!((runs(&world).len(), texts(&world).len()), (turns, said), "{name}: nothing told of what was there");
+        let calls = world.mail.calls.lock().expect("calls").len();
+        assert_eq!(calls, 2, "{name}: both looks");
+        // Two direct messages and a mention come; there's no digest, and no sorting.
+        *world.mail.written.lock().expect("written") = Some(search(
+            "1. DM with Sam Lee\n   the deploy moved to 4, ok?\n\n2. DM with Ana Ruiz\n   can you review ABC-123 today?\n\n",
+        ));
+        world.service.take_events();
+        tick(&world, &at(9, 6));
+        let ran = runs(&world);
+        assert!(!ran.iter().any(|run| run.contains("Sort these")), "{name}: nothing sorted");
+        let told = ran.last().expect("a turn");
+        assert!(told.contains("New from what you watch") && told.contains("any message to me"), "{name}: {told}");
+        assert!(told.contains("DM with Sam Lee") && told.contains("DM with Ana Ruiz"), "{name}: each new message");
+        assert!(!told.contains("Search results") && !told.contains("DM with Lee Park"), "{name}: only what's new");
+        assert!(told.contains("read tools of its server") && told.contains("a picture or a file"), "{name}: {told}");
+        let message = last(&world);
+        assert!(matches!(message.card, Some(Card::Urgent { .. })) && message.from == From::Assistant, "{name}");
+        let events = world.service.take_events();
+        assert!(events.iter().any(|event| matches!(event, Event::Urgent { .. })), "{name}: the person is told");
+        assert!(world.service.job_runs(&id, "j1")[0].came.words().starts_with("Told you"), "{name}");
     }
 }

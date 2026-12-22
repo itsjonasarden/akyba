@@ -191,7 +191,8 @@ impl Jobs {
         let (title, when) = if job.what.is_empty() { (when, None) } else { (sentence(&job.what), Some(when)) };
         let paused = job.paused_words(now);
         let waits = shown.waits_for.as_ref().map(|(name, _)| format!("Waits until {name} is on"));
-        let detail: Vec<String> = [when, paused, waits].into_iter().flatten().collect();
+        let watches = job.watching().map(|watching| format!("Watches {watching}"));
+        let detail: Vec<String> = [when, watches, paused, waits].into_iter().flatten().collect();
         let words = div()
             .id(ElementId::Name(format!("assistant-job-{}", job.id).into()))
             .flex()

@@ -211,7 +211,7 @@ fn what_it_watches_is_looked_at_when_tried_and_told_of_once_when_that_stays_brok
     let asked = world.service.say(&id, "Tell me when mail comes.", None, 1000).expect("said");
     let run = running(&world, Some(&asked));
     let watch = json!({"what": "tell me when mail comes", "needs": "Mail", "quote": "tell me when mail comes",
-        "watch": {"tool": "list_messages", "arguments": {}}});
+        "watch": {"tool": "list_messages", "arguments": {}}, "watching": "Mail: new mail"});
     let (words, refused) = own(&world, &run, "set_job", &watch, 1000);
     assert!(!refused, "{words}");
     let job =

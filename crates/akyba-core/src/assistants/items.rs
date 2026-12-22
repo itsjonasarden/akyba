@@ -25,7 +25,7 @@ const TITLE_FIELDS: [&str; 6] = ["subject", "title", "name", "summary", "text", 
 pub const SEEN_CAP: usize = 2000;
 
 /// One thing a source brought.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Item {
     /// What it's known by: a hash of its id, else of its text.
     pub key: String,
@@ -35,6 +35,13 @@ pub struct Item {
     pub title: String,
     /// Everything it said, as the server gave it; untrusted.
     pub text: String,
+    /// The job whose look found it, by its id; empty in what was queued before jobs said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub job: String,
+    /// What the same look brought last time, when all it brings is one block that couldn't be split into
+    /// messages: only what's new since is news.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub before: String,
 }
 
 fn hash(text: &str) -> String {
@@ -83,7 +90,47 @@ fn item_of(value: &Value, source: &str, id_field: Option<&str>) -> Item {
         .find_map(|field| field_text(value, field))
         .unwrap_or_else(|| text.lines().next().unwrap_or_default().to_owned());
     let title: String = title.chars().take(160).collect();
-    Item { key: hash(id.as_deref().unwrap_or(&text)), source: source.to_owned(), title, text }
+    Item {
+        key: hash(id.as_deref().unwrap_or(&text)),
+        source: source.to_owned(),
+        title,
+        text,
+        job: String::new(),
+        before: String::new(),
+    }
+}
+
+/// The entries of a list written as text, as a search often answers: each from a line that starts with a
+/// number ("1. DM with Sam") or a heading ("## #acme-web") to the next; what comes before the first, its
+/// title, is left out. None when the text isn't such a list.
+fn entries(text: &str) -> Vec<String> {
+    let starts = |line: &str| {
+        let line = line.trim_start();
+        let digits = line.chars().take_while(char::is_ascii_digit).count();
+        let numbered = (1..=3).contains(&digits) && matches!(line[digits..].chars().next(), Some('.' | ')'));
+        numbered || line.starts_with("## ") || line.starts_with("### ")
+    };
+    let mut entries: Vec<String> = Vec::new();
+    for line in text.lines() {
+        match entries.last_mut() {
+            _ if starts(line) => entries.push(line.trim().to_owned()),
+            Some(entry) => {
+                entry.push('\n');
+                entry.push_str(line);
+            }
+            None => {}
+        }
+    }
+    entries.iter().map(|entry| entry.trim_end().to_owned()).filter(|entry| !entry.is_empty()).collect()
+}
+
+/// The texts of a document that may hold a list written as text: itself, or its fields that are text.
+fn texts_in(document: &Value) -> Vec<String> {
+    match document {
+        Value::String(text) => vec![text.clone()],
+        Value::Object(fields) => fields.values().filter_map(Value::as_str).map(str::to_owned).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The items in a `tools/call` result, for the source labelled `source`. `items_at` (a JSON
@@ -108,6 +155,21 @@ pub fn split(result: &Value, source: &str, items_at: Option<&str>, id_field: Opt
         if let Some(listed) = listed {
             return listed.iter().map(|value| item_of(value, source, id_field)).collect();
         }
+    }
+    // A list written as text, inside JSON or not: each entry an item, a message of its own.
+    let written = documents
+        .iter()
+        .flat_map(texts_in)
+        .chain(texts.iter().filter(|text| serde_json::from_str::<Value>(text).is_err()).map(|text| (*text).to_owned()));
+    let listed: Vec<String> = written.flat_map(|text| entries(&text)).collect();
+    if !listed.is_empty() {
+        // Known by its words without its number: a newer one on top numbers the others anew.
+        let unnumbered = |entry: &str| entry.trim_start_matches(|letter: char| letter.is_ascii_digit()).to_owned();
+        let item = |entry: &String| Item {
+            key: hash(&unnumbered(entry)),
+            ..item_of(&Value::String(entry.clone()), source, id_field)
+        };
+        return listed.iter().map(item).collect();
     }
     blocks
         .iter()
@@ -140,6 +202,9 @@ pub struct Cursor {
     /// How many times in a row it failed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub failing: u32,
+    /// What the last look brought, when that was one block that couldn't be split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde asks with a reference")]
@@ -227,6 +292,26 @@ mod tests {
     }
 
     #[test]
+    fn a_list_written_as_text_is_split_into_its_messages_each_new_once() {
+        let found = |first: &str| {
+            let text = format!(
+                "# Search results for: to:me\n\n{first}1. DM with Sam Park\n   yes 2\n\n2. DM with Ana\n   Can you look at \
+                 ABC-123 today?\n\n### #acme-web\nLee: @you the deploy is green"
+            );
+            text_result(&json!({ "results": text }).to_string())
+        };
+        let items = split(&found(""), "Slack", None, None);
+        assert_eq!(titles(&items), ["1. DM with Sam Park", "2. DM with Ana", "### #acme-web"]);
+        assert!(items[0].text.contains("yes 2") && !items.iter().any(|item| item.text.contains("Search results")));
+        let mut cursor = Cursor::default();
+        assert!(cursor.fresh(items, 1).is_empty(), "the first look only learns what's there");
+        // A look later, one more on top, which numbers the others anew: only it is new.
+        let later = split(&found("1. DM with Lee\n   lunch?\n\n"), "Slack", None, None);
+        let fresh = cursor.fresh(later, 2);
+        assert_eq!(titles(&fresh), ["1. DM with Lee"]);
+    }
+
+    #[test]
     fn splits_the_three_shapes_servers_answer_in() {
         // A mail server: a JSON array in a text block.
         let mail = text_result(
@@ -278,6 +363,7 @@ mod tests {
                 source: "Mail".into(),
                 title: String::new(),
                 text: String::new(),
+                ..Item::default()
             })
             .collect();
         assert_eq!(cursor.fresh(many, 2).len(), SEEN_CAP + 5);

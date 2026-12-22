@@ -96,11 +96,18 @@ mod tests {
             label: "Mail".into(),
             items_at: None,
             id_field: None,
+            ..Default::default()
         }
     }
 
     fn item(size: usize) -> Item {
-        Item { key: size.to_string(), source: "Mail".into(), title: String::new(), text: "x".repeat(size) }
+        Item {
+            key: size.to_string(),
+            source: "Mail".into(),
+            title: String::new(),
+            text: "x".repeat(size),
+            ..Default::default()
+        }
     }
 
     #[test]

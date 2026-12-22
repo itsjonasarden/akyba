@@ -224,7 +224,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Amp, Null), which say how it looks and talks and nothing of what it does, and the answer to one
   question, what it should do for you, in words. The examples under it fill the box, and go by what its agent is
   signed in to; an empty conversation has them too. Press Create and it answers with what it set up. It does that
-  and nothing else. What it learned: its
+  and nothing else. A job that tells you as things come says what it watches ("Slack: direct messages to you
+  and mentions of you", with more than one look where one doesn't cover all you asked) and how often it checks;
+  its first look comes within the minute and only learns what's there. What a look finds isn't sorted for you:
+  the assistant itself reads it whole, with the thread or conversation around it, and tells you in its own words
+  who wrote, where and what they mean, whether there's something for you to do (with a reply drafted for your
+  yes when one is obvious), and what it couldn't see, keeping to the conditions in your words and nothing else. What it learned: its
   rules and what it remembers, each on or off, reworded or deleted, and what its runs used this
   week. Its ⋯ pauses, exports to a file (who it is and how it's set up, never its conversation,
   memory or sign-ins), or deletes it.
