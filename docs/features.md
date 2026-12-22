@@ -184,7 +184,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   ticket, a tool's answer or a scheduled run, and none switches a server on or lets a tool do more: when a job
   needs a server that's off, a card asks you to switch it on, and the job starts then. One that needs
   signing in, or that the agent doesn't have, it says how to get there. An assistant from before jobs
-  keeps its digest, daily status and quiet hours, as jobs. Versions, beside What it does, keeps each change of
+  keeps its daily status, quiet hours and a digest at times you set, as jobs; the hourly digest every
+  assistant had then by default is gone, since nobody had asked for it. Versions, beside What it does, keeps each change of
   its words, its jobs and how it talks: when, and what changed, with your words when you asked for it.
   One opened shows what going back would bring (green) and take away (red), and Restore does it, as a
   version of its own. Which servers are on, what their tools may do and what it learned stay as they are.
@@ -199,7 +200,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Shortest (only what you can act on, a line for each thing), or My own, in your words under How long it writes.
   It holds for its answers, what its jobs tell you, digests and the weekly question, and never drops who, what's
   asked of you, when, links or drafts. A change of it is a version too.
-  Under them: its agent and account; More has its model, the model that sorts what comes in, the Mac it
+  What a job's look found is told in a run of its own each time, not in the conversation: it hears what it
+  told last from there, reads a few things at most (the thread around a reply, who wrote it), and uses the
+  model for news; the conversation hears of it when you next write. Only reactions and thanks are told by
+  Akyba itself in an Also line, without a model. Runs this week, under What it remembers, says how many runs
+  of each kind there were and about how many tokens each took in.
+  Under them: its agent and account; More has its model, the model that sorts what comes in, the model for
+  news (the sorting one unless you pick another), the Mac it
   runs on (moved to a linked Mac, it takes everything it knows along) and whether it asks once a week
   what to remember: at most five things it noticed in what you wrote to it and in what you did with its
   replies and calls ("You made all 5 replies you changed shorter"), each with Remember, or Do it for a job, and No. Nothing is kept until

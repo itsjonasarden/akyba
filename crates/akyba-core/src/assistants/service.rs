@@ -264,7 +264,17 @@ pub struct Service {
     /// The drafts made while an assistant tells what a look found, by its id: they come after the
     /// message that says so, never before it.
     held_back: Mutex<HashMap<String, Vec<(String, Card)>>>,
+    /// How many calls each telling made, by its run's token, for [`MOST_READS`].
+    reads: Mutex<HashMap<String, usize>>,
 }
+
+/// How many tools a telling may call: the thread around a reply, who wrote it, and a little more.
+/// Past that it tells with what it has, so a busy look doesn't read everything it found again.
+pub const MOST_READS: usize = 4;
+
+/// How many of its last tellings from the same job a telling is reminded of, and how much of each.
+const TOLD_BEFORE: usize = 3;
+const TOLD_CHARACTERS: usize = 400;
 
 /// Marks a part of an assistant's tick as running until it's dropped, a panic included.
 struct Running {
@@ -404,6 +414,22 @@ fn apart(home: &Home, kind: RunKind) -> (Option<Value>, PathBuf) {
 
 /// What a turn's session doesn't know of the thread, as a note for its prompt: all of the thread's
 /// end for a new session (`resumed` false), up to the message it answers.
+/// What it told last from where `items` came, newest last, so a telling in a session of its own knows
+/// what the person heard already.
+fn told_before(messages: &[Message], items: &[Item]) -> Vec<String> {
+    let mut told: Vec<String> = messages
+        .iter()
+        .rev()
+        .filter(|message| {
+            matches!(&message.card, Some(Card::Telling { source, .. }) if items.iter().any(|item| item.source == *source))
+        })
+        .take(TOLD_BEFORE)
+        .map(|message| message.text.chars().take(TOLD_CHARACTERS).collect())
+        .collect();
+    told.reverse();
+    told
+}
+
 fn missed(home: &Home, key: &str, sessions: &home::Sessions, resumed: bool, said: Option<&Said>) -> Option<String> {
     let seen = if resumed { sessions.seen.get(key).copied().unwrap_or(0) } else { 0 };
     let asking = said.map_or(u64::MAX, |said| said.message);
@@ -431,6 +457,7 @@ impl Service {
             me: Mutex::new(String::new()),
             reminding: reminding::Reminding::default(),
             held_back: Mutex::new(HashMap::new()),
+            reads: Mutex::new(HashMap::new()),
         }
     }
 
@@ -1176,8 +1203,7 @@ impl Service {
         let frame_text = frame_of(&home, assistant, kind, said.is_some(), now);
         let standing = standing_of(&home, assistant, kind);
         let agent = assistant.engine.agent;
-        let model =
-            if kind.is_turn() { assistant.engine.model.as_deref() } else { assistant.engine.triage_model.as_deref() };
+        let model = assistant.engine.model_for(kind);
         let on = self.account(assistant);
         let account_id = on.as_ref().map(|account| account.id.as_str());
         // Its agent's home. Nothing of Akyba's is written there: it may be borrowed.
@@ -1201,8 +1227,8 @@ impl Service {
         // new one: the thread goes on, and rules and memory come with the frame.
         for attempt in 0..2 {
             let sessions = home.load_sessions();
-            let resumed = if kind.is_turn() { sessions.get(agent, account_id).map(str::to_owned) } else { None };
-            let missed = kind.is_turn().then(|| missed(&home, &key, &sessions, resumed.is_some(), said));
+            let resumed = if kind.keeps_session() { sessions.get(agent, account_id).map(str::to_owned) } else { None };
+            let missed = kind.keeps_session().then(|| missed(&home, &key, &sessions, resumed.is_some(), said));
             let prompt = missed.flatten().unwrap_or_default() + prompt + &how_to_write(&home, assistant, kind);
             let fresh = (kind.is_turn() && resumed.is_none() && agent == Agent::Claude).then(engine::new_session_id);
             let token = new_run_token();
@@ -1236,6 +1262,7 @@ impl Service {
                 self.ended(&assistant.id, &mut result);
             }
             self.runs.lock().expect("not poisoned").remove(&token);
+            self.reads.lock().expect("not poisoned").remove(&token);
             let ended = chrono::Utc::now().timestamp().max(now);
             let record = Record {
                 kind,
@@ -1247,7 +1274,7 @@ impl Service {
                 error: result.error.clone(),
             };
             let _ = log::note(&home.runs(), &record);
-            if kind.is_turn() {
+            if kind.keeps_session() {
                 // The id Akyba gave a new session is the one it has; else the one the agent says.
                 match (&result.error, fresh.clone().or_else(|| result.session.clone())) {
                     (None, Some(session)) => {
@@ -1346,6 +1373,10 @@ impl Service {
             // Akyba's own: its MCP server puts it to the gateway.
             return Answer::Allow;
         }
+        if let Some(why) = self.over_reads(run) {
+            self.log_call(&assistant.id, run, (ask.tool, ask.arguments), &Route::Refuse(why.clone()), now);
+            return Answer::Deny(why);
+        }
         let route = match &of {
             Some((server, tool)) => {
                 gateway::decide(server, tool, ask.arguments.clone(), &self.may(&assistant.id).leaves())
@@ -1363,6 +1394,22 @@ impl Service {
             Route::Refuse(why) => Answer::Deny(why),
             Route::Own(_) => Answer::Deny("You don't have that tool.".to_owned()),
         }
+    }
+
+    /// Counts a telling's call of a tool; past [`MOST_READS`], why it may read no more.
+    fn over_reads(&self, run: &str) -> Option<String> {
+        let telling = self.runs.lock().expect("not poisoned").get(run).is_some_and(|run| run.kind == RunKind::Telling);
+        if !telling {
+            return None;
+        }
+        let mut reads = self.reads.lock().expect("not poisoned");
+        let count = reads.entry(run.to_owned()).or_insert(0);
+        *count += 1;
+        (*count > MOST_READS).then(|| {
+            "That's all the reading for this message: tell the person with what you have, and say in a few words \
+             what you couldn't see."
+                .to_owned()
+        })
     }
 
     fn log_call(&self, id: &str, run: &str, (tool, arguments): (&str, &Value), route: &Route, now: i64) {
@@ -1414,6 +1461,10 @@ impl Service {
         let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
         let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
         let own = name.starts_with(&gateway::tool_name(gateway::OWN, ""));
+        if let Some(why) = self.over_reads(run).filter(|_| !own) {
+            self.log_call(assistant, run, (name, &arguments), &Route::Refuse(why.clone()), now);
+            return gateway::said(&why, true);
+        }
         let within = if own { servers.as_slice() } else { offered };
         let route = gateway::route(name, arguments.clone(), within, &may.leaves(), &context);
         self.log_call(assistant, run, (name, &arguments), &route, now);
@@ -2075,9 +2126,22 @@ impl Service {
     /// that quiet. When the job's condition isn't met, nothing; when the turn fails, it's said once.
     fn tell<Tz: TimeZone>(&self, assistant: &Assistant, job: &super::jobs::Job, items: &[Item], at: &DateTime<Tz>) {
         let now = at.timestamp();
+        // Only reactions and thanks: told by Akyba in a line, quietly, with no model run.
+        let texts: Vec<(&str, &str)> = items.iter().map(|item| (item.text.as_str(), item.before.as_str())).collect();
+        if let Some(small) = super::telling::only_small_things(&texts) {
+            self.with_files(&assistant.id, |home| jobs::note_run(home, &job.id, Came::told(&small.also), now));
+            // Where it came from, when it's one conversation.
+            let first = items.first().map(|item| item.title.as_str()).unwrap_or_default();
+            let one = !first.is_empty() && items.iter().all(|item| item.title == first);
+            let from = if one { format!("From: {first}\n") } else { String::new() };
+            let told = RunResult { text: from + &small.also, ..RunResult::default() };
+            self.post_telling(assistant, items, &told, at);
+            return;
+        }
         self.held_back.lock().expect("not poisoned").insert(assistant.id.clone(), Vec::new());
+        let told = self.with_files(&assistant.id, |home| told_before(&Thread::at(&home.thread()).messages(), items));
         let mut result =
-            self.turn(assistant, RunKind::Task, &frame::tell_prompt(&job.what, &job.why, items), None, now);
+            self.turn(assistant, RunKind::Telling, &frame::tell_prompt(&job.what, &job.why, items, &told), None, now);
         super::job_runs::honest(&mut result);
         let came = Came::of(&result);
         self.with_files(&assistant.id, |home| jobs::note_run(home, &job.id, came.clone(), now));

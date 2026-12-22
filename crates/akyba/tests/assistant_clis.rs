@@ -1176,12 +1176,13 @@ fn check_telling(agent: Agent) {
     *world.model.says.lock().expect("says") = None;
     let message = told().unwrap_or_else(|| panic!("{name}: told: {:#?}", service.thread(id, None, 100).0));
     // Speaking ran beside the look that was told (this week's question, or a check of its servers).
-    let beside = |ran: &std::collections::BTreeMap<String, _>| ran.keys().any(|kind| kind != "chat" && kind != "task");
+    let beside =
+        |ran: &std::collections::BTreeMap<String, _>| ran.keys().any(|kind| kind != "chat" && kind != "telling");
     while Instant::now() < deadline && !beside(&service.usage(id, 0)) {
         std::thread::sleep(Duration::from_millis(200));
     }
     let ran = service.usage(id, 0);
-    assert!(ran.contains_key("task") && beside(&ran), "{name}: both started together: {:?}", ran.keys());
+    assert!(ran.contains_key("telling") && beside(&ran), "{name}: both started together: {:?}", ran.keys());
     assert_eq!(message.text, body, "{name}: in its own words");
     let Some(Card::Telling { from, links, needs_you, also, .. }) = &message.card else { panic!("{name}: {message:?}") };
     assert_eq!((from.as_str(), links.len(), *needs_you), ("two conversations", 2, true), "{name}");

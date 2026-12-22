@@ -33,6 +33,9 @@ pub enum RunKind {
     Chat,
     /// One of its scheduled tasks.
     Task,
+    /// Telling what one of its jobs' looks found: in a session of its own each time, with only what it
+    /// needs, so it doesn't send the whole conversation again for every find.
+    Telling,
     /// The digest of what waited.
     Digest,
     /// The daily status.
@@ -50,6 +53,14 @@ impl RunKind {
     #[must_use]
     pub fn is_turn(self) -> bool {
         !matches!(self, Self::Triage | Self::Check | Self::Notice)
+    }
+
+    /// Whether the run goes on in the assistant's conversation, its session kept from one turn to the
+    /// next. What it tells of its jobs' finds and its digests start afresh each time: the conversation
+    /// hears of them as what it missed, when the person next writes.
+    #[must_use]
+    pub fn keeps_session(self) -> bool {
+        matches!(self, Self::Chat | Self::Task | Self::Status)
     }
 
     /// How long a run may take before it's stopped.
@@ -480,6 +491,7 @@ fn kind_name(kind: RunKind) -> &'static str {
         RunKind::Triage => "triage",
         RunKind::Chat => "chat",
         RunKind::Task => "task",
+        RunKind::Telling => "telling",
         RunKind::Digest => "digest",
         RunKind::Status => "status",
         RunKind::Check => "check",
@@ -493,9 +505,17 @@ pub struct Usage {
     pub input: u64,
     pub cached: u64,
     pub output: u64,
+    /// How many runs it adds up, in a total of several ([`super::log::totals`]); none for one run's.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub runs: u64,
     /// What it cost, when the agent says (Claude Code does).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 impl Usage {
@@ -589,6 +609,7 @@ fn parse_claude(lines: impl Iterator<Item = Value>) -> RunResult {
                 + cache_read,
             cached: cache_read,
             output: number(&line, "/usage/output_tokens"),
+            runs: 0,
             cost_usd: line.get("total_cost_usd").and_then(Value::as_f64),
         });
         result.text = text(&line, "/result").unwrap_or_default();
@@ -613,6 +634,7 @@ fn parse_codex(lines: impl Iterator<Item = Value>) -> RunResult {
                 input: number(&line, "/usage/input_tokens"),
                 cached: number(&line, "/usage/cached_input_tokens"),
                 output: number(&line, "/usage/output_tokens"),
+                runs: 0,
                 cost_usd: None,
             }),
             Some("turn.failed") => result.error = text(&line, "/error/message").or(Some("The turn failed.".to_owned())),
@@ -636,6 +658,7 @@ fn parse_antigravity(lines: impl Iterator<Item = Value>) -> RunResult {
                     input: number(&line, "/result/usage/input_tokens") + cache_read,
                     cached: cache_read,
                     output: number(&line, "/result/usage/output_tokens"),
+                    runs: 0,
                     cost_usd: None,
                 });
                 text(&line, "/result/response").unwrap_or_default().trim_end().clone_into(&mut result.text);
@@ -753,12 +776,16 @@ mod tests {
     #[test]
     fn every_agents_triage_reads_as_the_same_verdicts() {
         let cases = [
-            (Agent::Claude, CLAUDE_TRIAGE, Usage { input: 4588, cached: 0, output: 302, cost_usd: Some(0.001_068_4) }),
-            (Agent::Codex, CODEX_TRIAGE, Usage { input: 13791, cached: 0, output: 65, cost_usd: None }),
+            (
+                Agent::Claude,
+                CLAUDE_TRIAGE,
+                Usage { input: 4588, cached: 0, output: 302, runs: 0, cost_usd: Some(0.001_068_4) },
+            ),
+            (Agent::Codex, CODEX_TRIAGE, Usage { input: 13791, cached: 0, output: 65, runs: 0, cost_usd: None }),
             (
                 Agent::Antigravity,
                 ANTIGRAVITY_TRIAGE,
-                Usage { input: 25352, cached: 10242, output: 930, cost_usd: None },
+                Usage { input: 25352, cached: 10242, output: 930, runs: 0, cost_usd: None },
             ),
         ];
         for (agent, stream, usage) in cases {

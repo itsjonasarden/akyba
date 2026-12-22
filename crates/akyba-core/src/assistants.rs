@@ -112,6 +112,24 @@ pub struct Engine {
     /// The model that sorts what its sources bring; `None` for the agent's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub triage_model: Option<String>,
+    /// The model that tells what its jobs' looks found; `None` for the one that sorts, a light one,
+    /// since a telling is a few lines about a few messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub news_model: Option<String>,
+}
+
+impl Engine {
+    /// The model a run of `kind` uses: chat answers, digests and jobs the main one, sorting and its
+    /// looks the sorting one, tellings the one for news.
+    #[must_use]
+    pub fn model_for(&self, kind: engine::RunKind) -> Option<&str> {
+        use engine::RunKind;
+        match kind {
+            RunKind::Triage | RunKind::Check | RunKind::Notice => self.triage_model.as_deref(),
+            RunKind::Telling => self.news_model.as_deref().or(self.triage_model.as_deref()),
+            RunKind::Chat | RunKind::Task | RunKind::Digest | RunKind::Status => self.model.as_deref(),
+        }
+    }
 }
 
 /// Something an assistant watches: one read tool of one server, called every few minutes (without a

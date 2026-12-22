@@ -326,6 +326,7 @@ pub fn run_kind(kind: &str) -> &'static str {
         "triage" => "Sorting what came in",
         "chat" => "Answering you",
         "task" => "Its tasks",
+        "telling" => "Telling what its jobs found",
         "digest" => "Digests",
         "status" => "Daily status",
         "notice" => "Its weekly question",
@@ -336,7 +337,12 @@ pub fn run_kind(kind: &str) -> &'static str {
 /// What runs used, in words: the tokens in and out, and the cost when the agent said.
 #[must_use]
 pub fn usage_words(usage: &Usage) -> String {
-    let mut words = format!("{} tokens in, {} out", tokens(usage.input), tokens(usage.output));
+    let mut words = if let Some(each) = usage.input.checked_div(usage.runs) {
+        let runs = if usage.runs == 1 { "1 run".to_owned() } else { format!("{} runs", usage.runs) };
+        format!("{runs} · about {} tokens in each, {} out in all", tokens(each), tokens(usage.output))
+    } else {
+        format!("{} tokens in, {} out", tokens(usage.input), tokens(usage.output))
+    };
     if let Some(cost) = usage.cost_usd {
         let _ = write!(words, " · ${cost:.2}");
     }
@@ -414,10 +420,12 @@ mod tests {
 
     #[test]
     fn usage_reads_short() {
-        let usage = Usage { input: 12_345, cached: 10_000, output: 950, cost_usd: Some(0.0412) };
+        let usage = Usage { input: 12_345, cached: 10_000, output: 950, runs: 0, cost_usd: Some(0.0412) };
         assert_eq!(usage_words(&usage), "12.3k tokens in, 950 out · $0.04");
         assert_eq!(usage_words(&Usage { input: 2_500_000, ..Usage::default() }), "2.5M tokens in, 0 out");
         assert_eq!(run_kind("digest"), "Digests");
+        let week = Usage { input: 400_000, output: 9_000, runs: 10, cost_usd: Some(3.72), ..Usage::default() };
+        assert_eq!(usage_words(&week), "10 runs · about 40.0k tokens in each, 9.0k out in all · $3.72");
     }
 
     #[test]

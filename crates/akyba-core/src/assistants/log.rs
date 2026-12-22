@@ -48,6 +48,7 @@ pub fn totals(path: &Path, since: i64) -> BTreeMap<String, Usage> {
         total.input += record.usage.input;
         total.cached += record.usage.cached;
         total.output += record.usage.output;
+        total.runs += 1;
         total.cost_usd = match (total.cost_usd, record.usage.cost_usd) {
             (None, None) => None,
             (one, two) => Some(one.unwrap_or(0.) + two.unwrap_or(0.)),

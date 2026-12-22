@@ -34,6 +34,88 @@ impl Telling {
     }
 }
 
+/// What a small thing says: a reaction, a thanks, an ok.
+const SMALL: [&str; 22] = [
+    "ok",
+    "okay",
+    "k",
+    "thanks",
+    "thank you",
+    "thx",
+    "ty",
+    "yep",
+    "yes",
+    "yup",
+    "sure",
+    "nice",
+    "great",
+    "cool",
+    "perfect",
+    "done",
+    "lol",
+    "haha",
+    "+1",
+    "got it",
+    "noted",
+    "np",
+];
+
+/// The longest a small thing is, in characters.
+const SMALL_LONGEST: usize = 24;
+
+/// Who wrote a message and what it says, from one line as chat servers write it ("Ana Ruiz, in your
+/// thread about …: yep."): the name before the first comma or colon, the words after the last colon.
+fn said(line: &str) -> (Option<&str>, &str) {
+    let Some((head, words)) = line.rsplit_once(": ") else { return (None, line.trim()) };
+    let name = head.split([',', ':', '(']).next().map(str::trim).filter(|name| !name.is_empty() && name.len() <= 40);
+    (name, words.trim())
+}
+
+/// Whether `words` are only a small thing: a reaction, or a thanks or an ok, with nothing asked.
+fn is_small(words: &str) -> bool {
+    let plain = words.trim().trim_end_matches(['.', '!']).trim().to_lowercase();
+    if plain.is_empty() || plain.chars().count() > SMALL_LONGEST || plain.contains('?') {
+        return false;
+    }
+    let reaction = plain.contains("reacted")
+        || plain.split_whitespace().all(|word| word.len() > 2 && word.starts_with(':') && word.ends_with(':'))
+        || plain.chars().all(|letter| !letter.is_alphanumeric() && !letter.is_whitespace() || letter == ' ');
+    reaction || SMALL.contains(&plain.as_str())
+}
+
+/// When everything a look found is small things, the telling, written without a model: its `Also:`
+/// line, with who they came from when that can be read. `None` when anything may need words: a
+/// longer message, a question, or a block only a model can read what's new in.
+#[must_use]
+pub fn only_small_things(texts: &[(&str, &str)]) -> Option<Telling> {
+    let mut names: Vec<&str> = Vec::new();
+    for (text, before) in texts {
+        if !before.is_empty() {
+            return None;
+        }
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        if lines.is_empty() || lines.len() > 2 {
+            return None;
+        }
+        let (name, words) = said(lines.last().expect("a line"));
+        if !is_small(words) {
+            return None;
+        }
+        if let Some(name) = name.filter(|name| !names.contains(name)) {
+            names.push(name);
+        }
+    }
+    if texts.is_empty() {
+        return None;
+    }
+    let from = match names.as_slice() {
+        [] => String::new(),
+        [one] => format!(" from {one}"),
+        [rest @ .., last] => format!(" from {} and {last}", rest.join(", ")),
+    };
+    Some(Telling { also: format!("Also: small replies{from}, nothing for you."), ..Telling::default() })
+}
+
 /// The words a line starts with, any case, or `None`.
 fn after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let line = line.trim().trim_start_matches(['*', '_']);
@@ -90,6 +172,30 @@ pub fn read(words: &str) -> Telling {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_things_alone_are_told_without_a_model_and_anything_more_isnt() {
+        let small = [
+            ("Ana Ruiz, in your thread about the acme-web launch (3 replies): yep.", ""),
+            ("Lee Park, in #acme-web: :tada: :+1:", ""),
+            ("Ana Ruiz: thanks!", ""),
+        ];
+        let told = only_small_things(&small).expect("only small things");
+        assert_eq!(told.also, "Also: small replies from Ana Ruiz and Lee Park, nothing for you.");
+        assert!(told.only_small() || told.text.is_empty());
+        for more in [
+            ("Ana Ruiz: ok?", ""),
+            ("Ana Ruiz: are the launch notes ready for tomorrow", ""),
+            ("Ana Ruiz: ok", "what the block said before"),
+        ] {
+            assert_eq!(only_small_things(&[small[0], more]), None, "{more:?}");
+        }
+        assert_eq!(only_small_things(&[]), None);
+        assert_eq!(
+            only_small_things(&[("👍", "")]).map(|told| told.also),
+            Some("Also: small replies, nothing for you.".into())
+        );
+    }
 
     #[test]
     fn a_telling_says_where_it_came_from_what_waits_and_the_small_things_apart() {

@@ -53,6 +53,14 @@ enum Tab {
     Learned,
 }
 
+/// Which of an assistant's models a dropdown picks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Models {
+    Main,
+    Sorting,
+    News,
+}
+
 /// The picked assistant's settings that aren't typed.
 #[derive(Clone)]
 struct Form {
@@ -1098,18 +1106,24 @@ impl AssistantsView {
     }
 
     /// The models it talks and sorts with.
-    fn render_engine(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
+    fn render_engine(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
         [
             slab(
                 "Model",
                 Some("For talking and its jobs.".to_owned()),
-                self.render_models("assistant-model", false, cx),
+                self.render_models("assistant-model", Models::Main, cx),
                 false,
             ),
             slab(
                 "Model for sorting",
                 Some("Sorts what comes in: a small one is enough.".to_owned()),
-                self.render_models("assistant-triage-model", true, cx),
+                self.render_models("assistant-triage-model", Models::Sorting, cx),
+                false,
+            ),
+            slab(
+                "Model for news",
+                Some("Tells you what its jobs found: a light one is enough.".to_owned()),
+                self.render_models("assistant-news-model", Models::News, cx),
                 false,
             ),
         ]
@@ -1196,10 +1210,14 @@ impl AssistantsView {
         })
     }
 
-    /// A model of the agent's, as a dropdown: its default, then its own models by family. One saved
-    /// that the list no longer has stays, by its id. `triage`: the model that sorts.
-    fn render_models(&self, id: &'static str, triage: bool, cx: &mut Context<Self>) -> AnyElement {
-        let saved = if triage { &self.form.engine.triage_model } else { &self.form.engine.model };
+    /// A model of the agent's, as a dropdown: its default (for news, the sorting one), then its own
+    /// models by family. One saved that the list no longer has stays, by its id.
+    fn render_models(&self, id: &'static str, which: Models, cx: &mut Context<Self>) -> AnyElement {
+        let saved = match which {
+            Models::Main => &self.form.engine.model,
+            Models::Sorting => &self.form.engine.triage_model,
+            Models::News => &self.form.engine.news_model,
+        };
         let mut known = self
             .models
             .iter()
@@ -1214,7 +1232,8 @@ impl AssistantsView {
         }
         let ids: Vec<Option<String>> =
             std::iter::once(None).chain(known.iter().map(|model| Some(model.id.clone()))).collect();
-        let values: Vec<chrome::Choice> = std::iter::once(chrome::Choice::new("Agent's default"))
+        let first = if which == Models::News { "Same as for sorting" } else { "Agent's default" };
+        let values: Vec<chrome::Choice> = std::iter::once(chrome::Choice::new(first))
             .chain(known.into_iter().map(|model| {
                 let choice = chrome::Choice::new(model.name);
                 if model.family.is_empty() { choice } else { choice.in_section(model.family) }
@@ -1226,12 +1245,10 @@ impl AssistantsView {
             let model = ids[index].clone();
             let _ = view.update(cx, |this, cx| {
                 this.set(
-                    |form| {
-                        if triage {
-                            form.engine.triage_model = model;
-                        } else {
-                            form.engine.model = model;
-                        }
+                    |form| match which {
+                        Models::Main => form.engine.model = model,
+                        Models::Sorting => form.engine.triage_model = model,
+                        Models::News => form.engine.news_model = model,
                     },
                     cx,
                 );

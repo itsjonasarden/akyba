@@ -44,10 +44,11 @@ fn set(world: &World, run: &str, job: &Value, now: i64) -> String {
 }
 
 #[test]
-fn a_new_one_does_nothing_until_its_asked_and_one_from_before_keeps_what_it_did_on_every_agent() {
+fn a_new_one_does_nothing_until_its_asked_and_one_from_before_keeps_its_status_on_every_agent() {
     for agent in Agent::ALL {
         let old = world(agent);
-        assert_eq!(lines(&old).len(), 2, "{}: its digest and status are jobs", agent.name());
+        // Its status is a job; the hourly digest every one had then wasn't asked for, so it's gone.
+        assert_eq!(lines(&old).len(), 1, "{}: its status is a job", agent.name());
         let new = fresh(agent);
         assert_eq!(lines(&new), Vec::<String>::new(), "{}", agent.name());
         tick(&new, &at(8, 59));
@@ -680,15 +681,88 @@ fn a_telling_is_a_message_that_says_where_it_came_from_and_whether_it_needs_you_
         });
         assert_eq!(told.as_deref(), Some("Needs your answer"), "{name}");
 
-        // Nothing but small things: told, without a sound.
+        // Nothing but small things: told by Akyba in a line, without a model run or a sound.
         *world.mail.written.lock().expect("written") = Some(search("1. DM with Sam Lee\n   thanks!\n\n"));
-        answers_with(&world, agent, "From: DM with Sam Lee\nNeeds you: no\nAlso: a thanks from Sam, nothing for you.");
+        let ran = runs(&world).len();
         tick(&world, &at(9, 12));
         let message = last(&world);
-        assert_eq!(message.text, "a thanks from Sam, nothing for you.", "{name}");
+        assert_eq!(message.text, "small replies, nothing for you.", "{name}");
+        assert_eq!(runs(&world).len(), ran, "{name}: no model run");
         assert!(matches!(message.card, Some(Card::Telling { needs_you: false, .. })), "{name}");
         let events = world.service.take_events();
         assert!(!events.iter().any(|event| matches!(event, Event::Urgent { .. })), "{name}: no sound");
+    }
+}
+
+#[test]
+fn a_telling_starts_afresh_with_the_light_model_and_what_it_told_before_on_every_agent() {
+    for agent in Agent::ALL {
+        let (world, name) = (fresh(agent), agent.name());
+        let id = world.assistant.id.clone();
+        let mut settings = world.service.get(&id).expect("there");
+        settings.engine.model = Some("main-model".into());
+        settings.engine.triage_model = Some("light-model".into());
+        world.service.save(&settings).expect("saved");
+        telling_job(&world);
+        // The conversation has a session of its own, which a telling neither goes on in nor replaces.
+        world.service.change_sessions(&id, |sessions| sessions.set(agent, None, "chat-session-1"));
+        let sessions = world.service.home(&id).load_sessions().by_engine;
+        answers_with(&world, agent, "From: DM with Sam Lee\nNeeds you: yes\nSam asks whether the notes are ready.");
+        tick(&world, &at(9, 6));
+        let told = runs(&world).pop().expect("a run");
+        assert!(!told.contains("chat-session-1"), "{name}: a session of its own: {told}");
+        assert!(told.contains("light-model") && !told.contains("main-model"), "{name}: the light model");
+        assert_eq!(world.service.home(&id).load_sessions().by_engine, sessions, "{name}: the chat's session stays");
+        // The next one hears what it told last from there, and nothing more of the conversation.
+        *world.mail.written.lock().expect("written") =
+            Some(search("1. DM with Sam Lee\n   the deck is late, can you check with the printer today\n\n"));
+        answers_with(&world, agent, "From: DM with Sam Lee\nNeeds you: yes\nSam asks about the deck.");
+        tick(&world, &at(9, 12));
+        let told = runs(&world).pop().expect("a run");
+        assert!(told.contains("What you last told the person from there"), "{name}: {told}");
+        assert!(told.contains("Sam asks whether the notes are ready."), "{name}");
+        assert!(!told.contains("Tell me of every message to me."), "{name}: not the whole conversation");
+    }
+}
+
+#[test]
+fn news_is_told_with_its_own_model_else_the_sorting_one() {
+    let mut engine = crate::assistants::Engine {
+        model: Some("main".into()),
+        triage_model: Some("light".into()),
+        ..crate::assistants::Engine::default()
+    };
+    assert_eq!(engine.model_for(RunKind::Telling), Some("light"));
+    assert_eq!(engine.model_for(RunKind::Chat), Some("main"));
+    assert_eq!(engine.model_for(RunKind::Digest), Some("main"));
+    assert_eq!(engine.model_for(RunKind::Triage), Some("light"));
+    engine.news_model = Some("news".into());
+    assert_eq!(engine.model_for(RunKind::Telling), Some("news"));
+}
+
+#[test]
+fn a_telling_reads_a_few_things_at_most() {
+    let world = world(Agent::Codex);
+    let token = running(&world, None);
+    world.service.runs.lock().expect("runs").get_mut(&token).expect("the run").kind = RunKind::Telling;
+    let read = || {
+        let params = json!({"name": "mail__list_messages", "arguments": {}});
+        world.service.tool_call(&world.assistant.id, &token, "tools/call", &params, 10)
+    };
+    for _ in 0..MOST_READS {
+        assert!(!mcp::result_text(&read()).contains("all the reading"));
+    }
+    let after = read();
+    assert!(mcp::result_text(&after).contains("all the reading") && after["isError"] == json!(true), "{after}");
+    // Akyba's own tools aren't reading.
+    let (words, _) = own(&world, &token, "list_jobs", &json!({}), 10);
+    assert!(!words.contains("all the reading"), "{words}");
+    // A chat answer reads what it needs.
+    let chat = running(&world, None);
+    for _ in 0..=MOST_READS {
+        let params = json!({"name": "mail__list_messages", "arguments": {}});
+        let answer = world.service.tool_call(&world.assistant.id, &chat, "tools/call", &params, 10);
+        assert!(!mcp::result_text(&answer).contains("all the reading"));
     }
 }
 

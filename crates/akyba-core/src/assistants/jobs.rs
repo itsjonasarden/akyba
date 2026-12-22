@@ -22,7 +22,7 @@ use super::learning::{Refusal, normalised};
 use super::policy::{Leaves, Tool};
 use super::reminders::{Reminder, Reminders, day, read_time, said, short};
 use super::servers::{self, Found, State};
-use super::{Assistant, Source, Task};
+use super::{Assistant, NotifyPolicy, Source, Task};
 use crate::agents::Agent;
 use crate::agents::routines::{Day, Schedule};
 
@@ -446,6 +446,15 @@ impl Kept {
         }
     }
 
+    /// Whether there's a digest because it was asked for: set as a job, or, from before jobs, at other
+    /// times than the hourly one every assistant had then by default, which made digests nobody wanted.
+    fn asked_for_digest(&self, assistant: &Assistant) -> bool {
+        match self.notes.get(DIGEST) {
+            Some(note) => !note.none,
+            None => assistant.notify.digest != NotifyPolicy::default().digest,
+        }
+    }
+
     /// Every job: what comes as it comes, what has its times, reminders, and quiet hours last.
     #[must_use]
     pub fn jobs(&self, assistant: &Assistant, reminders: &Reminders) -> Vec<Job> {
@@ -464,7 +473,7 @@ impl Kept {
             }
             jobs.push(job);
         }
-        if !self.notes.get(DIGEST).is_some_and(|note| note.none) {
+        if self.asked_for_digest(assistant) {
             jobs.push(self.job(DIGEST, When::Digest(notify.digest.clone()), true));
         }
         if let Some(status) = &notify.status {
@@ -504,7 +513,7 @@ impl Kept {
         for task in &mut now.tasks {
             task.on &= !rests(&task.id);
         }
-        if rests(DIGEST) {
+        if rests(DIGEST) || !self.asked_for_digest(assistant) {
             now.notify.digest.days.clear();
         }
         if rests(STATUS) {
@@ -1124,11 +1133,16 @@ mod tests {
         };
         assert_eq!(
             lines(&Kept::default()),
-            [
-                "Weekdays, every hour from 08:00 to 18:00: what came in, in one message",
-                "Weekdays at 09:00: what needs me today and what I'm waiting on"
-            ]
+            ["Weekdays at 09:00: what needs me today and what I'm waiting on"],
+            "the hourly digest every one had then wasn't asked for"
         );
+        assert_eq!(Kept::default().in_force(&assistant).notify.digest.days, []);
+        let mut chosen = assistant.clone();
+        chosen.notify.digest.at = "17:00".into();
+        chosen.notify.digest.every = None;
+        chosen.notify.digest.until = None;
+        let kept = Kept::default().jobs(&chosen, &Reminders::default());
+        assert_eq!(kept[0].line(0), "Weekdays at 17:00: what came in, in one message", "one set by hand stays");
         let new = Kept::nothing_yet();
         assert_eq!(lines(&new).len(), 1, "no digest, whatever the settings have");
         assert_eq!(new.in_force(&assistant).notify.digest.days, []);
