@@ -304,6 +304,15 @@ pub enum PhoneAction {
     LimitNotNow,
 }
 
+/// The window in front when it's one of Akyba's own, else the first open: never an assistant's
+/// window on the Mac (`assistants::floating`), which has no workspace.
+pub fn front_window(cx: &gpui_kit::App) -> Option<gpui_kit::AnyWindowHandle> {
+    let open = all();
+    cx.active_window()
+        .filter(|front| open.iter().any(|(window, _)| window == front))
+        .or_else(|| open.first().map(|(window, _)| *window))
+}
+
 /// Runs `act` on the workspace of the window in front, else of the first window open, for what
 /// happens on its own (a routine due). Whether there was one.
 pub fn in_any(cx: &mut gpui_kit::App, act: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)) -> bool {
@@ -1442,7 +1451,7 @@ fn quit_asking_agents(cx: &mut gpui_kit::App) {
         unsaved::quit(cx);
         return;
     }
-    let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
+    let Some(window) = front_window(cx) else {
         unsaved::quit(cx);
         return;
     };

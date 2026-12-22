@@ -10,6 +10,7 @@ pub mod chat;
 pub mod connections;
 pub mod conversation;
 pub mod corner;
+pub mod floating;
 pub mod http;
 pub mod jobs;
 pub mod learned;
@@ -334,7 +335,11 @@ pub fn has_said(id: &str, cx: &App) -> Said {
 pub fn open_clicked(id: &str, cx: &mut App) {
     let known = cx.try_global::<Shown>().map(|shown| shown.list.iter().map(|assistant| assistant.id.as_str()));
     let picked = akyba_core::notification::assistant_to_open(id, known);
-    let Some(front) = cx.active_window().or_else(|| cx.windows().first().copied()) else { return };
+    // One on the Mac opens its chat there, whether or not a window of Akyba's is open.
+    if picked.as_ref().is_some_and(|id| floating::open_chat(id, cx)) {
+        return;
+    }
+    let Some(front) = crate::workspace::front_window(cx) else { return };
     let _ = front.update(cx, |_, window, cx| open_chat_or_window(picked, window, cx));
 }
 

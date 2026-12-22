@@ -281,7 +281,7 @@ fn main() {
     // Clicking the Dock icon with no window open (the last one was closed) opens one, as a fresh
     // start does: the welcome screen, where a recent repo comes back with its grid.
     app.on_reopen(|cx| {
-        if cx.windows().is_empty() {
+        if workspace::all().is_empty() {
             open_main_window(settings::startup_project(), cx);
             cx.activate(true);
         }
@@ -304,6 +304,8 @@ fn main() {
         agents::accounts::watch_identities(cx);
         agents::routines_view::start(cx);
         assistants::start(cx);
+        assistants::floating::start(cx);
+        shell::dock::follow_windows(cx);
         machines::this_mac::start(cx);
         phone::start(settings::load().phone, cx);
         machines::init(cx);
@@ -370,7 +372,9 @@ fn main() {
 }
 
 /// Akyba's window: on `project`, or the welcome screen with the recent repos.
-fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
+pub(crate) fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
+    // Back in the Dock, if the last window had closed.
+    shell::dock::set_in_dock(true);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some(Channel::current().name().into()),
@@ -416,9 +420,9 @@ fn show_menu_bar(cx: &mut App) {
                     return;
                 }
                 cx.activate(true);
-                if cx.windows().is_empty() {
+                if workspace::all().is_empty() {
                     open_main_window(settings::startup_project(), cx);
-                } else if let Some(window) = cx.windows().into_iter().next() {
+                } else if let Some(window) = workspace::front_window(cx) {
                     let _ = window.update(cx, |_, window, cx| {
                         window.activate_window();
                         if choice == shell::menu_bar::Choice::Next {

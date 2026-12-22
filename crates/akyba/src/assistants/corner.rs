@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use akyba_core::agents::state::AgentState;
-use akyba_core::assistants::on_screen::{self as rules, Fade, Kind, Stack, When, Words};
+use akyba_core::assistants::on_screen::{self as rules, Fade, Kind, Stack, Stage, When, Words};
 use akyba_core::assistants::places::{self, Rect, Room, Speaks, Stands};
 use akyba_core::assistants::service::Row;
 use akyba_design::{size, space};
@@ -67,6 +67,94 @@ pub(super) struct ReplyCard {
     /// What had the keyboard when it came, which has it again once its chat closes.
     before: Option<FocusHandle>,
     _wrote: Subscription,
+}
+
+impl ReplyCard {
+    /// A card for `stack` of what assistant `id` said, with what was `typed` in its message box
+    /// before; `wrote` is called when something is sent from it. None when the assistant is gone.
+    pub(super) fn new<T: 'static>(
+        id: &str,
+        stack: Stack,
+        typed: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        wrote: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+    ) -> Option<Self> {
+        let name = super::shown(cx).0.iter().find(|row| row.id == id).map(|row| row.name.clone())?;
+        let clicked = stack.oldest_first;
+        let messages = stack.messages.clone();
+        let conversation = cx.new(|cx| Conversation::card(id.to_owned(), name, stack, window, cx));
+        if let Some(typed) = typed {
+            conversation.update(cx, |conversation, cx| conversation.put_back(typed, window, cx));
+        }
+        let wrote =
+            cx.subscribe_in(&conversation, window, move |this, _, _: &Wrote, window, cx| wrote(this, window, cx));
+        let known = super::has_said(id, cx).words.into_iter().map(|words| (words.message, words)).collect();
+        Some(Self {
+            conversation,
+            messages,
+            known,
+            clicked,
+            fade: Fade::default(),
+            fading: None,
+            over: false,
+            looked: clicked,
+            before: window.focused(cx),
+            _wrote: wrote,
+        })
+    }
+
+    /// Keeps it up to date with what its assistant has for you; false when nothing's left to show.
+    pub(super) fn sync(&mut self, kept: &rules::Kept, said: &rules::Said, cx: &mut App) -> bool {
+        for words in &said.words {
+            self.known.insert(words.message, words.clone());
+        }
+        // A yes that's been answered leaves; what's been read stays until it's put away.
+        let waiting = |message: &u64| said.words.iter().any(|words| words.message == *message);
+        let answered =
+            |message: &u64| self.known.get(message).is_some_and(|words| words.kind == Kind::Held) && !waiting(message);
+        let mut messages: Vec<u64> = self.messages.iter().copied().filter(|message| !answered(message)).collect();
+        let came = if self.clicked { said.unread_card() } else { said.card(kept.put_away) };
+        messages.extend(came.into_iter().filter(|message| !self.messages.contains(message)));
+        messages.sort_unstable();
+        messages.dedup();
+        self.messages.clone_from(&messages);
+        if messages.is_empty() {
+            return false;
+        }
+        self.conversation.update(cx, |conversation, cx| conversation.update_card(&messages, cx));
+        true
+    }
+
+    /// What the message it shows now is.
+    pub(super) fn words(&self, cx: &App) -> Option<Words> {
+        let shown = self.conversation.read(cx).shown_card()?;
+        self.known.get(&shown).cloned()
+    }
+
+    /// Whether it shows more than one message.
+    pub(super) fn steps(&self) -> bool {
+        self.messages.len() > 1
+    }
+
+    /// The pointer came over it or left; true the first time it came, when what it shows is read.
+    pub(super) fn pointed(&mut self, over: bool) -> bool {
+        self.over = over;
+        over && !std::mem::replace(&mut self.looked, true)
+    }
+
+    /// Counts `tick` of its time, which goes by while it's `seen` and let be; true when it's up.
+    pub(super) fn passes(&mut self, tick: Duration, seen: bool, window: &Window, cx: &App) -> bool {
+        let conversation = self.conversation.read(cx);
+        let shown = conversation.shown_card();
+        if shown != self.fading {
+            self.fading = shown;
+            self.fade = Fade::default();
+        }
+        let fades = shown.and_then(|shown| self.known.get(&shown)).is_some_and(|words| words.kind.fades());
+        let let_be = !self.over && !conversation.holds_focus(window, cx) && conversation.typed(cx).trim().is_empty();
+        fades && self.fade.pass(tick, seen && let_be)
+    }
 }
 
 /// A press on an assistant: whose, where the pointer went down, where the assistant stood, and whether
@@ -251,7 +339,9 @@ impl Corner {
         for chat in &mut self.chats {
             let when = super::on_screen::of(&chat.id, cx).when;
             let chosen = std::mem::replace(&mut chat.when, when) != when;
-            if !rows.iter().any(|row| row.id == chat.id) || (chosen && when == When::Never) {
+            // One you moved onto the Mac has its chat there.
+            let elsewhere = super::on_screen::of(&chat.id, cx).stage == Stage::OnMyMac;
+            if !rows.iter().any(|row| row.id == chat.id) || (chosen && when == When::Never) || elsewhere {
                 gone.push(chat.id.clone());
             }
         }
@@ -279,7 +369,9 @@ impl Corner {
                     || self.menu.as_ref().is_some_and(|menu| menu.id == row.id)
                     || self.press.as_ref().is_some_and(|press| press.id == row.id)
                     || self.carrying.as_ref().is_some_and(|carrying| carrying.id == row.id);
-                rules::stands(&kept, &said, row.working, open).then(|| (row.clone(), kept, said))
+                // One on the Mac stands in a window of its own (`super::floating`).
+                let here = kept.stage == Stage::InAkyba;
+                (here && rules::stands(&kept, &said, row.working, open)).then(|| (row.clone(), kept, said))
             })
             .collect();
         on.sort_by_key(|(_, kept, _)| kept.when != When::Always);
@@ -568,31 +660,14 @@ impl Corner {
 
     /// Shows an assistant's reply card. It never takes the keyboard: only a click into its field does.
     fn open_card(&mut self, id: &str, stack: Stack, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = super::shown(cx).0.iter().find(|row| row.id == id).map(|row| row.name.clone()) else { return };
-        let clicked = stack.oldest_first;
-        let messages = stack.messages.clone();
-        let conversation = cx.new(|cx| Conversation::card(id.to_owned(), name, stack, window, cx));
-        if let Some(typed) = self.typed.remove(id) {
-            conversation.update(cx, |conversation, cx| conversation.put_back(typed, window, cx));
-        }
+        let typed = self.typed.remove(id);
         let opens = id.to_owned();
-        let wrote = cx.subscribe_in(&conversation, window, move |this, _, _: &Wrote, window, cx| {
+        let card = ReplyCard::new(id, stack, typed, window, cx, move |this: &mut Self, window, cx| {
             this.open_chat(&opens, window, cx);
         });
-        let known = super::has_said(id, cx).words.into_iter().map(|words| (words.message, words)).collect();
-        let card = ReplyCard {
-            conversation,
-            messages,
-            known,
-            clicked,
-            fade: Fade::default(),
-            fading: None,
-            over: false,
-            looked: clicked,
-            before: window.focused(cx),
-            _wrote: wrote,
-        };
-        self.cards.insert(id.to_owned(), card);
+        if let Some(card) = card {
+            self.cards.insert(id.to_owned(), card);
+        }
         cx.notify();
     }
 
@@ -623,8 +698,7 @@ impl Corner {
     /// shows is read.
     pub(super) fn pointed(&mut self, id: &str, over: bool, cx: &mut Context<Self>) {
         let Some(card) = self.cards.get_mut(id) else { return };
-        card.over = over;
-        if over && !std::mem::replace(&mut card.looked, true) {
+        if card.pointed(over) {
             super::read(id, cx);
         }
     }
@@ -634,16 +708,7 @@ impl Corner {
         let front = window.is_window_active() || crate::spike::in_front();
         let mut gone = Vec::new();
         for (id, card) in &mut self.cards {
-            let conversation = card.conversation.read(cx);
-            let shown = conversation.shown_card();
-            if shown != card.fading {
-                card.fading = shown;
-                card.fade = Fade::default();
-            }
-            let fades = shown.and_then(|shown| card.known.get(&shown)).is_some_and(|words| words.kind.fades());
-            let let_be =
-                !card.over && !conversation.holds_focus(window, cx) && conversation.typed(cx).trim().is_empty();
-            if fades && card.fade.pass(TICK, front && let_be) {
+            if card.passes(TICK, front, window, cx) {
                 gone.push(id.clone());
             }
         }
@@ -665,33 +730,14 @@ impl Corner {
             }
             let (kept, said) = (super::on_screen::of(&id, cx), super::has_said(&id, cx));
             if let Some(card) = self.cards.get_mut(&id) {
-                for words in &said.words {
-                    card.known.insert(words.message, words.clone());
-                }
-                // A yes that's been answered leaves; what's been read stays until it's put away.
-                let waiting = |message: &u64| said.words.iter().any(|words| words.message == *message);
-                let answered = |message: &u64| {
-                    card.known.get(message).is_some_and(|words| words.kind == Kind::Held) && !waiting(message)
-                };
-                let mut messages: Vec<u64> =
-                    card.messages.iter().copied().filter(|message| !answered(message)).collect();
-                let came = if card.clicked { said.unread_card() } else { said.card(kept.put_away) };
-                messages.extend(came.into_iter().filter(|message| !card.messages.contains(message)));
-                messages.sort_unstable();
-                messages.dedup();
-                card.messages.clone_from(&messages);
-                if messages.is_empty() {
+                if !card.sync(&kept, &said, cx) {
                     self.close_card(&id, false, window, cx);
                     continue;
                 }
-                card.conversation.update(cx, |conversation, cx| conversation.update_card(&messages, cx));
             } else if said.bubble(kept.put_away).is_some() {
                 self.open_card(&id, Stack::new(said.card(kept.put_away), false), window, cx);
             }
-            let words = self.cards.get(&id).and_then(|card| {
-                let shown = card.conversation.read(cx).shown_card()?;
-                card.known.get(&shown).cloned()
-            });
+            let words = self.cards.get(&id).and_then(|card| card.words(cx));
             if let Some(one) = self.standing.iter_mut().find(|one| one.row.id == id) {
                 one.words = words;
             }
@@ -844,7 +890,7 @@ impl Corner {
             .iter()
             .filter_map(|one| {
                 let words = one.words.as_ref()?;
-                let more = self.cards.get(&one.row.id).is_some_and(|card| card.messages.len() > 1);
+                let more = self.cards.get(&one.row.id).is_some_and(ReplyCard::steps);
                 Some((one, words, chat::measure(words, more, [wide, most], cx)))
             })
             .collect();

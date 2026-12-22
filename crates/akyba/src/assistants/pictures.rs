@@ -28,13 +28,20 @@ pub struct Pictures {
     clock: Instant,
     /// What draws the next change.
     next: Option<Task<()>>,
+    /// Over every app (an assistant on the Mac), where they move also while Akyba is behind.
+    over_apps: bool,
     _active: Subscription,
 }
 
 impl Pictures {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let active = cx.observe_window_activation(window, |_, _, cx| cx.notify());
-        Self { shows: Vec::new(), clock: Instant::now(), next: None, _active: active }
+        Self { shows: Vec::new(), clock: Instant::now(), next: None, over_apps: false, _active: active }
+    }
+
+    /// For an assistant's window on the Mac, which is seen whichever app is in front.
+    pub fn over_apps(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self { over_apps: true, ..Self::new(window, cx) }
     }
 
     /// What shows from now on. Called as the window is drawn, before this view is.
@@ -45,14 +52,14 @@ impl Pictures {
         }
     }
 
-    fn moves(window: &Window) -> bool {
-        (window.is_window_active() || crate::spike::in_front()) && !crate::shell::less_motion()
+    fn moves(&self, window: &Window) -> bool {
+        (self.over_apps || window.is_window_active() || crate::spike::in_front()) && !crate::shell::less_motion()
     }
 
     /// Draws this view again when the first of the pictures shows another image, not before. Set as it's
     /// drawn, so while the window is hidden or covered, and nothing is, no picture asks for more.
     fn wait(&mut self, change: Option<Duration>, window: &Window, cx: &mut Context<Self>) {
-        self.next = change.filter(|_| Self::moves(window)).map(|change| {
+        self.next = change.filter(|_| self.moves(window)).map(|change| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(change).await;
                 let _ = this.update(cx, |_, cx| cx.notify());

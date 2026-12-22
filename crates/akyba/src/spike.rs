@@ -650,7 +650,7 @@ fn press_from_env(cx: &mut Context<Workspace>) {
         cx.spawn(async move |workspace, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             cx.update(|cx| {
-                let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else { return };
+                let Some(window) = crate::workspace::front_window(cx) else { return };
                 let _ = window.update(cx, |_, window, cx| {
                     let _ = workspace.update(cx, |workspace, cx| workspace.show_pictures(window, cx));
                 });
@@ -1317,7 +1317,7 @@ fn step_clipboard(what: &str, rest: &str, cx: &mut gpui_kit::App) {
 }
 
 #[cfg(feature = "capture")]
-fn step_shot(path: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+pub(crate) fn step_shot(path: &str, window: &mut Window, cx: &mut gpui_kit::App) {
     window.draw(cx).clear(cx);
     window.draw(cx).clear(cx);
     match window.render_to_image().map(|image| image.save(path)) {
@@ -1328,7 +1328,7 @@ fn step_shot(path: &str, window: &mut Window, cx: &mut gpui_kit::App) {
 }
 
 #[cfg(not(feature = "capture"))]
-fn step_shot(_: &str, _: &mut Window, _: &mut gpui_kit::App) {}
+pub(crate) fn step_shot(_: &str, _: &mut Window, _: &mut gpui_kit::App) {}
 
 /// For a spike: whether the simulator's screen is held back, as while it boots
 /// (`AKYBA_SIMULATOR_WAITING=1`).

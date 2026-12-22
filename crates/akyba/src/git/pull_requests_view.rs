@@ -163,7 +163,7 @@ impl PullRequestsView {
             let agent = crate::agents::agent_choice::current(cx);
             let workspace = self.workspace.clone();
             cx.defer(move |cx| {
-                if let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) {
+                if let Some(window) = crate::workspace::front_window(cx) {
                     let _ = window.update(cx, |_, window, cx| {
                         let _ = workspace.update(cx, |workspace, cx| {
                             // `AKYBA_START_PR_GROUP=Review` starts it in a new group by that name.

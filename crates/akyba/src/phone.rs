@@ -2530,10 +2530,7 @@ fn save_devices(devices: &Devices, cx: &App) {
 
 /// The window to ask in: the one in front, else the first open.
 fn asking_window(cx: &App) -> Option<AnyWindowHandle> {
-    let open = workspace::all();
-    cx.active_window()
-        .filter(|front| open.iter().any(|(window, _)| window == front))
-        .or_else(|| open.first().map(|(window, _)| *window))
+    workspace::front_window(cx)
 }
 
 /// Asks the person at the Mac whether a phone may use Akyba; `answered` hears their answer once.
