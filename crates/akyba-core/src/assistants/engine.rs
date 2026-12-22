@@ -329,10 +329,19 @@ const CODEX_OFF: [&str; 10] = [
 /// room for a character.
 const CODEX_SETTINGS: &str = ".codex/config.toml";
 
-fn codex_settings(standing: &str) -> String {
+/// How much a chat answer or a telling may say, where Codex's models start at low: at low, a character's
+/// voice is the first thing to go.
+const CODEX_VERBOSITY: &str = "medium";
+
+fn codex_settings(standing: &str, kind: RunKind) -> String {
     // A JSON string is one of TOML's too, but for this one character.
     let standing = json!(standing.replace('\u{7f}', ""));
-    format!("personality = \"none\"\napproval_policy = \"never\"\ndeveloper_instructions = {standing}\n")
+    let verbosity = if matches!(kind, RunKind::Chat | RunKind::Telling) {
+        format!("model_verbosity = \"{CODEX_VERBOSITY}\"\n")
+    } else {
+        String::new()
+    };
+    format!("personality = \"none\"\n{verbosity}approval_policy = \"never\"\ndeveloper_instructions = {standing}\n")
 }
 
 /// The same run asking less of Codex's settings, for one that refused them before it began: first without
@@ -357,7 +366,7 @@ fn codex_trusts(work: &Path) -> String {
 }
 
 fn codex(run: &mut Invocation, request: &Request, model: Option<&str>) {
-    run.files.push((request.work.join(CODEX_SETTINGS), codex_settings(request.standing)));
+    run.files.push((request.work.join(CODEX_SETTINGS), codex_settings(request.standing, request.kind)));
     run.args(["exec"]);
     let resume = request.session.filter(|_| request.kind.is_turn());
     // The person's config.toml (and its MCP servers) stays out; a turn's tools come from Akyba's
@@ -1086,6 +1095,8 @@ mod tests {
             assert!(path.starts_with(&run.cwd), "in the folder it runs in: {path:?}");
             let settings: toml_edit::DocumentMut = settings.parse().expect("TOML");
             assert_eq!(settings["personality"].as_str(), Some("none"));
+            let verbosity = (kind == RunKind::Chat).then_some("medium");
+            assert_eq!(settings.get("model_verbosity").and_then(|value| value.as_str()), verbosity, "{kind:?}");
             assert_eq!(settings["approval_policy"].as_str(), Some("never"), "trusted, it would ask");
             assert_eq!(settings["developer_instructions"].as_str(), Some("Say \"no\"\\\nto nobody."));
             let words = run.args.join(" ");
