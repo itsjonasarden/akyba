@@ -37,6 +37,11 @@ targets:
         includes:
           - 'Oxanium-*.ttf'
           - 'JetBrainsMono-*.ttf'
+      # The assistants' sounds, the Mac's own files: a notification's sound must be in the app.
+      - path: ../crates/akyba/assets/sounds
+        buildPhase: resources
+        includes:
+          - 'akyba-*.caf'
       # The assistants' personas, the Mac's own art: the six moods, not the three of being carried.
       - path: ../crates/akyba/assets/assistants
         buildPhase: resources
@@ -151,6 +156,7 @@ targets:
     sources:
       - Notifications
       - path: Shared/SealedAlert.swift
+      - path: Shared/AssistantSounds.swift
     info:
       path: Notifications/Info.plist
       properties:

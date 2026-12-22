@@ -16,6 +16,11 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
            let alert = SealedAlert.open(sealed, key: key) {
             content.title = alert.title
             content.body = alert.body
+            // An assistant's push sounds like it, unless its sounds are off; Focus and the silent
+            // switch still decide whether any sound plays.
+            if let sound = AssistantSounds.forNotification(pane: alert.pane, named: alert.sound, kept: AssistantSounds.read()) {
+                content.sound = UNNotificationSound(named: UNNotificationSoundName(sound))
+            }
         }
         contentHandler(content)
     }

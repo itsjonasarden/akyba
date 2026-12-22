@@ -176,7 +176,8 @@ While the app isn't open, the Mac reaches the phone through Akyba's relay (`rela
   `needs-you` for something that can't wait or an action held for the person, `brief-ready` for a
   digest and `notification` for the rest; left out when the Mac's assistant sounds are off (for
   everyone, or for that assistant) or it's in quiet hours. `aps.sound` stays `default`, so the relay
-  and Apple never learn the character.
+  and Apple never learn the character. The phone's notification extension plays it when the phone's
+  Assistant sounds switch is on; for an assistant's push without one, its character's `notification`.
 - A notification goes once per pane until the pane is seen (`attach`, `chat` with `follow`,
   `paste`, `answer` or `choose` for it, or shown on the Mac), and once more when a finished pane then
   needs you or fails; none while the person is at the Mac. The Mac sends the relay `collapse`, the

@@ -9,6 +9,8 @@ nonisolated struct SealedAlert: Decodable, Equatable, Sendable {
     let kind: String
     let title: String
     let body: String
+    /// An assistant's sound, by its file's name; a Mac from before sounds names none.
+    var sound: String?
 
     /// Opens `sealed` (base64) with `key` (32 bytes); `nil` when it won't open.
     static func open(_ sealed: String, key: Data) -> SealedAlert? {

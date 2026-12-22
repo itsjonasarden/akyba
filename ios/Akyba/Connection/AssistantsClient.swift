@@ -63,6 +63,9 @@ final class AssistantsClient {
         switch update {
         case .list(let rows):
             listed = true
+            // A push from one of them sounds like it, also when the app is closed.
+            let on = PersonaSounds.isOn
+            Task.detached(priority: .utility) { PersonaSounds.remember(rows, on: on) }
             for row in rows where turning[row.id] == row.on { turning[row.id] = nil }
             for row in rows where !row.working { stopping.remove(row.id) }
         case .thread(let assistant, let messages, _):

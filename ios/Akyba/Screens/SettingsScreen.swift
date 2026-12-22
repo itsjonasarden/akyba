@@ -10,6 +10,7 @@ struct SettingsScreen: View {
     @AppStorage(NotificationSwitches.yourTurnKey) private var notifyYourTurn = true
     @AppStorage(NotificationSwitches.assistantsKey) private var notifyAssistants = NotificationSwitches.current.assistants
     @AppStorage(LiveActivitySwitch.key) private var liveActivity = true
+    @AppStorage(PersonaSounds.key) private var assistantSounds = true
     @AppStorage("tourDone") private var tourDone = false
     @Environment(\.dismiss) private var dismiss
 
@@ -32,6 +33,9 @@ struct SettingsScreen: View {
                         // Only with a Mac that has assistants.
                         if macs.macs.contains(where: { !(macs.session(for: $0).assistants.rows ?? []).isEmpty }) {
                             SettingRow(title: String(localized: "News from assistants")) { Switch(label: String(localized: "News from assistants"), isOn: $notifyAssistants) }
+                            SettingRow(title: String(localized: "Assistant sounds"), detail: String(localized: "Each one's own, on its news and when you pet it.")) {
+                                Switch(label: String(localized: "Assistant sounds"), isOn: $assistantSounds)
+                            }
                         }
                         SettingRow(title: String(localized: "Live Activity")) { Switch(label: String(localized: "Live Activity"), isOn: $liveActivity) }
                     }
@@ -98,6 +102,7 @@ struct SettingsScreen: View {
         .onChange(of: notifyAssistants) { AppDelegate.registrar?.notificationSwitchesChanged() }
         .onChange(of: notifyYourTurn) { AppDelegate.registrar?.notificationSwitchesChanged() }
         .onChange(of: liveActivity) { AppDelegate.registrar?.liveActivitySwitchChanged() }
+        .onChange(of: assistantSounds) { _, on in Task.detached(priority: .utility) { AssistantSounds.change { $0.on = on } } }
     }
 
     /// Where to get help.

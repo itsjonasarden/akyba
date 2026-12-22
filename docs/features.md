@@ -629,7 +629,10 @@ too, with whether it asks once a week what to remember; its models and connectio
 does or when it comes changes in words, in the conversation. Making one, the rest of its settings, servers and
 sign-ins, and what its runs used are the Mac's. News that can't wait, a digest and a reply or call held for you reach a phone that's away as
 a notification that opens the conversation, with its own switch (Settings → Notifications: News from
-assistants), once the phone knows a Mac that has some. A Mac on an older Akyba shows none of it.
+assistants), once the phone knows a Mac that has some. Such a notification plays its character's own sound, and a
+tap on an assistant's picture in its settings pets it, a hold picks it up and letting go puts it down, each with
+its sound; Settings → Notifications: Assistant sounds turns them off, and the silent switch and Focus still
+decide. A Mac on an older Akyba shows none of it.
 Removing a phone (Settings → Devices) asks first, as the phone does when it removes a Mac. The app's
 own Settings → About opens Support (akyba.dev/support) and the privacy policy.
 

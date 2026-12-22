@@ -20,6 +20,7 @@ struct AssistantSettingsScreen: View {
                 VStack(alignment: .leading, spacing: Spacing.between) {
                     if let row {
                         PersonaPicture(persona: row.persona, mood: row.mood)
+                            .pettable(row.persona)
                             .frame(maxWidth: .infinity)
                     }
                     if let row, let kept = session.assistants.settings(of: id) {
