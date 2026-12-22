@@ -20,6 +20,8 @@ pub const ITEM_CHARACTERS: usize = 1500;
 /// newest, each cut to so many characters.
 pub const RECAP_MESSAGES: usize = 30;
 const RECAP_CHARACTERS: usize = 600;
+/// How much of a telling a recap keeps.
+const TOLD_CHARACTERS: usize = 160;
 
 /// What the frame is made of.
 pub struct Parts<'a> {
@@ -29,8 +31,6 @@ pub struct Parts<'a> {
     pub facts: &'a [Fact],
     /// Its jobs, a line each.
     pub jobs: &'a str,
-    /// Now, in the Mac's words ("Sun 20 Dec 09:41").
-    pub now: &'a str,
     /// Whether the run can learn (a turn the person's message started).
     pub can_learn: bool,
     /// How it talks ([`super::personality`]); none for triage, which talks to no one.
@@ -89,7 +89,7 @@ pub fn frame(parts: &Parts) -> String {
     format!(
         "# You are {name}, an assistant in Akyba\n\n\
          You work for one person. You watch their sources, tell them what matters, and do what they ask, \
-         in one continuous conversation. It is {now}.\n\n\
+         in one continuous conversation.\n\n\
          ## Your instructions, in the person's words\n\n{instructions}\n\n\
          ## Your jobs, what you do on your own\n\n{jobs}\n\n\
          ## Rules you learned from the person, in force\n\n{rules}\n\n\
@@ -101,7 +101,6 @@ pub fn frame(parts: &Parts) -> String {
          {learning}\n{talks}",
         talks = parts.talks.map(|talks| format!("\n## How you talk\n\n{talks}\n")).unwrap_or_default(),
         name = parts.name,
-        now = parts.now,
         jobs = parts.jobs,
         rules = if rules.is_empty() { "None yet.".to_owned() } else { rules },
         facts = if facts.is_empty() { "Nothing yet.".to_owned() } else { facts },
@@ -173,7 +172,11 @@ pub fn recap(messages: &[Message]) -> Option<String> {
             };
             let state = message.state.and_then(|state| serde_json::to_value(state).ok());
             let state = state.as_ref().and_then(Value::as_str).map(|state| format!(" [{state}]")).unwrap_or_default();
-            format!("{who}: {}{state}", cut(&format!("{}{card}", message.text), RECAP_CHARACTERS))
+            // What it told from a job is a line here: the session needn't carry it whole, and the
+            // person's next question can be read again.
+            let most =
+                if matches!(message.card, Some(Card::Telling { .. })) { TOLD_CHARACTERS } else { RECAP_CHARACTERS };
+            format!("{who}: {}{state}", cut(&format!("{}{card}", message.text), most))
         })
         .collect();
     (!lines.is_empty()).then(|| {
@@ -471,6 +474,18 @@ mod tests {
         assert!(!told.contains("message 11.") && told.contains("The person: message 12."), "{told}");
         assert!(told.contains("You: An outage. (urgent, from Mail: "), "{told}");
         assert_eq!(told.matches("</untrusted>").count(), 1, "a title can't end the wrapping");
+
+        // What a job told is a line, so the chat's session doesn't carry it whole.
+        let long = "Sam asks whether the deploy can move to four. ".repeat(20);
+        let telling = Card::Telling {
+            source: "Chat".into(),
+            from: "DM with Sam".into(),
+            links: Vec::new(),
+            needs_you: true,
+            also: String::new(),
+        };
+        let told = recap(&[Message { card: Some(telling), ..message(42, From::Assistant, &long) }]).expect("a recap");
+        assert!(told.contains("You: Sam asks") && told.len() < 400, "{told}");
     }
 
     #[test]
@@ -524,7 +539,6 @@ mod tests {
             rules: &rules,
             facts: &facts,
             jobs: "- [j1] Weekdays at 09:00: what's on my list",
-            now: "Sun 20 Dec 09:41",
             can_learn: false,
             talks: None,
         };

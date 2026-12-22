@@ -1204,6 +1204,20 @@ fn check_telling(agent: Agent) {
     println!("{name}: what the look found was told once, in the assistant's words, after it read the thread");
 }
 
+/// Three chat answers minutes apart, for how much of each request repeats the one before it: what
+/// the model's cache can keep. The requests are in `AKYBA_CLIS_LOG`; each question is marked.
+fn check_cache(agent: Agent) {
+    let world = World::new(agent);
+    let start = clock();
+    for (turn, question) in
+        ["How are you, cache-one?", "What's up, cache-two?", "And now, cache-three?"].iter().enumerate()
+    {
+        let minutes = i64::try_from(turn).expect("a few turns") * 3;
+        world.asked(question, start + minutes * 60, &[]);
+    }
+    println!("{}: three chat answers, each three minutes after the last", agent.name());
+}
+
 fn on_every_agent(check: fn(Agent)) {
     let some = std::env::var("AKYBA_CLIS").unwrap_or_default();
     for agent in Agent::ALL {
@@ -1259,4 +1273,10 @@ fn each_length_reaches_the_model_and_my_own_replaces_it_on_every_agent() {
 #[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
 fn what_a_jobs_look_finds_is_told_by_the_assistant_in_its_words_on_every_agent() {
     on_every_agent(check_telling);
+}
+
+#[test]
+#[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
+fn a_chat_answer_repeats_the_last_ones_request_for_the_cache_on_every_agent() {
+    on_every_agent(check_cache);
 }

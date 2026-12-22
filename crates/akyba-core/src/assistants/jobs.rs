@@ -674,6 +674,17 @@ pub fn no_longer_asked(jobs: &[Job], text: &str) -> Vec<Job> {
 /// The jobs as a model is told them, a line each with its id.
 #[must_use]
 pub fn listed(jobs: &[Job], assistant: &Assistant, now: i64) -> String {
+    list(jobs, assistant, now, false)
+}
+
+/// The same for the frame, without when a reminder comes next: the frame stays the same from turn to
+/// turn, so the model's cache keeps it.
+#[must_use]
+pub fn in_frame(jobs: &[Job], assistant: &Assistant, now: i64) -> String {
+    list(jobs, assistant, now, true)
+}
+
+fn list(jobs: &[Job], assistant: &Assistant, now: i64, lasting: bool) -> String {
     if jobs.is_empty() {
         return "None yet.".to_owned();
     }
@@ -685,7 +696,8 @@ pub fn listed(jobs: &[Job], assistant: &Assistant, now: i64) -> String {
             Origin::Chat => " (asked in the conversation)",
             Origin::Hand => "",
         };
-        format!("- [{}] {}{paused}{}{from}", job.id, job.line(now), waits.unwrap_or_default())
+        let line = if lasting { job.lasting_line() } else { job.line(now) };
+        format!("- [{}] {line}{paused}{}{from}", job.id, waits.unwrap_or_default())
     });
     lines.collect::<Vec<_>>().join("\n")
 }

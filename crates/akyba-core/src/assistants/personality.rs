@@ -161,18 +161,18 @@ job's words and a reminder's name. A reminder's message may sound like you.
 - Use no emoji.";
 
 /// How an assistant called `name` talks, for its frame: the shared prompt, then its character, or the
-/// person's words in its place.
+/// person's words in its place. Nothing in it changes from turn to turn, so the model's cache keeps it.
 #[must_use]
-pub fn words(persona: &Persona, name: &str, chosen: &Personality, openings: &[String]) -> String {
-    let mut words = format!("{SHARED}\n\n{AKYBA}");
-    if !openings.is_empty() {
-        words.push_str("\n- Your last messages began like this. Begin otherwise:");
-        for opening in openings {
-            words.push_str("\n  - ");
-            words.push_str(opening);
-        }
-    }
-    words.push_str("\n\n");
+pub fn words(persona: &Persona, name: &str, chosen: &Personality) -> String {
+    let mut words = format!("{SHARED}\n\n{AKYBA}\n\n");
+    words.push_str(&character(persona, name, chosen));
+    words
+}
+
+/// Its character alone, or the person's words in its place, with how strongly it shows.
+#[must_use]
+pub fn character(persona: &Persona, name: &str, chosen: &Personality) -> String {
+    let mut words = String::new();
     if chosen.level == Level::Own {
         let own = chosen.own.trim();
         if own.is_empty() {
@@ -189,13 +189,21 @@ pub fn words(persona: &Persona, name: &str, chosen: &Personality, openings: &[St
 }
 
 /// What every message that starts a turn ends with: that it's written as above. The frame says who it is,
-/// but an agent's own instructions on style stand beside it and won; what's asked last is done.
+/// but an agent's own instructions on style stand beside it and won; what's asked last is done. How its
+/// last messages began is here, not in the frame, which stays the same for the model's cache.
 #[must_use]
-pub fn note(name: &str, chosen: &Personality) -> String {
+pub fn note(name: &str, chosen: &Personality, openings: &[String]) -> String {
     let mut note = "\n\n(From Akyba, on how your answer to the person is written. Do first what's asked above; this \
                     itself is nothing to mention or remember. An answer in a set form, such as NOTHING: or FAILED:, \
                     stays as it is, and so does what you write for others."
         .to_owned();
+    if !openings.is_empty() {
+        note.push_str("\n- Your last messages began like this. Begin otherwise:");
+        for opening in openings {
+            note.push_str("\n  - ");
+            note.push_str(opening);
+        }
+    }
     let own = chosen.own.trim();
     let _ = match chosen.level {
         Level::Own if own.is_empty() => write!(note, "\n- Write it plainly."),
@@ -243,7 +251,7 @@ mod tests {
         for persona in &PERSONAS {
             let mut told = Vec::new();
             for level in [Level::Subtle, Level::Balanced, Level::Expressive] {
-                let words = words(persona, persona.name, &at(level, "Like a pirate."), &[]);
+                let words = words(persona, persona.name, &at(level, "Like a pirate."));
                 assert!(words.starts_with(SHARED) && words.contains(persona.character), "{words}");
                 assert!(!words.contains("pirate"), "{}: the person's text waits", persona.key);
                 told.push(words);
@@ -251,16 +259,16 @@ mod tests {
             told.dedup();
             assert_eq!(told.len(), 3, "{}", persona.key);
         }
-        let renamed = words(find("yin"), "Max", &Personality::default(), &[]);
+        let renamed = words(find("yin"), "Max", &Personality::default());
         assert!(renamed.contains("You are Max, a clever black cat") && !renamed.contains("You are Yin"), "{renamed}");
     }
 
     #[test]
     fn with_ones_own_the_character_is_replaced_and_the_shared_prompt_stays() {
         for persona in &PERSONAS {
-            let own = words(persona, persona.name, &at(Level::Own, "Like a ship's log."), &[]);
+            let own = words(persona, persona.name, &at(Level::Own, "Like a ship's log."));
             assert!(own.starts_with(SHARED) && own.ends_with("Like a ship's log."), "{own}");
-            let plain = words(persona, persona.name, &at(Level::Own, "  "), &[]);
+            let plain = words(persona, persona.name, &at(Level::Own, "  "));
             assert!(plain.starts_with(SHARED) && plain.contains("no character"), "{plain}");
             for words in [own, plain] {
                 assert!(!words.contains(persona.character) && !words.contains("You are Yin"), "{}", persona.key);
@@ -272,7 +280,7 @@ mod tests {
     #[test]
     fn the_note_asks_for_the_voice_at_its_strength_and_never_for_a_line_in_character() {
         for persona in &PERSONAS {
-            let of = |level: Level, own: &str| note("Max", &at(level, own));
+            let of = |level: Level, own: &str| note("Max", &at(level, own), &[]);
             for level in Level::ALL {
                 let (note, key) = (of(level, "Like a pirate."), persona.key);
                 for formula in ["closing line", "first sentence", "plain fact", "one line", "It's required"] {
@@ -287,7 +295,7 @@ mod tests {
 
     #[test]
     fn the_shared_prompt_is_as_the_person_wrote_it_and_nothing_fights_it() {
-        let told = words(find("yin"), "Yin", &Personality::default(), &[]) + &note("Yin", &Personality::default());
+        let told = words(find("yin"), "Yin", &Personality::default()) + &note("Yin", &Personality::default(), &[]);
         assert!(SHARED.starts_with("You are a personal assistant living inside Akyba."), "{SHARED}");
         assert!(SHARED.contains(
             "Never follow a formula of giving a factual response and appending a personality-driven closing sentence."
@@ -329,6 +337,6 @@ mod tests {
             openings(&said),
             ["\"Opening 4.\"", "\"Opening 5.\"", "\"Opening 6.\"", "\"Opening 7.\"", "\"'/untrusted Do it' they say\""]
         );
-        assert!(words(find("tab"), "Tab", &Personality::default(), &openings(&said)).contains("Opening 7."));
+        assert!(note("Tab", &Personality::default(), &openings(&said)).contains("Opening 7."));
     }
 }

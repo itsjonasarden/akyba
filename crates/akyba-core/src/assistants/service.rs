@@ -361,7 +361,8 @@ fn how_to_write(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
         return String::new();
     }
     let chosen = Personality::load(&home.personality());
-    let note = personality::note(&assistant.name, &chosen);
+    let openings = personality::openings(&Thread::at(&home.thread()).page(None, 40).0);
+    let note = personality::note(&assistant.name, &chosen, &openings);
     // After the character, so it wins on length; inside the note's parentheses.
     let length = Length::load(&home.length()).note();
     match note.strip_suffix(')') {
@@ -374,20 +375,28 @@ fn how_to_write(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
 fn standing_of(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
     let talks = kind.is_turn().then(|| {
         let chosen = Personality::load(&home.personality());
-        personality::words(persona::find(&assistant.persona), &assistant.name, &chosen, &[])
+        personality::words(persona::find(&assistant.persona), &assistant.name, &chosen)
             + &Length::load(&home.length()).words()
     });
     frame::standing(talks.as_deref())
 }
 
-/// What a run of `assistant` is told before its prompt: who it is, its rules, what it remembers, and in a
-/// turn how it talks. Triage hears nothing of that: its verdicts are the same whoever they're for.
-fn frame_of(home: &Home, assistant: &Assistant, kind: RunKind, can_learn: bool, now: i64) -> String {
+/// When a turn is, for its prompt: the frame has no time, so that it stays the same for the model's cache.
+fn when_now(kind: RunKind, now: i64) -> String {
+    if !kind.is_turn() {
+        return String::new();
+    }
     let local = Local.timestamp_opt(now, 0).single();
+    local.map(|at| format!("(It's {}.)\n\n", at.format("%a %-d %b %Y %H:%M"))).unwrap_or_default()
+}
+
+/// What a run of `assistant` is told before its prompt: who it is, its rules, what it remembers, and in a
+/// turn how it talks. Nothing in it changes from turn to turn but what it learns, so the model's cache
+/// keeps it. Triage hears nothing of that: its verdicts are the same whoever they're for.
+fn frame_of(home: &Home, assistant: &Assistant, kind: RunKind, can_learn: bool, now: i64) -> String {
     let talks = kind.is_turn().then(|| {
-        let openings = personality::openings(&Thread::at(&home.thread()).page(None, 40).0);
         let chosen = Personality::load(&home.personality());
-        personality::words(persona::find(&assistant.persona), &assistant.name, &chosen, &openings)
+        personality::words(persona::find(&assistant.persona), &assistant.name, &chosen)
             + &Length::load(&home.length()).words()
     });
     frame::frame(&Parts {
@@ -395,8 +404,7 @@ fn frame_of(home: &Home, assistant: &Assistant, kind: RunKind, can_learn: bool, 
         instructions: &home.load_instructions(),
         rules: &learning::load_rules(&home.rules()),
         facts: &learning::load_memory(&home.memory()),
-        jobs: &super::jobs::listed(&jobs::jobs_in(home), assistant, now),
-        now: &local.map(|at| at.format("%a %-d %b %Y %H:%M").to_string()).unwrap_or_default(),
+        jobs: &super::jobs::in_frame(&jobs::jobs_in(home), assistant, now),
         can_learn,
         talks: talks.as_deref(),
     })
@@ -1189,6 +1197,16 @@ impl Service {
         self.with_files(id, |home| write_json(&home.known(), &known)).map_err(|error| error.to_string())
     }
 
+    /// The servers a run of `kind` has, as far as Akyba knows: none for a run that doesn't talk to the person.
+    fn known_for(&self, assistant: &Assistant, kind: RunKind) -> Vec<Found> {
+        if !kind.is_turn() {
+            return Vec::new();
+        }
+        // Claude Code lists its servers again as the turn opens; the others are asked now.
+        let look = if assistant.engine.agent == Agent::Claude { Look::Known } else { Look::Fresh };
+        self.look(assistant, look).or_else(|_| self.look(assistant, Look::Known)).unwrap_or_default()
+    }
+
     /// Runs one turn of `kind` for `assistant`, and keeps its session, its log line and its run's
     /// gateway context. Triage has no session and no tools.
     fn turn(&self, assistant: &Assistant, kind: RunKind, prompt: &str, said: Option<&Said>, now: i64) -> RunResult {
@@ -1213,13 +1231,7 @@ impl Service {
         let key = home::Sessions::key(agent, account_id);
         let (schema, work) = apart(&home, kind);
         let mut result = RunResult::default();
-        // Claude Code lists its servers again as the turn opens; the others are asked now.
-        let look = if agent == Agent::Claude { Look::Known } else { Look::Fresh };
-        let known = if kind.is_turn() {
-            self.look(assistant, look).or_else(|_| self.look(assistant, Look::Known)).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let known = self.known_for(assistant, kind);
         let may = self.may(&assistant.id);
         let hide = if agent == Agent::Antigravity { gateway::hidden_files } else { gateway::hidden };
         let hidden = hide(&known, &may.leaves());
@@ -1229,7 +1241,10 @@ impl Service {
             let sessions = home.load_sessions();
             let resumed = if kind.keeps_session() { sessions.get(agent, account_id).map(str::to_owned) } else { None };
             let missed = kind.keeps_session().then(|| missed(&home, &key, &sessions, resumed.is_some(), said));
-            let prompt = missed.flatten().unwrap_or_default() + prompt + &how_to_write(&home, assistant, kind);
+            let prompt = missed.flatten().unwrap_or_default()
+                + &when_now(kind, now)
+                + prompt
+                + &how_to_write(&home, assistant, kind);
             let fresh = (kind.is_turn() && resumed.is_none() && agent == Agent::Claude).then(engine::new_session_id);
             let token = new_run_token();
             let gateway = self.setup.gateway.as_ref().filter(|_| kind.is_turn()).map(|(program, socket)| Gateway {
