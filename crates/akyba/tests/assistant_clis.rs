@@ -715,6 +715,13 @@ fn watch(world: &World, desk: &Connection) {
         id_field: None,
         ..Default::default()
     };
+    // A source watched from before jobs is sorted for the digest such an assistant has; a job's
+    // look is told instead (`check_telling`).
+    let mut assistant = service.get(id).expect("there");
+    assistant.notify.digest.days =
+        serde_json::from_value(json!(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).expect("days");
+    "23:59".clone_into(&mut assistant.notify.digest.at);
+    service.save(&assistant).expect("saved");
     service.watch(id, source).expect("watched");
     // The first look only learns what's there; what came since the second is sorted.
     let now = clock();
