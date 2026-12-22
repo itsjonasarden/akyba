@@ -2526,28 +2526,37 @@ impl PlatformWindow for MacWindow {
             .detach();
     }
 
-    // Akyba's patch: the pointer on the whole desktop, in AppKit's screen coordinates.
-    fn pointer_on_desktop(&self) -> Point<Pixels> {
-        let at: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
-        point(px(at.x as f32), px(at.y as f32))
-    }
-
-    // Akyba's patch: the window's frame origin in the same coordinates.
+    // Akyba's patch: the window's frame origin in AppKit's screen coordinates.
     fn origin_on_desktop(&self) -> Point<Pixels> {
         let frame = self.0.lock().native_window().frame();
         point(px(frame.origin.x as f32), px(frame.origin.y as f32))
     }
 
-    // Akyba's patch: later, as `resize` does, since moving the window calls back into it.
-    fn set_origin_on_desktop(&self, origin: Point<Pixels>) {
+    // Akyba's patch: `performWindowDragWithEvent:` with the press's own mouse-down event, once the
+    // event that called this is handled: AppKit tracks the drag itself (and moves the window
+    // between displays), which it can't do from inside GPUI's handling of that event, nor from a
+    // move GPUI made up. A press already let go is a click, and isn't dragged.
+    fn drag_from_press(&self) {
         let this = self.0.lock();
         let window = this.native_window;
         let closed = this.closed.clone();
-        let to = NSPoint::new(origin.x.as_f32() as f64, origin.y.as_f32() as f64);
+        let Some(pressed) = this.last_left_mouse_down_event.clone() else {
+            return;
+        };
+        let state = Rc::downgrade(&self.0);
         this.foreground_executor
             .spawn(async move {
                 if_window_not_closed(closed, || unsafe {
-                    let _: () = msg_send![window, setFrameOrigin: to];
+                    let buttons: NSUInteger = msg_send![class!(NSEvent), pressedMouseButtons];
+                    if buttons & 1 == 0 {
+                        return;
+                    }
+                    let event: *mut AnyObject = Retained::as_ptr(&pressed).cast_mut().cast();
+                    let _: () = msg_send![window, performWindowDragWithEvent: event];
+                    // The drag took the button's release: GPUI's made-up drags stop here.
+                    if let Some(state) = state.upgrade() {
+                        state.lock().synthetic_drag_counter += 1;
+                    }
                 })
             })
             .detach();

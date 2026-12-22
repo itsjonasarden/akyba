@@ -3721,20 +3721,16 @@ impl Window {
         self.platform_window.take_keyboard()
     }
 
-    /// Akyba's patch: the pointer on the whole desktop, across displays, for a window that moves
-    /// itself with it (`origin_on_desktop` is in the same coordinates).
-    pub fn pointer_on_desktop(&self) -> Point<Pixels> {
-        self.platform_window.pointer_on_desktop()
-    }
-
-    /// Akyba's patch: the window's origin on the whole desktop.
+    /// Akyba's patch: the window's origin on the whole desktop, across displays, to tell that it
+    /// moved.
     pub fn origin_on_desktop(&self) -> Point<Pixels> {
         self.platform_window.origin_on_desktop()
     }
 
-    /// Akyba's patch: moves the window there on the whole desktop, keeping its size.
-    pub fn set_origin_on_desktop(&self, origin: Point<Pixels>) {
-        self.platform_window.set_origin_on_desktop(origin)
+    /// Akyba's patch: has the system drag the window from the left press going on now, as a title
+    /// bar does; a press that's let go before it starts stays a click.
+    pub fn drag_from_press(&self) {
+        self.platform_window.drag_from_press()
     }
 
     /// Akyba's patch: whether the left mouse button is down now, also outside the window.

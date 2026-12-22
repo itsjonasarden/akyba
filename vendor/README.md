@@ -46,9 +46,9 @@ Every change is marked "Akyba's patch":
   `Window::pointer_now` asks where the pointer is (a window that lets it through hears no moves),
   `Window::set_bounds` moves and sizes the window at once, and `Window::take_keyboard` makes it
   the key window without activating the app, for a click into its text field. It has no frame
-  (borderless, no shadow), and `Window::pointer_on_desktop`, `origin_on_desktop`,
-  `set_origin_on_desktop` and `left_button_down` let it follow the pointer across displays
-  while it's dragged.
+  (borderless, no shadow); `Window::drag_from_press` has AppKit drag it from the press going on
+  (`performWindowDragWithEvent:` with that press's mouse-down event, once GPUI has handled it),
+  and `origin_on_desktop` and `left_button_down` tell a drag from a click once it's over.
 - `gpui-macros/src/derive_inspector_reflection.rs`, `gpui-pre-macros/src/derive_inspector_reflection.rs`:
   `strip_prefix` in place of `str::trim_prefix`, for the same reason. Both of these go when the
   toolchain moves to a Rust that has them.
