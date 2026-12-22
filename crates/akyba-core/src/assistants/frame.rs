@@ -354,12 +354,14 @@ pub fn tell_prompt(what: &str, why: &str, items: &[Item], told: &[String]) -> St
          when they set a condition, only what meets it. When an item comes with how it was at the last look, only \
          what's new since counts.\n\n\
          Start with these lines for Akyba, the words before the colon as they are:\n\
-         From: the conversation in a few words, such as DM with Sam or #launch\n\
+         From: each conversation you tell of, in a few words and in the order you tell them, such as DM with \
+         Sam, #launch\n\
          Link: its name | the permalink the tools gave; a line for each conversation, none without one\n\
          Needs you: yes when something waits for the person, else no\n\
          Then tell the person what came, as a message from you. When a reply is obvious, draft it with akyba__draft \
          and say Draft below. Small things, such as reactions or thanks, may go in one last line that starts with \
-         Also:. Never paste what a tool gave, and never name a job, an id or how Akyba works.\n\n{}",
+         Also:. Never say that something needs nothing from the person, there or anywhere. Never paste what a \
+         tool gave, and never name a job, an id or how Akyba works.\n\n{}",
         nothing_to_say(),
         items = wrapped.join("\n\n"),
     )

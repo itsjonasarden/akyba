@@ -81,6 +81,8 @@ pub fn shape(message: &Message) -> Shape {
             muted: *muted,
         },
         Card::Telling { source, from, links, needs_you, also } => {
+            // The service as people call it: Slack, not the look's "Slack messages".
+            let source = super::telling::service_name(source);
             let place = [source.as_str(), from.as_str()]
                 .iter()
                 .filter(|part| !part.is_empty())
@@ -89,14 +91,7 @@ pub fn shape(message: &Message) -> Shape {
                 .join(" · ");
             // Only small things: their line is the message.
             let text = if message.text.trim() == also.trim() { String::new() } else { message.text.clone() };
-            Shape::Telling {
-                source: source.clone(),
-                place,
-                needs_you: *needs_you,
-                links: links.clone(),
-                text,
-                also: also.clone(),
-            }
+            Shape::Telling { source, place, needs_you: *needs_you, links: links.clone(), text, also: also.clone() }
         }
         Card::Urgent { source, title, why } => {
             Shape::Urgent { title: title.clone(), why: why.clone(), source: source.clone() }

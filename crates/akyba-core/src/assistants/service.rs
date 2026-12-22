@@ -2199,7 +2199,10 @@ impl Service {
         let Some(message) = self.post_answer(assistant, &told, Some(card), None, now) else { return };
         let quiet = schedule::is_quiet(assistant.notify.quiet_hours.as_ref(), at);
         if !(telling.only_small() || quiet && assistant.notify.quiet_means_silent) {
-            let place = [source, telling.from].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+            let place = [super::telling::service_name(&source), telling.from]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>();
             let title = if telling.needs_you { "Needs your answer".to_owned() } else { place.join(" · ") };
             self.emit(Event::Urgent {
                 assistant: assistant.id.clone(),

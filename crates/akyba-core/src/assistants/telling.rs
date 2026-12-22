@@ -83,6 +83,33 @@ fn is_small(words: &str) -> bool {
     reaction || SMALL.contains(&plain.as_str())
 }
 
+/// Words a look's label or a server's name may carry beside the service's own name: "Slack
+/// messages" is Slack.
+const NOT_THE_NAME: [&str; 12] = [
+    "messages",
+    "message",
+    "mail",
+    "inbox",
+    "notifications",
+    "mentions",
+    "dms",
+    "direct",
+    "channels",
+    "threads",
+    "updates",
+    "search",
+];
+
+/// The service a telling came from, as people call it: its look's label without words such as
+/// "messages" ("Slack", not "Slack messages").
+#[must_use]
+pub fn service_name(label: &str) -> String {
+    let name = label.trim();
+    let kept: Vec<&str> =
+        name.split_whitespace().filter(|word| !NOT_THE_NAME.contains(&word.to_lowercase().as_str())).collect();
+    if kept.is_empty() { name.to_owned() } else { kept.join(" ") }
+}
+
 /// When everything a look found is small things, the telling, written without a model: its `Also:`
 /// line, with who they came from when that can be read. `None` when anything may need words: a
 /// longer message, a question, or a block only a model can read what's new in.
@@ -226,5 +253,13 @@ mod tests {
         let small = read("From: #launch\nAlso: reactions from Kim and Lee.");
         assert!(small.only_small() && small.text.is_empty());
         assert!(!read("Also: in the middle\nthen more").only_small(), "only a last line is the small things");
+    }
+
+    #[test]
+    fn a_tellings_source_is_the_services_plain_name() {
+        assert_eq!(service_name("Slack messages"), "Slack");
+        assert_eq!(service_name(" Acme Mail "), "Acme");
+        assert_eq!(service_name("Desk"), "Desk");
+        assert_eq!(service_name("Messages"), "Messages", "a name that's only such words stays");
     }
 }

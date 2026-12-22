@@ -618,6 +618,7 @@ fn what_a_jobs_look_finds_is_told_by_the_assistant_itself_and_nothing_is_sorted_
         assert!(
             told.contains("read tools of its server")
                 && told.contains("as a message from you")
+                && told.contains("needs nothing from the person")
                 && !told.contains("short list"),
             "{name}: {told}"
         );
