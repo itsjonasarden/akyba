@@ -311,6 +311,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 | :--------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
 |                                                       **Automations**                                                        |                                  **Several accounts**                                   |
 
+| ![An assistant's reply card beside the panes: a reply to Ana held for your yes, with Send, Edit first and Drop](images/assistants.png) | ![Assistants: what came on Desk told in the assistant's words, "Needs your answer", and the draft under it](images/assistants-window.png) |
+| :------------------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------: |
+|                                                     **An assistant's reply card**                                                      |                                                              **Assistants**                                                               |
+
 ## Terminals
 
 - Every terminal is a pane of its own, with its session's name at the top; there are no tabs
