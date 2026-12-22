@@ -6,15 +6,17 @@
 
 use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::held::{HeldCall, Input, Shown};
+use akyba_core::assistants::on_screen::Stack;
 use akyba_core::assistants::service::Act;
 use akyba_core::assistants::shape::{self, Body, NoticedLine, Shape};
 use akyba_core::assistants::thread::Message;
 use akyba_design::{color, icon, shadow, space, text, tone};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, list, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, FollowMode,
+    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list, prelude::FluentBuilder as _,
+    px,
 };
 
 use crate::agents::conversation_view::{answer_row, markdown, message_box, send_button, you_said};
@@ -42,8 +44,14 @@ enum Line {
     Empty,
 }
 
+/// You wrote in a reply card, which is now the whole conversation.
+pub struct Wrote;
+
 pub struct Conversation {
     assistant: String,
+    /// Shown as a reply card: the message it shows, of those it steps through; `None` for the whole
+    /// conversation.
+    card: Option<Stack>,
     name: String,
     messages: Vec<Message>,
     /// There are older messages than those read.
@@ -70,6 +78,22 @@ pub struct Conversation {
 
 impl Conversation {
     pub fn new(assistant: String, name: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::shown_as(assistant, name, None, window, cx)
+    }
+
+    /// As a reply card, showing a message of `stack` at a time. What it shows counts as read only
+    /// once you've looked: it's marked by whoever shows it.
+    pub fn card(assistant: String, name: String, stack: Stack, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::shown_as(assistant, name, Some(stack), window, cx)
+    }
+
+    fn shown_as(
+        assistant: String,
+        name: String,
+        card: Option<Stack>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let placeholder = format!("Write to {name}");
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder).auto_grow(1, 6).submit_on_enter(true));
@@ -90,6 +114,7 @@ impl Conversation {
         let shown = cx.observe_global::<super::Shown>(|this: &mut Self, cx| this.load(cx));
         let mut this = Self {
             assistant,
+            card,
             name,
             messages: Vec::new(),
             earlier: false,
@@ -114,6 +139,30 @@ impl Conversation {
 
     pub fn assistant(&self) -> &str {
         &self.assistant
+    }
+
+    /// The message a reply card shows; `None` once it's the whole conversation.
+    pub fn shown_card(&self) -> Option<u64> {
+        self.card.as_ref().and_then(Stack::shown)
+    }
+
+    /// What a reply card has to show now, oldest first.
+    pub fn update_card(&mut self, messages: &[u64], cx: &mut Context<Self>) {
+        if let Some(stack) = &mut self.card {
+            let before = stack.clone();
+            stack.update(messages);
+            if *stack != before {
+                cx.notify();
+            }
+        }
+    }
+
+    /// The reply card becomes the whole conversation, which is read.
+    pub fn open_up(&mut self, cx: &mut Context<Self>) {
+        if self.card.take().is_some() {
+            super::read(&self.assistant, cx);
+            cx.notify();
+        }
     }
 
     /// Gives the message box the keyboard.
@@ -170,7 +219,7 @@ impl Conversation {
                     .retain(|card| this.messages.iter().any(|message| message.id == *card && message.state.is_none()));
                 if changed {
                     this.sync_lines(&before, cx);
-                    if newest.is_some() {
+                    if newest.is_some() && this.card.is_none() {
                         super::read(&this.assistant, cx);
                     }
                     cx.notify();
@@ -236,6 +285,10 @@ impl Conversation {
         }
         self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
         self.failed = None;
+        if self.card.is_some() {
+            self.open_up(cx);
+            cx.emit(Wrote);
+        }
         self.list.set_follow_mode(FollowMode::Tail);
         let view = cx.weak_entity();
         super::say(
@@ -662,10 +715,69 @@ impl Conversation {
     }
 }
 
+impl EventEmitter<Wrote> for Conversation {}
+
+impl Conversation {
+    /// A reply card: "2 more" over the message it shows, whole, scrolling inside when it's long, and
+    /// the message box under it.
+    fn render_card(
+        &self,
+        stack: &Stack,
+        send: gpui_kit::Stateful<gpui_kit::Div>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown = stack.shown().and_then(|id| self.messages.iter().find(|message| message.id == id)).cloned();
+        let more = stack.more();
+        let step = (more > 0).then(|| {
+            div()
+                .id("assistant-card-more")
+                .flex()
+                .flex_none()
+                .cursor_pointer()
+                .text_scale(text::META)
+                .text_color(theme::color(color::INK_FAINT))
+                .hover(|style| style.text_color(theme::color(color::INK_MUTED)))
+                .child(format!("{more} more"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(stack) = &mut this.card {
+                        stack.step();
+                    }
+                    super::read(&this.assistant, cx);
+                    cx.notify();
+                }))
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_1))
+            .children(step)
+            .child(
+                div().id("assistant-card-words").flex_1().min_h_0().overflow_y_scroll().child(
+                    div().pb(len(space::SPACE_3)).children(shown.map(|message| self.render_message(&message, cx))),
+                ),
+            )
+            .children(self.failed.clone().map(|why| chrome::problem(why).py(len(space::SPACE_2))))
+            // A click into it gives it the keyboard; the card round it keeps it where it was otherwise.
+            .child(
+                div()
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.focus(window, cx)),
+                    )
+                    .child(message_box(None, None, &self.composer, send)),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for Conversation {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let written = !self.composer.read(cx).value().trim().is_empty();
         let send = send_button(written).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
+        if let Some(stack) = self.card.clone() {
+            return self.render_card(&stack, send, cx);
+        }
         div()
             .size_full()
             .flex()
@@ -680,6 +792,7 @@ impl Render for Conversation {
             )
             .children(self.failed.clone().map(|why| chrome::problem(why).py(len(space::SPACE_2))))
             .child(message_box(None, None, &self.composer, send))
+            .into_any_element()
     }
 }
 

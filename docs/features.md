@@ -238,16 +238,23 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   outside its hours. On screen, in an assistant's Settings, says when: Always, When it has something, or
   Never; On screen under the Assistants window's list has them all, and an assistant's menu its own. The one that stood in the corner
   before there was a choice stays, always; the others come when they have something.
-  What one has for you shows by itself in a bubble under its portrait, up to three lines: a digest, news
-  that couldn't wait, a reminder, an answer, a reply or call held for your yes. It never takes the keyboard; a click
-  opens the chat, the ✕ dismisses it. It stands by its assistant, clear of the message boxes, and over
+  What one has for you shows by itself in a reply card under its portrait, whole, its Markdown drawn as in
+  the chat (a long one grows to half the window and scrolls inside): a digest, news that couldn't wait, a
+  reminder, an answer, a reply or call held for your yes with its buttons. Under it, Write to …: it never
+  takes the keyboard by itself, only a click into it does; Return sends, and the card becomes the chat.
+  Several in a row show the newest, "2 more" over it to step back. News and answers go away after 20
+  seconds, counted only while the window is in front and the card is let be (the pointer over it, its
+  field in use or words typed in it hold it); what's held stays until it's answered, and the ✕ puts any
+  other away at once. While something it said is unread, the assistant shows its brief-ready picture (needs
+  you when something waits for a yes or couldn't wait) and a dot, "1 unread"; a click brings the card back
+  with what's unread, oldest first. It stands by its assistant, clear of the message boxes, and over
   another pane when its assistant stands in the one you're typing in; over that one only when there's no
   other place, and never over the lines round the cursor. Where there's no room by its assistant,
   urgent news, a reminder and what's held for your yes go over a pane, and the rest waits. In quiet hours and while paused only what
   would notify you then shows, and the answers you asked for. One that's there when it has something
-  leaves once you've closed or dismissed it, unless something still waits for your yes or it's working
+  leaves once you've read it and its card is gone, unless something still waits for your yes or it's working
   on what you asked.
-  A click opens its chat beside it: the conversation, with every card's buttons, and the message box
+  A click with nothing unread opens its chat beside it: the conversation, with every card's buttons, and the message box
   (Return sends, Shift-Return starts a new line, Escape closes it; what you typed is kept). Panes stay
   usable beside it, and several can be open, the one clicked in front. Its ⋯, or a right click on the
   assistant, opens it in Assistants or its settings, and says when it's on screen.

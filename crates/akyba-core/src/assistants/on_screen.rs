@@ -1,13 +1,15 @@
 //! Which assistants stand on screen, and why: each always, when it has something for you, or never,
-//! as you chose. What one has to say shows by itself in a small bubble until you've read it or put
+//! as you chose. What one has to say shows by itself in a small card, whole, until it goes away or you put
 //! it away; what waits for your yes keeps its assistant there until it's answered. The same for
 //! every agent that runs one: it's all read from the assistant's thread.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use super::NotifyPolicy;
+use super::persona::Mood;
 use super::schedule;
 use super::shape::{self, Block, Body, Shape};
 use super::thread::{Card, CardState, From, Message};
@@ -109,23 +111,96 @@ impl Kind {
     pub fn cannot_wait(self) -> bool {
         matches!(self, Self::Held | Self::Urgent)
     }
+
+    /// Whether its card goes away by itself after a while: plain news and answers do; what waits for
+    /// a yes stays until it's answered, and what couldn't wait until it's put away.
+    #[must_use]
+    pub fn fades(self) -> bool {
+        matches!(self, Self::Answer | Self::News)
+    }
 }
 
-/// How many lines of words a bubble shows before it cuts them.
-pub const BUBBLE_LINES: usize = 3;
+/// How long a card of news or an answer stays, counted only while you could be reading it.
+pub const FADES_AFTER: Duration = Duration::from_secs(20);
 
-/// How many lines each of a bubble's texts gets, of the `needs` they wrap to: the first all it needs
-/// while the second has a line, and any after them only what's left, so none is cut to fit another in.
-#[must_use]
-pub fn share(needs: &[usize]) -> Vec<usize> {
-    let mut left = BUBBLE_LINES;
-    let shares = needs.iter().enumerate().map(|(index, need)| {
-        let kept = usize::from(index == 0 && needs.len() > 1);
-        let lines = (*need).min(left - kept);
-        left -= lines;
-        lines
-    });
-    shares.take_while(|lines| *lines > 0).collect()
+/// What's left of a card's time on screen ([`FADES_AFTER`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fade {
+    left: Duration,
+}
+
+impl Default for Fade {
+    fn default() -> Self {
+        Self { left: FADES_AFTER }
+    }
+}
+
+impl Fade {
+    /// `passed` went by; it counts only when `counting`: the window is in front, the pointer isn't
+    /// over the card, its field doesn't have the keyboard and nothing is typed in it. True once the
+    /// card's time is up.
+    pub fn pass(&mut self, passed: Duration, counting: bool) -> bool {
+        if counting {
+            self.left = self.left.saturating_sub(passed);
+        }
+        self.left.is_zero()
+    }
+}
+
+/// The messages a card steps through, and which it shows. By itself it shows the newest, the others
+/// a step back each; brought back by a click it shows what's unread oldest first, a step on each.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Stack {
+    pub messages: Vec<u64>,
+    at: usize,
+    pub oldest_first: bool,
+}
+
+impl Stack {
+    /// `messages` oldest first.
+    #[must_use]
+    pub fn new(messages: Vec<u64>, oldest_first: bool) -> Self {
+        let at = if oldest_first { 0 } else { messages.len().saturating_sub(1) };
+        Self { messages, at, oldest_first }
+    }
+
+    /// The message it shows.
+    #[must_use]
+    pub fn shown(&self) -> Option<u64> {
+        self.messages.get(self.at).copied()
+    }
+
+    /// How many more there are a step away: older by itself, newer when brought back.
+    #[must_use]
+    pub fn more(&self) -> usize {
+        if self.oldest_first { self.messages.len().saturating_sub(self.at + 1) } else { self.at }
+    }
+
+    /// Shows the next of [`Self::more`].
+    pub fn step(&mut self) {
+        if self.more() > 0 {
+            if self.oldest_first {
+                self.at += 1;
+            } else {
+                self.at -= 1;
+            }
+        }
+    }
+
+    /// Takes in what it has now, oldest first: one that came since is shown by itself, and one
+    /// that's gone (answered, say) leaves.
+    pub fn update(&mut self, messages: &[u64]) {
+        let shown = self.shown();
+        let came = messages.iter().any(|message| !self.messages.contains(message));
+        let mut kept: Vec<u64> = self.messages.iter().copied().filter(|message| messages.contains(message)).collect();
+        kept.extend(messages.iter().filter(|message| !self.messages.contains(message)));
+        self.messages = kept;
+        self.at = match shown.and_then(|shown| self.messages.iter().position(|message| *message == shown)) {
+            Some(at) if !came || self.oldest_first => at,
+            _ if self.oldest_first => self.at.min(self.messages.len().saturating_sub(1)),
+            _ => self.messages.len().saturating_sub(1),
+        };
+    }
 }
 
 /// One message, as a bubble shows it.
@@ -133,8 +208,10 @@ pub fn share(needs: &[usize]) -> Vec<usize> {
 pub struct Words {
     pub message: u64,
     pub kind: Kind,
-    /// Its first texts, as many as a bubble has lines, plain, each wrapped as [`share`] has it.
+    /// Its texts, plain, a line each, for how big its card is.
     pub lines: Vec<String>,
+    /// You haven't read it.
+    pub unread: bool,
 }
 
 /// What an assistant's thread has for you now.
@@ -164,17 +241,61 @@ impl Said {
     /// shows, and nothing of its own while it's paused; an answer you asked for always does.
     #[must_use]
     pub fn bubble(&self, put_away: u64) -> Option<&Words> {
-        let may = |words: &&Words| match words.kind {
-            Kind::Held | Kind::Answer => true,
-            Kind::Urgent => self.on,
-            Kind::News => self.on && !self.quiet,
-        };
         let rank = |words: &&Words| match words.kind {
             Kind::Held => (2, words.message),
             Kind::Urgent => (1, words.message),
             Kind::Answer | Kind::News => (0, words.message),
         };
-        self.words.iter().filter(|words| words.message > put_away).filter(may).max_by_key(rank)
+        self.cards(put_away).max_by_key(rank)
+    }
+
+    /// What may show by itself, oldest first: what waits for a yes until it's answered, the rest
+    /// once it's come since the bubble was last put away.
+    fn cards(&self, put_away: u64) -> impl Iterator<Item = &Words> {
+        let may = |words: &&Words| match words.kind {
+            Kind::Held | Kind::Answer => true,
+            Kind::Urgent => self.on,
+            Kind::News => self.on && !self.quiet,
+        };
+        self.words.iter().filter(move |words| words.kind == Kind::Held || words.message > put_away).filter(may)
+    }
+
+    /// What a card that shows by itself steps through, oldest first.
+    #[must_use]
+    pub fn card(&self, put_away: u64) -> Vec<u64> {
+        self.cards(put_away).map(|words| words.message).collect()
+    }
+
+    /// What a click brings back: what's unread or waits for a yes, oldest first.
+    #[must_use]
+    pub fn unread_card(&self) -> Vec<u64> {
+        let waiting = |words: &&Words| words.unread || words.kind == Kind::Held;
+        self.words.iter().filter(waiting).map(|words| words.message).collect()
+    }
+
+    /// How many things it said that you haven't read.
+    #[must_use]
+    pub fn unread(&self) -> usize {
+        self.words.iter().filter(|words| words.unread).count()
+    }
+
+    /// Something waits for a yes, or couldn't wait and is unread.
+    #[must_use]
+    pub fn needs_you(&self) -> bool {
+        self.holds() || self.words.iter().any(|words| words.unread && words.kind == Kind::Urgent)
+    }
+
+    /// The picture it shows, of its `mood`: while something it said is unread, that it needs you
+    /// or has something to read, unless it's paused or at work on something.
+    #[must_use]
+    pub fn picture(&self, mood: Mood) -> Mood {
+        match mood {
+            Mood::OffDuty | Mood::NeedsYou => mood,
+            _ if self.needs_you() => Mood::NeedsYou,
+            Mood::Working => mood,
+            _ if self.unread() > 0 => Mood::BriefReady,
+            _ => mood,
+        }
     }
 }
 
@@ -195,7 +316,7 @@ pub fn said(messages: &[Message], unread: usize, on: bool, quiet: bool) -> Said 
         let read = seen > 0;
         seen = seen.saturating_sub(1);
         if let Some(kind) = kind(message, messages, read) {
-            words.push(Words { message: message.id, kind, lines: lines(message) });
+            words.push(Words { message: message.id, kind, lines: lines(message), unread: !read });
         }
     }
     let yours = messages.iter().rev().find(|message| message.from == From::You);
@@ -225,7 +346,7 @@ fn kind(message: &Message, thread: &[Message], read: bool) -> Option<Kind> {
     }
 }
 
-/// A message's first lines, plain: what's asked and what it would send, a headline and why, or
+/// A message's lines, plain: what's asked and what it would send, a headline and why, or
 /// the words themselves.
 fn lines(message: &Message) -> Vec<String> {
     let texts = match shape::shape(message) {
@@ -249,7 +370,7 @@ fn lines(message: &Message) -> Vec<String> {
             Vec::new()
         }
     };
-    texts.iter().map(|text| plain(text)).filter(|text| !text.is_empty()).take(BUBBLE_LINES).collect()
+    texts.iter().flat_map(|text| text.lines()).map(plain).filter(|text| !text.is_empty()).collect()
 }
 
 /// A line of Markdown without its marks: a heading's, a list's, a quote's, strong and code.
@@ -270,7 +391,9 @@ pub fn stands(kept: &Kept, said: &Said, working: bool, open: bool) -> bool {
     match kept.when {
         When::Always => true,
         When::Never => open,
-        When::HasSomething => open || said.holds() || (working && said.asked) || said.bubble(kept.put_away).is_some(),
+        When::HasSomething => {
+            open || said.holds() || said.unread() > 0 || (working && said.asked) || said.bubble(kept.put_away).is_some()
+        }
     }
 }
 
@@ -311,7 +434,9 @@ mod tests {
         assert!(stands(&COMES, &news, false, false));
         let put_away = Kept { put_away: 2, ..COMES };
         assert_eq!(news.bubble(2), None);
-        assert!(!stands(&put_away, &news, false, false), "put away, though still unread");
+        assert!(stands(&put_away, &news, false, false), "put away, it stays while it's unread");
+        let read = said(&[digest(1), message(2, From::Assistant, "Ana moved v2", None)], 0, true, false);
+        assert!(!stands(&put_away, &read, false, false), "put away and read");
         assert!(stands(&put_away, &news, false, true), "its chat is open");
         assert!(stands(&Kept { when: When::Always, ..put_away.clone() }, &quiet_thread, false, false));
         let never = Kept { when: When::Never, ..COMES };
@@ -320,20 +445,57 @@ mod tests {
     }
 
     #[test]
-    fn a_bubbles_words_wrap_to_three_lines_and_leave_one_for_what_comes_after() {
-        for (needs, lines) in [
-            (vec![1], vec![1]),
-            (vec![5], vec![3]),
-            (vec![1, 2], vec![1, 2]),
-            (vec![1, 4], vec![1, 2]),
-            (vec![4, 1], vec![2, 1]),
-            (vec![1, 1], vec![1, 1]),
-            (vec![1, 1, 1], vec![1, 1, 1]),
-            (vec![2, 1, 2], vec![2, 1]),
-            (vec![1, 1, 2], vec![1, 1, 1]),
-        ] {
-            assert_eq!(share(&needs), lines, "{needs:?}");
-        }
+    fn a_card_of_news_goes_away_after_its_time_counted_only_while_you_could_read_it() {
+        assert!(Kind::News.fades() && Kind::Answer.fades());
+        assert!(!Kind::Held.fades() && !Kind::Urgent.fades(), "held until answered, urgent until put away");
+        let mut fade = Fade::default();
+        assert!(!fade.pass(Duration::from_secs(15), true));
+        assert!(!fade.pass(Duration::from_secs(60), false), "paused: behind, pointed at, or typed in");
+        assert!(!fade.pass(Duration::from_secs(4), true));
+        assert!(fade.pass(Duration::from_secs(1), true), "twenty seconds in all");
+    }
+
+    #[test]
+    fn a_card_shows_the_newest_and_steps_back_and_a_click_brings_back_the_unread_oldest_first() {
+        let mut stack = Stack::new(vec![1, 2, 3], false);
+        assert_eq!((stack.shown(), stack.more()), (Some(3), 2), "the newest, 2 more");
+        stack.step();
+        assert_eq!((stack.shown(), stack.more()), (Some(2), 1));
+        stack.update(&[1, 2, 3, 4]);
+        assert_eq!((stack.shown(), stack.more()), (Some(4), 3), "what came since shows");
+        stack.update(&[1, 3, 4]);
+        assert_eq!((stack.shown(), stack.more()), (Some(4), 2), "an answered one leaves");
+        let mut back = Stack::new(vec![1, 2], true);
+        assert_eq!((back.shown(), back.more()), (Some(1), 1), "oldest first");
+        back.step();
+        back.step();
+        assert_eq!((back.shown(), back.more()), (Some(2), 0));
+        back.update(&[1, 2, 5]);
+        assert_eq!((back.shown(), back.more()), (Some(2), 1), "stays where you read");
+        assert_eq!(Stack::new(Vec::new(), false).shown(), None);
+    }
+
+    #[test]
+    fn while_something_is_unread_it_shows_so_and_a_click_brings_it_back() {
+        let thread = [message(1, From::Assistant, "Old news.", None), digest(2), urgent(3), held(4)];
+        let fresh = said(&thread[..2], 1, true, false);
+        assert_eq!((fresh.unread(), fresh.needs_you()), (1, false));
+        assert_eq!(fresh.unread_card(), vec![2]);
+        assert_eq!(fresh.picture(Mood::Done), Mood::BriefReady);
+        assert_eq!(fresh.picture(Mood::Working), Mood::Working, "at work, it shows so");
+        assert_eq!(fresh.picture(Mood::OffDuty), Mood::OffDuty);
+        let urgent_too = said(&thread[..3], 2, true, false);
+        assert_eq!((urgent_too.unread(), urgent_too.picture(Mood::Working)), (2, Mood::NeedsYou));
+        let all_read = said(&thread, 0, true, false);
+        assert_eq!((all_read.unread(), all_read.unread_card()), (0, vec![4]), "a yes waits, read or not");
+        assert_eq!(all_read.picture(Mood::Done), Mood::NeedsYou);
+        assert_eq!(said(&thread[..2], 0, true, false).picture(Mood::Done), Mood::Done);
+        let quiet = said(&thread[..2], 2, true, true);
+        assert_eq!(
+            (quiet.card(0), quiet.unread_card()),
+            (Vec::new(), vec![1, 2]),
+            "quiet hours hold it back, a click doesn't"
+        );
     }
 
     #[test]
@@ -373,7 +535,13 @@ mod tests {
         let thread = [urgent(1), held(2), digest(3)];
         let shown = |put_away| said(&thread, 3, true, false).bubble(put_away).map(|words| words.message);
         assert_eq!(shown(0), Some(2), "a yes first");
-        assert_eq!(shown(2), Some(3), "only what came since");
+        assert_eq!(shown(2), Some(2), "a yes stays until it's answered");
+        let answered = [urgent(1), Message { state: Some(CardState::Sent), ..held(2) }, digest(3)];
+        assert_eq!(
+            said(&answered, 3, true, false).bubble(2).map(|words| words.message),
+            Some(3),
+            "only what came since"
+        );
         assert_eq!(said(&[urgent(1), digest(2)], 2, true, false).bubble(0).map(|words| words.message), Some(1));
         let learned = Card::Learned { rule: "r1".into(), text: "Skip invoices".into(), memory: false };
         let thread = [digest(1), message(2, From::Assistant, "", Some(learned))];
@@ -396,7 +564,7 @@ mod tests {
         thread.push(digest(5));
         let quiet = said(&thread, 4, true, true);
         let came = quiet.bubble(0).expect("a bubble");
-        assert_eq!((came.message, came.lines.concat()), (4, "Rosesare red,the build".to_owned()));
+        assert_eq!((came.message, came.lines.concat()), (4, "Rosesare red,the buildis green.".to_owned()));
         assert!(came.kind.cannot_wait(), "also over a pane");
     }
 

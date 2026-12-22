@@ -10,7 +10,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use akyba_core::assistants::on_screen::{self as rules, When, Words};
+use akyba_core::agents::state::AgentState;
+use akyba_core::assistants::on_screen::{self as rules, Fade, Kind, Stack, When, Words};
 use akyba_core::assistants::places::{self, Rect, Room, Speaks, Stands};
 use akyba_core::assistants::service::Row;
 use akyba_design::{size, space};
@@ -24,11 +25,12 @@ use gpui_kit::{
 };
 
 use super::chat::{self, CHAT, CHAT_LEAST};
-use super::conversation::Conversation;
+use super::conversation::{Conversation, Wrote};
 use super::pictures::{Pictures, Shows};
 use super::sprites::{self, Picture};
 use crate::chrome;
 use crate::shell::status_bar;
+use crate::theme::len;
 
 /// How big an assistant stands, in points.
 pub const STANDS: f32 = 112.;
@@ -44,6 +46,28 @@ const FOOT: f32 = 96.; // off-scale: a message box's height, not a gap
 const ROUND_CURSOR: usize = 3;
 /// A click on the ⋯ that closed its menu, by being outside it, doesn't open it again.
 const SAME_CLICK: Duration = Duration::from_millis(400);
+/// How often a card's time on screen is counted.
+const TICK: Duration = Duration::from_millis(250);
+
+/// A reply card: what an assistant said, whole, with the message box under it.
+pub(super) struct ReplyCard {
+    pub(super) conversation: Entity<Conversation>,
+    /// What it steps through, oldest first, and what each is, as it was when it came: once read, a
+    /// message isn't among what the assistant has for you, and still shows here.
+    messages: Vec<u64>,
+    known: HashMap<u64, Words>,
+    /// Brought back by a click: it shows what's unread.
+    clicked: bool,
+    /// What's left of its time, and the message that time is for.
+    fade: Fade,
+    fading: Option<u64>,
+    /// The pointer is over it; once it has been, what it shows is read.
+    pub(super) over: bool,
+    looked: bool,
+    /// What had the keyboard when it came, which has it again once its chat closes.
+    before: Option<FocusHandle>,
+    _wrote: Subscription,
+}
 
 /// A press on an assistant: whose, where the pointer went down, where the assistant stood, and whether
 /// it's being carried.
@@ -137,6 +161,8 @@ pub struct Corner {
     carrying: Option<Carrying>,
     /// In the order they were opened.
     chats: Vec<OpenChat>,
+    /// The reply cards showing, by their assistants' ids.
+    pub(super) cards: HashMap<String, ReplyCard>,
     /// What was typed in chats since closed, not sent.
     typed: HashMap<String, String>,
     pub(super) menu: Option<OpenMenu>,
@@ -157,6 +183,7 @@ pub struct Corner {
     clicked: Option<String>,
     pictures: Entity<Pictures>,
     _changed: [Subscription; 2],
+    _ticking: Task<()>,
 }
 
 impl Corner {
@@ -168,6 +195,15 @@ impl Corner {
             cx.observe_global_in::<super::Shown>(window, Self::changed),
             cx.observe_global_in::<super::on_screen::Choices>(window, Self::changed),
         ];
+        // Counts the cards' time on screen.
+        let ticking = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                if this.update_in(cx, Self::tick).is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             seats: HashMap::new(),
             standing: Vec::new(),
@@ -175,6 +211,7 @@ impl Corner {
             carried_to: [0., 0.],
             carrying: None,
             chats: Vec::new(),
+            cards: HashMap::new(),
             typed: HashMap::new(),
             menu: None,
             menu_closed: None,
@@ -188,6 +225,7 @@ impl Corner {
             clicked: None,
             pictures: cx.new(|cx| Pictures::new(window, cx)),
             _changed: changed,
+            _ticking: ticking,
         }
     }
 
@@ -228,6 +266,7 @@ impl Corner {
             .filter_map(|row| {
                 let (kept, said) = (super::on_screen::of(&row.id, cx), super::has_said(&row.id, cx));
                 let open = self.chats.iter().any(|chat| chat.id == row.id)
+                    || self.cards.contains_key(&row.id)
                     || self.menu.as_ref().is_some_and(|menu| menu.id == row.id)
                     || self.press.as_ref().is_some_and(|press| press.id == row.id)
                     || self.carrying.as_ref().is_some_and(|carrying| carrying.id == row.id);
@@ -271,10 +310,8 @@ impl Corner {
         let mut standing: Vec<Standing> = still
             .iter()
             .zip(&placed)
-            .filter_map(|((row, kept, said), place)| {
-                let words = said.bubble(kept.put_away).filter(|_| !is_open(&row.id)).cloned();
-                Some(Standing { row: row.clone(), at: (*place)?.at, words })
-            })
+            // What each says is its card's ([`Self::sync_cards`]).
+            .filter_map(|((row, ..), place)| Some(Standing { row: row.clone(), at: (*place)?.at, words: None }))
             .collect();
         if let Some((row, ..)) = on.iter().find(|(row, ..)| Some(&row.id) == carried.as_ref()) {
             standing.push(Standing { row: row.clone(), at: self.carried_to, words: None });
@@ -400,10 +437,15 @@ impl Corner {
     fn released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else { return };
         if !press.carried {
+            let unread = super::has_said(&press.id, cx).unread_card();
             if self.chats.iter().any(|chat| chat.id == press.id) {
                 self.close_chat(&press.id, window, cx);
-            } else {
+            } else if self.cards.contains_key(&press.id) || unread.is_empty() {
                 self.open_chat(&press.id, window, cx);
+            } else {
+                // What's unread comes back, oldest first; read there, it's read.
+                self.open_card(&press.id, Stack::new(unread, true), window, cx);
+                super::read(&press.id, cx);
             }
             return;
         }
@@ -422,6 +464,20 @@ impl Corner {
 
     /// Opens an assistant's chat, the keyboard in its message box; one that's open comes to the front.
     pub fn open_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(card) = self.cards.remove(id) {
+            // Its reply card becomes its chat, where it is, the keyboard where it was.
+            card.conversation.update(cx, Conversation::open_up);
+            let when = super::on_screen::of(id, cx).when;
+            let chat = OpenChat {
+                id: id.to_owned(),
+                conversation: card.conversation,
+                from: None,
+                front: 0,
+                before: card.before,
+                when,
+            };
+            self.chats.push(chat);
+        }
         if !self.chats.iter().any(|chat| chat.id == id) {
             let Some(name) = super::shown(cx).0.iter().find(|row| row.id == id).map(|row| row.name.clone()) else {
                 return;
@@ -483,6 +539,135 @@ impl Corner {
         cx.notify();
     }
 
+    /// Shows an assistant's reply card. It never takes the keyboard: only a click into its field does.
+    fn open_card(&mut self, id: &str, stack: Stack, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = super::shown(cx).0.iter().find(|row| row.id == id).map(|row| row.name.clone()) else { return };
+        let clicked = stack.oldest_first;
+        let messages = stack.messages.clone();
+        let conversation = cx.new(|cx| Conversation::card(id.to_owned(), name, stack, window, cx));
+        if let Some(typed) = self.typed.remove(id) {
+            conversation.update(cx, |conversation, cx| conversation.put_back(typed, window, cx));
+        }
+        let opens = id.to_owned();
+        let wrote = cx.subscribe_in(&conversation, window, move |this, _, _: &Wrote, window, cx| {
+            this.open_chat(&opens, window, cx);
+        });
+        let known = super::has_said(id, cx).words.into_iter().map(|words| (words.message, words)).collect();
+        let card = ReplyCard {
+            conversation,
+            messages,
+            known,
+            clicked,
+            fade: Fade::default(),
+            fading: None,
+            over: false,
+            looked: clicked,
+            before: window.focused(cx),
+            _wrote: wrote,
+        };
+        self.cards.insert(id.to_owned(), card);
+        cx.notify();
+    }
+
+    /// Puts a reply card away; `read` when you did (its ✕), not when its time ran out.
+    pub(super) fn close_card(&mut self, id: &str, read: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.remove(id) else { return };
+        let conversation = card.conversation.read(cx);
+        let typed = conversation.typed(cx);
+        if !typed.trim().is_empty() {
+            self.typed.insert(id.to_owned(), typed);
+        }
+        if conversation.holds_focus(window, cx) {
+            match card.before {
+                Some(before) => window.focus(&before, cx),
+                None => window.blur(cx),
+            }
+        }
+        if read {
+            super::read(id, cx);
+        }
+        Self::put_away(id, cx);
+    }
+
+    /// The pointer came over a card or left it: while it's there its time stands still, and what it
+    /// shows is read.
+    pub(super) fn pointed(&mut self, id: &str, over: bool, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.get_mut(id) else { return };
+        card.over = over;
+        if over && !std::mem::replace(&mut card.looked, true) {
+            super::read(id, cx);
+        }
+    }
+
+    /// Each card's time on screen: it goes by while the window is in front and the card is let be.
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let front = window.is_window_active() || crate::spike::in_front();
+        let mut gone = Vec::new();
+        for (id, card) in &mut self.cards {
+            let conversation = card.conversation.read(cx);
+            let shown = conversation.shown_card();
+            if shown != card.fading {
+                card.fading = shown;
+                card.fade = Fade::default();
+            }
+            let fades = shown.and_then(|shown| card.known.get(&shown)).is_some_and(|words| words.kind.fades());
+            let let_be =
+                !card.over && !conversation.holds_focus(window, cx) && conversation.typed(cx).trim().is_empty();
+            if fades && card.fade.pass(TICK, front && let_be) {
+                gone.push(id.clone());
+            }
+        }
+        for id in gone {
+            self.close_card(&id, false, window, cx);
+        }
+    }
+
+    /// Keeps each card up to date with what its assistant has for you, and shows one for what it says
+    /// now; what each one stands there saying is its card's.
+    fn sync_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let standing: Vec<String> = self.standing.iter().map(|one| one.row.id.clone()).collect();
+        let open: Vec<String> = self.chats.iter().map(|chat| chat.id.clone()).collect();
+        let carried = self.press.as_ref().filter(|press| press.carried).map(|press| press.id.clone());
+        self.cards.retain(|id, _| standing.contains(id) && !open.contains(id));
+        for id in standing {
+            if open.contains(&id) || carried.as_ref() == Some(&id) {
+                continue;
+            }
+            let (kept, said) = (super::on_screen::of(&id, cx), super::has_said(&id, cx));
+            if let Some(card) = self.cards.get_mut(&id) {
+                for words in &said.words {
+                    card.known.insert(words.message, words.clone());
+                }
+                // A yes that's been answered leaves; what's been read stays until it's put away.
+                let waiting = |message: &u64| said.words.iter().any(|words| words.message == *message);
+                let answered = |message: &u64| {
+                    card.known.get(message).is_some_and(|words| words.kind == Kind::Held) && !waiting(message)
+                };
+                let mut messages: Vec<u64> =
+                    card.messages.iter().copied().filter(|message| !answered(message)).collect();
+                let came = if card.clicked { said.unread_card() } else { said.card(kept.put_away) };
+                messages.extend(came.into_iter().filter(|message| !card.messages.contains(message)));
+                messages.sort_unstable();
+                messages.dedup();
+                card.messages.clone_from(&messages);
+                if messages.is_empty() {
+                    self.close_card(&id, false, window, cx);
+                    continue;
+                }
+                card.conversation.update(cx, |conversation, cx| conversation.update_card(&messages, cx));
+            } else if said.bubble(kept.put_away).is_some() {
+                self.open_card(&id, Stack::new(said.card(kept.put_away), false), window, cx);
+            }
+            let words = self.cards.get(&id).and_then(|card| {
+                let shown = card.conversation.read(cx).shown_card()?;
+                card.known.get(&shown).cloned()
+            });
+            if let Some(one) = self.standing.iter_mut().find(|one| one.row.id == id) {
+                one.words = words;
+            }
+        }
+    }
+
     pub(super) fn toggle_menu(&mut self, id: &str, at: Point<Pixels>, from_chat: bool, cx: &mut Context<Self>) {
         let just_closed = self.menu_closed.take().is_some_and(|closed| closed.elapsed() < SAME_CLICK);
         if self.menu.take().is_none() && !(from_chat && just_closed) {
@@ -503,7 +688,24 @@ impl Corner {
     fn render_standing(&self, index: usize, one: &Standing, cx: &mut Context<Self>) -> AnyElement {
         let (presses, menus, persona) = (one.row.id.clone(), one.row.id.clone(), one.row.persona.clone());
         let quiet = self.press.is_none() && self.menu.is_none() && one.words.is_none();
-        let quiet = quiet && !self.chats.iter().any(|chat| chat.id == one.row.id);
+        let open = self.chats.iter().any(|chat| chat.id == one.row.id) || self.cards.contains_key(&one.row.id);
+        let quiet = quiet && !open;
+        // While something it said is unread, a dot says so, orange when it needs you.
+        let said = super::has_said(&one.row.id, cx);
+        let unread = said.unread();
+        let dot = (unread > 0 && !open).then(|| {
+            let state = if said.needs_you() { AgentState::NeedsYou } else { AgentState::YourTurn };
+            chrome::pill(div())
+                .id(("assistant-unread", index))
+                .absolute()
+                // By the head of its picture, which stands on its square's lower part.
+                .top(px(STANDS * 0.18))
+                .right(len(space::SPACE_3))
+                .size(px(size::DOT_LARGE))
+                .bg(chrome::state_color(state))
+                .tooltip(chrome::tip_saying(format!("{unread} unread")))
+        });
+        let quiet = quiet && dot.is_none();
         div()
             .id(("assistant-standing", index))
             .absolute()
@@ -511,6 +713,7 @@ impl Corner {
             .top(px(one.at[1]))
             .size(px(STANDS))
             .occlude()
+            .children(dot)
             .cursor(gpui_kit::CursorStyle::OpenHand)
             .when(quiet, |standing| standing.tooltip(chrome::tip_saying(one.row.name.clone())))
             // The carrying pictures are read as the pointer comes, so a press shows them at once.
@@ -575,18 +778,19 @@ impl Corner {
     fn render_bubbles(&mut self, chats: &[(String, Rect)], window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut taken: Vec<Rect> = self.standing.iter().map(|one| Rect::at(one.at, [STANDS, STANDS])).collect();
         taken.extend(chats.iter().map(|(_, at)| *at));
-        let speaking: Vec<(&Standing, &Words, Vec<usize>, [f32; 2])> = self
+        let most = self.room[1] / 2.;
+        let speaking: Vec<(&Standing, &Words, [f32; 2])> = self
             .standing
             .iter()
             .filter_map(|one| {
                 let words = one.words.as_ref()?;
-                let (lines, size) = chat::measure(words, cx);
-                Some((one, words, lines, size))
+                let more = self.cards.get(&one.row.id).is_some_and(|card| card.messages.len() > 1);
+                Some((one, words, chat::measure(words, more, most, cx)))
             })
             .collect();
         let all: Vec<_> = speaking
             .iter()
-            .map(|(one, words, _, size)| Speaks {
+            .map(|(one, words, size)| Speaks {
                 one: Rect::at(one.at, [STANDS, STANDS]),
                 size: *size,
                 matters: words.kind,
@@ -595,10 +799,10 @@ impl Corner {
             .collect();
         let placed = self.place_bubbles(&all, &taken);
         let mut bubbles = Vec::new();
-        for ((one, words, lines, _), at) in speaking.into_iter().zip(&placed) {
+        for ((one, words, _), at) in speaking.into_iter().zip(&placed) {
             // One with no place shows once another is put away.
-            let Some(at) = *at else { continue };
-            bubbles.push(Self::render_bubble(&one.row, words, &lines, at, window, cx));
+            let (Some(at), Some(card)) = (*at, self.cards.get(&one.row.id)) else { continue };
+            bubbles.push(Self::render_bubble(&one.row, words, card, at, window, cx));
         }
         self.placed = Placed { speaks: all, taken, at: placed };
         bubbles
@@ -610,8 +814,9 @@ impl Corner {
             .iter()
             .map(|one| {
                 let carrying = self.carrying.as_ref().filter(|carrying| carrying.id == one.row.id);
-                let (picture, since) = carrying
-                    .map_or((Picture::Mood(one.row.mood), None), |carrying| (carrying.picture, Some(carrying.since)));
+                let mood = super::has_said(&one.row.id, cx).picture(one.row.mood);
+                let (picture, since) =
+                    carrying.map_or((Picture::Mood(mood), None), |carrying| (carrying.picture, Some(carrying.since)));
                 Shows { persona: one.row.persona.clone(), picture, at: one.at, since }
             })
             .collect();
@@ -629,6 +834,7 @@ impl Render for Corner {
             self.chats.iter_mut().for_each(|chat| chat.from = None);
         }
         self.stand(cx);
+        self.sync_cards(window, cx);
         let chats = self.place_chats();
         self.show_pictures(cx);
         let mut root = div().absolute().top_0().left_0().size_full();

@@ -1,9 +1,9 @@
-//! What an assistant shows beside itself: its bubble, the first lines of what it has for you, and
-//! its chat, a small card with its conversation (the same view as in the Assistants window, with
+//! What an assistant shows beside itself: its reply card, what it has for you whole with the message
+//! box under it, and its chat, a small card with its conversation (the same view as in the Assistants window, with
 //! every card's buttons) and the message box. Neither dims nor blocks the window: panes stay usable
 //! beside them. Where they go and when they show is [`super::corner`]'s.
 
-use akyba_core::assistants::on_screen::{When, Words, share};
+use akyba_core::assistants::on_screen::{Kind, When, Words};
 use akyba_core::assistants::places::Rect;
 use akyba_core::assistants::service::Row;
 use akyba_design::{color, icon, radius, size, space, text};
@@ -13,7 +13,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::corner::{Corner, OpenChat, OpenMenu};
+use super::corner::{Corner, OpenChat, OpenMenu, ReplyCard};
 use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
@@ -21,20 +21,26 @@ use crate::theme::{self, len};
 /// How big a chat opens, and the least height it shrinks to beside its assistant in a small window.
 pub const CHAT: [f32; 2] = [340., 420.]; // off-scale: a phone's width of words, and a few messages
 pub const CHAT_LEAST: f32 = 280.; // off-scale: a held reply and the message box
-/// How wide a bubble is.
-const BUBBLE_WIDTH: f32 = 236.; // off-scale: a short sentence to a line, and 4 between the bubbles of every other seat
-
-/// How many lines each of a bubble's texts gets, and how big the bubble is with them.
-pub(super) fn measure(words: &Words, cx: &App) -> (Vec<usize>, [f32; 2]) {
-    let width = px(BUBBLE_WIDTH - 2. * space::SPACE_3);
-    let needs: Vec<usize> = words
-        .lines
-        .iter()
-        .map(|words| chrome::wrapped_lines(words, text::LABEL, theme::text_weight(), width, cx))
-        .collect();
-    let lines = share(&needs);
-    let high = (0..lines.iter().sum::<usize>()).map(|_| text::LABEL.line_height).sum::<f32>();
-    (lines, [BUBBLE_WIDTH, size::BAR + high + space::SPACE_3])
+/// How big a reply card is: as wide as a chat, as tall as what it shows up to `most`, where it
+/// scrolls. Measured before it's laid out, from its words wrapped at its width: what it shows in
+/// Markdown is about as tall. `more`: it has "2 more" over the message.
+pub(super) fn measure(words: &Words, more: bool, most: f32, cx: &App) -> [f32; 2] {
+    let width = px(CHAT[0] - 2. * space::SPACE_3);
+    let lines: usize =
+        words.lines.iter().map(|words| chrome::wrapped_lines(words, text::BODY, theme::text_weight(), width, cx)).sum();
+    #[expect(clippy::cast_precision_loss, reason = "a message has a few hundred lines at most")]
+    let (lines, gaps) = (lines as f32, words.lines.len().saturating_sub(1) as f32);
+    let said = lines * text::BODY.line_height + gaps * space::SPACE_1;
+    // A question card's bar over it and its answers under it, a panel's padding round what couldn't wait.
+    let card = match words.kind {
+        Kind::Held => size::BAR + 2. * space::SPACE_2 + 2. * chrome::CONTROL_HEIGHT + space::SPACE_1,
+        Kind::Urgent => 3. * space::SPACE_3,
+        Kind::Answer | Kind::News => 0.,
+    };
+    let step = if more { text::META.line_height + space::SPACE_1 } else { 0. };
+    let message_box = chrome::CONTROL_HEIGHT + 2. * space::SPACE_1;
+    let high = size::BAR + step + said + card + space::SPACE_3 + space::SPACE_1 + message_box + space::SPACE_3;
+    [CHAT[0], high.min(most.max(CHAT_LEAST))]
 }
 
 /// An assistant's name and its state's square, "paused" after it when so.
@@ -54,26 +60,25 @@ fn name(row: &Row) -> gpui_kit::Div {
 }
 
 impl Corner {
-    /// The first lines of what an assistant has for you, under its portrait: whose it is shows also
-    /// when others' bubbles keep it from standing right by it. A click opens its chat, the ✕ puts it
-    /// away; it never takes the keyboard.
+    /// What an assistant has for you, whole, in its reply card under its portrait: whose it is shows
+    /// also when others' cards keep it from standing right by it. It never takes the keyboard: only a
+    /// click into its message box does. The ✕ puts it away, except a yes, which stays until answered.
     pub(super) fn render_bubble(
         row: &Row,
         words: &Words,
-        lines: &[usize],
+        card: &ReplyCard,
         at: Rect,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (opens, away) = (row.id.clone(), row.id.clone());
-        let texts = words.lines.iter().zip(lines).map(|(words, lines)| {
-            div()
-                .text_scale(text::LABEL)
-                .line_height(px(text::LABEL.line_height))
-                .font_weight(theme::text_weight())
-                .text_ellipsis()
-                .line_clamp(*lines)
-                .child(words.clone())
+        let (away, points) = (row.id.clone(), row.id.clone());
+        let dismiss = (words.kind != Kind::Held).then(|| {
+            chrome::corner_button(("assistant-bubble-away", words.message), "x", false)
+                .tooltip(chrome::tip("Dismiss"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.close_card(&away, true, window, cx);
+                }))
         });
         let header = div()
             .flex()
@@ -85,14 +90,7 @@ impl Corner {
             .pr(len(space::SPACE_1))
             .child(super::window::portrait(&row.persona, super::window::LINE_PORTRAIT, window, cx))
             .child(name(row))
-            .child(
-                chrome::corner_button(("assistant-bubble-away", words.message), "x", false)
-                    .tooltip(chrome::tip("Dismiss"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        Self::put_away(&away, cx);
-                    })),
-            );
+            .children(dismiss);
         chrome::floating(div())
             .id(gpui_kit::ElementId::Name(format!("assistant-bubble-{}", row.id).into()))
             .absolute()
@@ -104,15 +102,21 @@ impl Corner {
             .flex()
             .flex_col()
             .rounded(theme::corner(radius::RADIUS_MD))
-            .cursor_pointer()
-            // The pane under the keyboard keeps it.
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| this.pointed(&points, *over, cx)))
+            // The pane under the keyboard keeps it, unless the message box was clicked, which takes it.
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.open_chat(&opens, window, cx)))
             .child(header)
-            .child(div().px(len(space::SPACE_3)).text_color(theme::color(color::INK_BODY)).children(texts))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px(len(space::SPACE_3))
+                    .pb(len(space::SPACE_3))
+                    .child(card.conversation.clone()),
+            )
             .into_any_element()
     }
 
