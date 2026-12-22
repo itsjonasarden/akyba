@@ -384,8 +384,8 @@ pub fn pause(id: &str, on: bool, done: impl FnOnce(Result<(), String>, &mut App)
     changing(move |service| service.pause(&id, on), done, cx);
 }
 
-/// Makes a new assistant that does what `words` ask, and nothing else: it's there at once, and answers with
-/// what it set up. `done` hears the assistant, or why it couldn't be made.
+/// Makes a new assistant that does what `words` ask, and nothing else: it's there at once, and the words
+/// start its conversation, which it answers with what it set up. They're a message, never what it does. `done` hears the assistant, or why it couldn't be made.
 pub fn begin(
     assistant: Assistant,
     words: String,
@@ -397,7 +397,7 @@ pub fn begin(
         move |service| service.begin(assistant, &talks, now()),
         move |made, cx| {
             if let Ok(made) = &made {
-                rewrite(&made.id, &words, |_, _| {}, cx);
+                say(&made.id, &words, None, |_, _| {}, cx);
             }
             done(made, cx);
         },

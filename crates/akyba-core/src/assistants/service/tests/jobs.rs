@@ -622,3 +622,26 @@ fn what_a_jobs_look_finds_is_told_by_the_assistant_itself_and_nothing_is_sorted_
         assert!(world.service.job_runs(&id, "j1")[0].came.words().starts_with("Told you"), "{name}");
     }
 }
+
+#[test]
+fn a_first_message_kept_as_what_it_does_is_a_message_again_with_its_jobs_and_a_version_on_every_agent() {
+    for agent in Agent::ALL {
+        let (world, name) = (fresh(agent), agent.name());
+        let id = world.assistant.id.clone();
+        // An earlier Akyba kept the first words of the conversation as what it does.
+        let words = "How are you? Send me a poem at nine.";
+        let first = world.service.rewrite(&id, words, 1010).expect("saved").expect("new");
+        let run = taking_in(&world, &first);
+        set(&world, &run, &json!({"what": "a poem", "at": "09:00", "quote": "send me a poem at nine"}), 1011);
+        assert_eq!(world.service.jobs(&id)[0].from, Origin::Text, "{name}");
+        assert!(world.service.untangle(&id, 1020), "{name}");
+        assert_eq!(world.service.instructions(&id), "", "{name}: a message isn't what it does");
+        assert_eq!(world.service.jobs(&id)[0].from, Origin::Chat, "{name}: its job stays, asked in the conversation");
+        let versions = world.service.versions(&id);
+        assert!(versions.iter().any(|version| version.text == words), "{name}: a version to go back to");
+        assert!(!world.service.untangle(&id, 1030), "{name}: once");
+        // What it does written in Settings, other than the first message, stays.
+        world.service.rewrite(&id, "Every weekday at nine, what's open.", 1040).expect("saved");
+        assert!(!world.service.untangle(&id, 1050), "{name}");
+    }
+}

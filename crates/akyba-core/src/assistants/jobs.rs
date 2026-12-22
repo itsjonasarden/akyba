@@ -583,6 +583,14 @@ impl Kept {
         any
     }
 
+    /// The jobs that came from what it does count as asked in the conversation: they stay when that's
+    /// emptied.
+    pub fn asked_in_chat(&mut self) {
+        for note in self.notes.values_mut().filter(|note| note.from == Origin::Text) {
+            note.from = Origin::Chat;
+        }
+    }
+
     /// A new job's id.
     pub fn new_id(&mut self) -> String {
         self.made += 1;

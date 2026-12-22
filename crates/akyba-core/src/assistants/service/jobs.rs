@@ -117,6 +117,28 @@ pub(super) fn jobs_in(home: &Home) -> Vec<Job> {
 }
 
 impl Service {
+    /// What an earlier Akyba kept as what an assistant does, when it was the person's first message in its
+    /// conversation: a message isn't what it does. What it does is emptied, a version keeps it to go back to,
+    /// and the jobs set from it count as asked in the conversation. Whether there was any.
+    pub fn untangle(&self, id: &str, now: i64) -> bool {
+        self.with_files(id, |home| {
+            let text = home.load_instructions();
+            let messages = Thread::at(&home.thread()).messages();
+            let first = messages.iter().find(|message| message.from == From::You);
+            if text.trim().is_empty() || first.is_none_or(|first| first.text.trim() != text.trim()) {
+                return false;
+            }
+            let before = stood(home);
+            let mut kept = Kept::load(&home.jobs());
+            kept.asked_in_chat();
+            if kept.save(&home.jobs()).is_err() || home.save_instructions("").is_err() {
+                return false;
+            }
+            note_version(home, &before, By::Hand, now);
+            true
+        })
+    }
+
     /// Everything an assistant does on its own.
     #[must_use]
     pub fn jobs(&self, id: &str) -> Vec<Job> {
