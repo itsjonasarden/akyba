@@ -210,7 +210,8 @@ pub fn note(name: &str, chosen: &Personality, openings: &[String]) -> String {
         Level::Own => write!(note, "\n- Write it the way the person asked you to talk:\n{own}"),
         level => write!(
             note,
-            "\n- Write it as {name}, as your communication rules and your character say. {}",
+            "\n- Write it as {name}, as your communication rules and your character say, all through it, never as a \
+             line added at the end. {}",
             level.means()
         ),
     };
