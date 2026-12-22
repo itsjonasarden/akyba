@@ -101,14 +101,36 @@ pub fn open_chat(id: &str, cx: &mut App) -> bool {
 /// Runs `act` in Akyba's window in front, brought forward, as what an assistant's menu opens in
 /// Assistants does; with none open, in the window that opens for it.
 pub fn in_akyba(cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) {
-    if let Some(window) = crate::workspace::front_window(cx) {
-        cx.activate(true);
-        let _ = window.update(cx, |_, window, cx| {
+    soon_in(cx, crate::workspace::front_window, act);
+}
+
+/// Runs `act` in the window `find` finds once the update that asked is over, brought forward; with
+/// none, in a new window of Akyba's.
+fn soon_in(cx: &mut App, find: fn(&App) -> Option<AnyWindowHandle>, act: impl FnOnce(&mut Window, &mut App) + 'static) {
+    cx.defer(move |cx| {
+        if let Some(window) = find(cx) {
+            cx.activate(true);
+            run_in(window, cx, act);
+        } else {
+            in_new_window(cx, act);
+        }
+    });
+}
+
+/// Runs `act` in `window`, brought forward. Called from an update of that same window (a click in
+/// its menu) it would do nothing, since a window can't be updated from inside itself: [`in_akyba`]
+/// runs it once that update is over.
+fn run_in(window: AnyWindowHandle, cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) -> bool {
+    window
+        .update(cx, |_, window, cx| {
             window.activate_window();
             act(window, cx);
-        });
-        return;
-    }
+        })
+        .is_ok()
+}
+
+/// With no window of Akyba's open, opens one and runs `act` in it once it's there.
+fn in_new_window(cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) {
     crate::open_main_window(crate::settings::startup_project(), cx);
     cx.activate(true);
     cx.spawn(async move |cx| {
@@ -790,5 +812,50 @@ impl Render for Floating {
             .children(beside)
             .child(self.pictures.clone())
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui_kit::{Empty, TestAppContext, px, size};
+
+    use super::*;
+
+    thread_local! {
+        static OPEN: Cell<Option<AnyWindowHandle>> = const { Cell::new(None) };
+    }
+
+    fn the_window(_: &App) -> Option<AnyWindowHandle> {
+        OPEN.get()
+    }
+
+    /// What an assistant's menu opens in Akyba's window gets there, whether the menu was clicked in
+    /// that window (a card or chat in Akyba) or in another (one on the Mac).
+    #[test]
+    fn a_menus_line_reaches_akybas_window_from_inside_it_and_from_another() {
+        let mut app = TestAppContext::single();
+        app.update(gpui_kit::init);
+        let akyba = app.open_window(size(px(800.), px(600.)), |window, cx| {
+            let view = cx.new(|_| Empty);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let other = app.open_window(size(px(200.), px(200.)), |window, cx| {
+            let view = cx.new(|_| Empty);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        OPEN.set(Some(akyba.into()));
+        let reached = Rc::new(Cell::new(0));
+        for clicked in [AnyWindowHandle::from(akyba), other.into()] {
+            let count = reached.clone();
+            app.update(|cx| {
+                let _ = clicked.update(cx, |_, _, cx| {
+                    soon_in(cx, the_window, move |_, _| count.set(count.get() + 1));
+                });
+            });
+            app.run_until_parked();
+        }
+        assert_eq!(reached.get(), 2, "from inside Akyba's window and from another");
     }
 }
