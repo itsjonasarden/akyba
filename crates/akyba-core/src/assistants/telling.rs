@@ -113,7 +113,7 @@ pub fn only_small_things(texts: &[(&str, &str)]) -> Option<Telling> {
         [one] => format!(" from {one}"),
         [rest @ .., last] => format!(" from {} and {last}", rest.join(", ")),
     };
-    Some(Telling { also: format!("Also: small replies{from}, nothing for you."), ..Telling::default() })
+    Some(Telling { also: format!("Also: short replies{from}."), ..Telling::default() })
 }
 
 /// The words a line starts with, any case, or `None`.
@@ -181,7 +181,7 @@ mod tests {
             ("Ana Ruiz: thanks!", ""),
         ];
         let told = only_small_things(&small).expect("only small things");
-        assert_eq!(told.also, "Also: small replies from Ana Ruiz and Lee Park, nothing for you.");
+        assert_eq!(told.also, "Also: short replies from Ana Ruiz and Lee Park.");
         assert!(told.only_small() || told.text.is_empty());
         for more in [
             ("Ana Ruiz: ok?", ""),
@@ -191,17 +191,14 @@ mod tests {
             assert_eq!(only_small_things(&[small[0], more]), None, "{more:?}");
         }
         assert_eq!(only_small_things(&[]), None);
-        assert_eq!(
-            only_small_things(&[("👍", "")]).map(|told| told.also),
-            Some("Also: small replies, nothing for you.".into())
-        );
+        assert_eq!(only_small_things(&[("👍", "")]).map(|told| told.also), Some("Also: short replies.".into()));
     }
 
     #[test]
     fn a_telling_says_where_it_came_from_what_waits_and_the_small_things_apart() {
         let words = "From: DM with Sam\nLink: DM with Sam | https://acme.example.com/archives/D1/p100\n\
                      Needs you: yes\n\nSam asks whether the release notes are ready.\n\n\
-                     He needs them before Friday. Draft below.\n\nAlso: a thanks from Ana, nothing for you.";
+                     He needs them before Friday. Draft below.\n\nAlso: a thanks from Ana.";
         let telling = read(words);
         assert_eq!(telling.from, "DM with Sam");
         assert_eq!(
@@ -213,7 +210,7 @@ mod tests {
             telling.text,
             "Sam asks whether the release notes are ready.\n\nHe needs them before Friday. Draft below."
         );
-        assert_eq!(telling.also, "a thanks from Ana, nothing for you.");
+        assert_eq!(telling.also, "a thanks from Ana.");
     }
 
     #[test]
@@ -226,7 +223,7 @@ mod tests {
         assert_eq!((telling.from.as_str(), telling.needs_you), ("#launch", false));
         assert_eq!(telling.links, [Link { name: String::new(), url: "https://acme.example.com/c/2".into() }]);
         assert_eq!(telling.text, "- one\n- two");
-        let small = read("From: #launch\nAlso: reactions from Kim and Lee, nothing for you.");
+        let small = read("From: #launch\nAlso: reactions from Kim and Lee.");
         assert!(small.only_small() && small.text.is_empty());
         assert!(!read("Also: in the middle\nthen more").only_small(), "only a last line is the small things");
     }

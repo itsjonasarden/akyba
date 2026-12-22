@@ -362,7 +362,15 @@ fn how_to_write(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
     }
     let chosen = Personality::load(&home.personality());
     let openings = personality::openings(&Thread::at(&home.thread()).page(None, 40).0);
-    let note = personality::note(&assistant.name, &chosen, &openings);
+    let mut note = personality::note(&assistant.name, &chosen, &openings);
+    // A telling's prompt is long and its session new: its character comes again last, where a small
+    // model doesn't lose it under what came.
+    if kind == RunKind::Telling {
+        let character = personality::character(persona::find(&assistant.persona), &assistant.name, &chosen);
+        if let Some(open) = note.strip_suffix(')') {
+            note = format!("{open}\n\n{character})");
+        }
+    }
     // After the character, so it wins on length; inside the note's parentheses.
     let length = Length::load(&home.length()).note();
     match note.strip_suffix(')') {

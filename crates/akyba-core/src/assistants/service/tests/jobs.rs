@@ -615,7 +615,12 @@ fn what_a_jobs_look_finds_is_told_by_the_assistant_itself_and_nothing_is_sorted_
         assert!(told.contains("New from what you watch") && told.contains("any message to me"), "{name}: {told}");
         assert!(told.contains("DM with Sam Lee") && told.contains("DM with Ana Ruiz"), "{name}: each new message");
         assert!(!told.contains("Search results") && !told.contains("DM with Lee Park"), "{name}: only what's new");
-        assert!(told.contains("read tools of its server") && told.contains("a picture or a file"), "{name}: {told}");
+        assert!(
+            told.contains("read tools of its server")
+                && told.contains("as a message from you")
+                && !told.contains("short list"),
+            "{name}: {told}"
+        );
         let message = last(&world);
         assert!(matches!(message.card, Some(Card::Telling { .. })) && message.from == From::Assistant, "{name}");
         let events = world.service.take_events();
@@ -662,7 +667,7 @@ fn a_telling_is_a_message_that_says_where_it_came_from_and_whether_it_needs_you_
             &world,
             agent,
             "From: DM with Sam Lee\nLink: DM with Sam Lee | https://chat.example.com/d/1/p2\nNeeds you: yes\n\
-             Sam asks whether the notes are ready.\nHe needs them for Friday.\nAlso: a thanks from Ana, nothing for you.",
+             Sam asks whether the notes are ready.\nHe needs them for Friday.\nAlso: a thanks from Ana.",
         );
         world.service.take_events();
         tick(&world, &at(9, 6));
@@ -672,7 +677,7 @@ fn a_telling_is_a_message_that_says_where_it_came_from_and_whether_it_needs_you_
         };
         assert_eq!((source.as_str(), from.as_str(), needs_you), ("Chat", "DM with Sam Lee", true), "{name}");
         assert_eq!(links.len(), 1, "{name}");
-        assert_eq!(also, "a thanks from Ana, nothing for you.", "{name}");
+        assert_eq!(also, "a thanks from Ana.", "{name}");
         assert_eq!(message.text, "Sam asks whether the notes are ready.\nHe needs them for Friday.", "{name}");
         let events = world.service.take_events();
         let told = events.iter().find_map(|event| match event {
@@ -686,7 +691,7 @@ fn a_telling_is_a_message_that_says_where_it_came_from_and_whether_it_needs_you_
         let ran = runs(&world).len();
         tick(&world, &at(9, 12));
         let message = last(&world);
-        assert_eq!(message.text, "small replies, nothing for you.", "{name}");
+        assert_eq!(message.text, "short replies.", "{name}");
         assert_eq!(runs(&world).len(), ran, "{name}: no model run");
         assert!(matches!(message.card, Some(Card::Telling { needs_you: false, .. })), "{name}");
         let events = world.service.take_events();

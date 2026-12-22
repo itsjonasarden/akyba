@@ -25,8 +25,8 @@ use akyba_core::agents::{Agent, accounts};
 use akyba_core::assistants::canary::Canary;
 use akyba_core::assistants::length::{self, Length};
 use akyba_core::assistants::mcp::{Pool, WANTS_SIGN_IN};
-use akyba_core::assistants::persona::PERSONAS;
-use akyba_core::assistants::personality::SHARED;
+use akyba_core::assistants::persona::{self, PERSONAS};
+use akyba_core::assistants::personality::{self, Personality, SHARED};
 use akyba_core::assistants::policy::Policy;
 use akyba_core::assistants::reach::{Look, Places, Reach};
 use akyba_core::assistants::runner::LoginPath;
@@ -1107,6 +1107,7 @@ fn found(first: &str) -> String {
 /// What a job's look finds is told by the assistant itself: one message in its own words, after it read
 /// the thread a reply belongs to, with nothing sorted away, nothing raw and no id; and the look asks for
 /// messages whole.
+#[expect(clippy::too_many_lines, reason = "one scenario, start to end, as the person would see it")]
 fn check_telling(agent: Agent) {
     let name = agent.name();
     let world = World::new(agent);
@@ -1156,7 +1157,7 @@ fn check_telling(agent: Agent) {
                 to 4; in your launch thread he agrees with the plan, with a picture I can't see.";
     let words = format!(
         "From: two conversations\nLink: DM with Ana Ruiz | https://desk.example.com/d/2\n\
-         Link: DM with Sam Lee | https://desk.example.com/d/1\nNeeds you: yes\n{body}\nAlso: a reaction from Lee, nothing for you."
+         Link: DM with Sam Lee | https://desk.example.com/d/1\nNeeds you: yes\n{body}\nAlso: a reaction from Lee."
     );
     *world.model.says.lock().expect("says") = Some(words.clone());
     let draft = json!({"tool": format!("{}__send_message", desk.key), "arguments": {"to": "ana", "text": "On it today."},
@@ -1165,6 +1166,11 @@ fn check_telling(agent: Agent) {
         [Step::Desk("read_conversation", json!({"thread": "launch"})), Step::Akyba("draft", draft)]
             .into_iter()
             .collect();
+    // How it talks comes with the telling, its character last.
+    let chosen = Personality { level: personality::Level::Expressive, own: String::new() };
+    service.set_personality(id, &chosen, now).expect("kept");
+    service.set_length(id, &Length { level: length::Level::Short, own: String::new() }, now).expect("kept");
+    let before = world.model.heard.lock().expect("heard").len();
     // A look that takes a model comes every half hour. Watching and speaking start together, and
     // speaking asks this week's question meanwhile.
     service.tick_all(now + 31 * 60);
@@ -1186,13 +1192,23 @@ fn check_telling(agent: Agent) {
     assert_eq!(message.text, body, "{name}: in its own words");
     let Some(Card::Telling { from, links, needs_you, also, .. }) = &message.card else { panic!("{name}: {message:?}") };
     assert_eq!((from.as_str(), links.len(), *needs_you), ("two conversations", 2, true), "{name}");
-    assert_eq!(also, "a reaction from Lee, nothing for you.", "{name}");
+    assert_eq!(also, "a reaction from Lee.", "{name}");
     let after: Vec<_> = service.thread(id, None, 100).0.into_iter().filter(|later| later.id > message.id).collect();
     assert!(
         after.iter().any(|later| matches!(later.card, Some(Card::Draft { .. }))),
         "{name}: the draft comes after the message: {after:?}"
     );
     let heard = world.model.heard.lock().expect("heard").clone();
+    let telling = &heard[before..];
+    let character = persona::find(&world.assistant.persona).character.split("\n\n").last().expect("a paragraph");
+    let asked = telling.find("New from what you watch").unwrap_or_else(|| panic!("{name}: the telling"));
+    for wanted in [SHARED.lines().next().expect("a line"), "one or two sentences per item", "Expressive: your voice"] {
+        assert!(telling.contains(wanted), "{name}: {wanted}");
+    }
+    assert!(telling.rfind(character).is_some_and(|at| at > asked), "{name}: its character comes after what came");
+    for report in ["short list", "nothing for you", "Markdown only", "in one message"] {
+        assert!(!telling[asked..].contains(report), "{name}: no rule of a report's: {report}");
+    }
     assert!(heard.contains("New from what you watch") && heard.contains("DM with Sam Lee"), "{name}");
     assert!(heard.contains("DM with Ana Ruiz") && !heard.contains("Sort these"), "{name}: nothing sorted");
     assert!(
