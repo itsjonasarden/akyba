@@ -613,15 +613,22 @@ fn what_a_jobs_look_finds_is_told_by_the_assistant_itself_and_nothing_is_sorted_
         assert!(!ran.iter().any(|run| run.contains("Sort these")), "{name}: nothing sorted");
         let told = ran.last().expect("a turn");
         assert!(told.contains("You're messaging the person") && told.contains("any message to me"), "{name}: {told}");
-        // Who it is comes right before what came, as in chat.
-        let voice = told.rfind("Your character:").expect("its character");
+        // Its persona is in the frame; the telling asks for that voice right before what came, and for the
+        // message before Akyba's lines.
+        let voice = told.rfind("tell it in the voice of <persona>").expect("its voice");
         assert!(voice < told.rfind("DM with Sam Lee").expect("what came"), "{name}: its voice first");
+        let (prose, lines) =
+            (told.find("Write your message to the person first"), told.rfind("From: each conversation"));
+        assert!(prose.is_some() && prose < lines, "{name}: the message, then Akyba's lines");
+        // Codex and Antigravity read their frame from files, which the clis test sees reach the model.
+        let framed = told.contains("<persona>") && told.contains("<voice_examples>");
+        assert!(agent != Agent::Claude || framed, "{name}: in its frame");
         assert!(told.contains("the way you'd tell it in chat"), "{name}");
         assert!(told.contains("DM with Sam Lee") && told.contains("DM with Ana Ruiz"), "{name}: each new message");
         assert!(!told.contains("Search results") && !told.contains("DM with Lee Park"), "{name}: only what's new");
         assert!(
             told.contains("read tools of its server")
-                && told.contains("your message to the person")
+                && told.contains("message to the person first")
                 && told.contains("needs nothing from the person")
                 && !told.contains("short list"),
             "{name}: {told}"

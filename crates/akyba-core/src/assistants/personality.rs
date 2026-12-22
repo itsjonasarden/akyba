@@ -169,23 +169,46 @@ pub fn words(persona: &Persona, name: &str, chosen: &Personality) -> String {
     words
 }
 
-/// Its character alone, or the person's words in its place, with how strongly it shows.
+/// Where its voice holds, said beside its persona: a model told only who it is keeps its voice for chat,
+/// and writes news from its jobs flat.
+const VOICE_SCOPE: &str = "Your voice applies to everything you write to the person: chat answers, news from your \
+jobs, reminders, summaries. A short message still sounds like you. Only drafts written for others, job words and \
+reminder names are in the person's plain voice.";
+
+/// Its character, in tagged blocks: who it is (`<persona>`, the text as it's written, or the person's words in
+/// its place), where its voice holds and how strongly it shows (`<voice_scope>`), and a few messages in its
+/// voice (`<voice_examples>`), whose made-up names are never facts.
 #[must_use]
 pub fn character(persona: &Persona, name: &str, chosen: &Personality) -> String {
-    let mut words = String::new();
     if chosen.level == Level::Own {
         let own = chosen.own.trim();
         if own.is_empty() {
-            words.push_str("You have no character of your own: write plainly.");
-        } else {
-            words.push_str("How you talk, in the person's words:\n\n");
-            words.push_str(own);
+            return "You have no character of your own: write plainly.".to_owned();
         }
-        return words;
+        return format!(
+            "<persona>\nHow you talk, in the person's words:\n\n{own}\n</persona>\n\n<voice_scope>\n{VOICE_SCOPE}\n</voice_scope>"
+        );
     }
     let character = persona.character.replacen(&format!("You are {}", persona.name), &format!("You are {name}"), 1);
-    let _ = write!(words, "Your character:\n\n{character}\n\nHow strongly it shows: {}", chosen.level.means());
-    words
+    let examples = persona.examples.iter().fold(String::new(), |mut all, example| {
+        let _ = writeln!(all, "- {example}");
+        all
+    });
+    format!(
+        "<persona>\n{character}\n</persona>\n\n<voice_scope>\n{VOICE_SCOPE}\nHow strongly it shows: {}\n</voice_scope>\n\n\
+         <voice_examples>\nExamples of your tone, never facts: their names, tickets and times are made up.\n{examples}</voice_examples>",
+        chosen.level.means()
+    )
+}
+
+/// What a telling's message says of its voice, right before what came: the character itself is in the frame.
+#[must_use]
+pub fn telling_voice(name: &str, chosen: &Personality) -> String {
+    match chosen.level {
+        Level::Own if chosen.own.trim().is_empty() => "Tell it plainly.".to_owned(),
+        Level::Own => "Tell it the way the person asked you to talk, in <persona>.".to_owned(),
+        level => format!("You're {name}: tell it in the voice of <persona>, as <voice_scope> says. {}", level.means()),
+    }
 }
 
 /// What every message that starts a turn ends with: that it's written as above. The frame says who it is,
@@ -260,6 +283,16 @@ mod tests {
             told.dedup();
             assert_eq!(told.len(), 3, "{}", persona.key);
         }
+        for persona in &PERSONAS {
+            let words = words(persona, persona.name, &Personality::default());
+            for block in ["<persona>\n", "</persona>", "<voice_scope>", "<voice_examples>", "never facts"] {
+                assert!(words.contains(block), "{}: {block}", persona.key);
+            }
+            assert!(words.contains("news from your jobs") && persona.examples.len() >= 2, "{}", persona.key);
+            for example in persona.examples {
+                assert!(words.contains(example) && example.len() < 160, "{}: {example}", persona.key);
+            }
+        }
         let renamed = words(find("yin"), "Max", &Personality::default());
         assert!(renamed.contains("You are Max, a clever black cat") && !renamed.contains("You are Yin"), "{renamed}");
     }
@@ -268,7 +301,8 @@ mod tests {
     fn with_ones_own_the_character_is_replaced_and_the_shared_prompt_stays() {
         for persona in &PERSONAS {
             let own = words(persona, persona.name, &at(Level::Own, "Like a ship's log."));
-            assert!(own.starts_with(SHARED) && own.ends_with("Like a ship's log."), "{own}");
+            assert!(own.starts_with(SHARED) && own.contains("Like a ship's log.\n</persona>"), "{own}");
+            assert!(own.ends_with("</voice_scope>") && !own.contains("<voice_examples>"), "{own}");
             let plain = words(persona, persona.name, &at(Level::Own, "  "));
             assert!(plain.starts_with(SHARED) && plain.contains("no character"), "{plain}");
             for words in [own, plain] {

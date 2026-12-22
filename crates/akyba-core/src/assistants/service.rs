@@ -2157,7 +2157,7 @@ impl Service {
         self.held_back.lock().expect("not poisoned").insert(assistant.id.clone(), Vec::new());
         let (told, voice) = self.with_files(&assistant.id, |home| {
             let chosen = Personality::load(&home.personality());
-            let voice = personality::character(persona::find(&assistant.persona), &assistant.name, &chosen);
+            let voice = personality::telling_voice(&assistant.name, &chosen);
             (told_before(&Thread::at(&home.thread()).messages(), items), voice)
         });
         let prompt = frame::tell_prompt(&job.what, &job.why, &voice, items, &told);
