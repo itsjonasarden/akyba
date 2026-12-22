@@ -11,6 +11,7 @@ nonisolated struct DemoAssistants: Sendable {
         let agent: String
         var on = true
         var working = false
+        var doing: String?
         var unread = 0
         var problem: String?
         var thread: [JSONValue]
@@ -18,6 +19,12 @@ nonisolated struct DemoAssistants: Sendable {
         var memory: [JSONValue] = []
         var settings: JSONValue
         let instructions: String
+        var personality: JSONValue = .object(["level": .string("balanced")])
+        var length: JSONValue = .object(["level": .string("normal")])
+        /// What it does on its own, as `assistant_setup` has it.
+        var jobs: [JSONValue] = []
+        var versions: [JSONValue] = []
+        var asksWeekly = true
 
         /// Held replies and calls without an answer yet.
         var waiting: Int {
@@ -34,6 +41,7 @@ nonisolated struct DemoAssistants: Sendable {
             ]
             if on { row["next_digest"] = .integer(Int64(DemoAssistants.nextHour.timeIntervalSince1970)) }
             if let problem { row["problem"] = .string(problem) }
+            if working, let doing { row["doing"] = .string(doing) }
             return .object(row)
         }
     }
@@ -72,8 +80,12 @@ nonisolated struct DemoAssistants: Sendable {
         case .act(let id, let card, let act, let text):
             guard let index = index(id), let at = made[index].thread.firstIndex(where: { $0["id"]?.integer == card }) else { return [Self.gone] }
             var message = made[index].thread[at]
-            if let text, let draft = message["card"] { message = message.with("card", draft.with("text", .string(text))) }
-            message = message.with("state", .string(Self.outcome(act)))
+            if act == .remember || act == .refuse {
+                message = Self.noticed(message, act, line: text)
+            } else {
+                if let text, let draft = message["card"] { message = message.with("card", draft.with("text", .string(text))) }
+                message = message.with("state", .string(Self.outcome(act)))
+            }
             made[index].thread[at] = message
             if act == .undo, let rule = message["card"]?["rule"]?.string { change(rule, of: index, .off) }
             return [said(message, by: id), list]
@@ -85,11 +97,22 @@ nonisolated struct DemoAssistants: Sendable {
             return [learned(index)]
         case .book:
             return [book]
-        case .save(let settings):
+        case .save(let settings, let personality, let length):
             guard let index = settings["id"]?.string.flatMap(index) else { return [Self.gone] }
             made[index].settings = settings
             made[index].on = settings["on"]?.bool ?? true
+            if let personality { made[index].personality = Self.json(personality) }
+            if let length { made[index].length = Self.json(length) }
             return [book, list]
+        case .setup(let id):
+            return index(id).map { [setup($0)] } ?? [Self.gone]
+        case .change(let id, let change):
+            guard let index = index(id) else { return [Self.gone] }
+            return self.change(change, of: index)
+        case .stop(let id):
+            guard let index = index(id), made[index].working else { return [] }
+            made[index].working = false
+            return [add(["from": .string("akyba"), "text": .string(String(localized: "Stopped."))], to: index), list]
         }
     }
 
@@ -110,8 +133,48 @@ nonisolated struct DemoAssistants: Sendable {
 
     private var book: JSONValue {
         .object(["type": .string("assistant_book"), "servers": .array([]), "items": .array(made.map { one in
-            .object(["assistant": one.settings, "instructions": .string(one.instructions)])
+            .object(["assistant": one.settings, "instructions": .string(one.instructions), "personality": one.personality, "length": one.length])
         })])
+    }
+
+    private func setup(_ index: Int) -> JSONValue {
+        let examples = ["Every weekday at 9, tell me what's on my list", "Tell me when Sam writes", "Remind me at 17:00 to write down what I did"]
+        return .object([
+            "type": .string("assistant_setup"), "assistant": .string(made[index].id), "jobs": .array(made[index].jobs),
+            "versions": .array(made[index].versions), "examples": .array(examples.map(JSONValue.string)), "asks_weekly": .bool(made[index].asksWeekly),
+        ])
+    }
+
+    private static func json(_ value: some Encodable) -> JSONValue {
+        (try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value))) ?? .null
+    }
+
+    /// A job tried, paused, resumed or stopped by hand, a version brought back, or the weekly question.
+    private mutating func change(_ change: AssistantJobChange, of index: Int) -> [JSONValue] {
+        func job(_ id: String, _ edit: (inout JSONValue) -> Void) {
+            guard let at = made[index].jobs.firstIndex(where: { $0["id"]?.string == id }) else { return }
+            edit(&made[index].jobs[at])
+        }
+        var said: [JSONValue] = []
+        switch change {
+        case .tryNow(let id):
+            let what = made[index].jobs.first { $0["id"]?.string == id }?["what"]?.string ?? ""
+            said.append(add(["from": .string("assistant"), "text": .string(String(localized: "Tried it now (\(what)): nothing new since this morning."))], to: index))
+        case .pause(let id):
+            job(id) { $0 = $0.with("on", .bool(false)).with("paused", .string(String(localized: "Paused"))) }
+        case .resume(let id):
+            job(id) { $0 = $0.with("on", .bool(true)).with("paused", .null) }
+        case .remove(let id):
+            let what = made[index].jobs.first { $0["id"]?.string == id }?["what"]?.string ?? ""
+            made[index].jobs.removeAll { $0["id"]?.string == id }
+            let card: [String: JSONValue] = ["kind": .string("job"), "change": .integer(9), "text": .string(String(localized: "Job stopped: \(what)"))]
+            said.append(add(["from": .string("akyba"), "text": .string(String(localized: "Job stopped: \(what)")), "card": .object(card)], to: index))
+        case .restore:
+            break
+        case .asksWeekly(let on):
+            made[index].asksWeekly = on
+        }
+        return said + [setup(index)]
     }
 
     private func index(_ id: String) -> Int? { made.firstIndex { $0.id == id } }
@@ -159,7 +222,19 @@ nonisolated struct DemoAssistants: Sendable {
         case .deny: "denied"
         case .undo: "undone"
         case .later: "later"
+        // A noticed card's lines are answered, not the card.
+        case .remember, .refuse: ""
         }
+    }
+
+    /// A noticed card with its line `line` answered, or every one that waits.
+    private static func noticed(_ message: JSONValue, _ act: AssistantAct, line: String?) -> JSONValue {
+        guard let card = message["card"], let lines = card["noticed"]?.array else { return message }
+        let answered = lines.map { one in
+            guard one["answer"] == nil, line == nil || one["id"]?.string == line else { return one }
+            return one.with("answer", .string(act == .remember ? "kept" : "refused"))
+        }
+        return message.with("card", card.with("noticed", .array(answered)))
     }
 
     // MARK: Making them up
@@ -198,19 +273,60 @@ nonisolated struct DemoAssistants: Sendable {
                 .object(["id": .string("m1"), "date": .string("2026-12-14"), "text": .string("Sam (sam@example.com) runs the releases."), "on": .bool(true)]),
             ], settings: settings("asst-1", "Spool", "spool", agent: "codex", servers: ["mail", "chat", "tracker"], sources: [("Mail", "mail", "search_messages", 5), ("Chat", "chat", "list_mentions", 5), ("Tracker", "tracker", "list_updates", 15)], tools: [("mail", "send_reply", "ask"), ("tracker", "update_issue", "ask"), ("mail", "delete_message", "off")]),
                  instructions: "You write my briefs. Each digest is a short list per source: who, what, and what they need from me. Interrupt me only for what can't wait until the next brief."),
-            Made(id: "asst-2", name: "Relay", persona: "relay", agent: "claude", working: true, thread: [
-                message(1, 2, "you", "Did anyone answer about the upload limit?"),
+            Made(id: "asst-2", name: "Relay", persona: "relay", agent: "claude", working: true, doing: "Looking in Mail…", thread: [
+                message(1, 30, "assistant", "Sam asks whether the release notes for ABC-123 are ready. He needs them before Friday, so I wrote a reply below.", card: [
+                    "kind": .string("telling"), "source": .string("Chat messages"), "from": .string("DM with Sam"),
+                    "links": .array([.object(["name": .string("DM with Sam"), "url": .string("https://chat.example.com/archives/D1/p100")])]),
+                    "needs_you": .bool(true), "also": .string("a thanks from Riley."),
+                ]),
+                message(2, 30, "assistant", "", card: ["kind": .string("draft"), "action": .integer(3), "to": .string("Sam"), "text": .string("They're ready on Thursday, a day before you need them.")]),
+                message(3, 12, "assistant", "Riley moved the design review to Thursday at 11:00.", card: [
+                    "kind": .string("telling"), "source": .string("Chat messages"), "from": .string("#acme-web"),
+                    "links": .array([.object(["name": .string("#acme-web"), "url": .string("https://chat.example.com/archives/C2/p200")])]),
+                    "needs_you": .bool(false),
+                ]),
+                message(4, 2, "you", "Did anyone answer about the upload limit?"),
             ], settings: settings("asst-2", "Relay", "relay", agent: "claude", servers: ["mail"], sources: [("Mail", "mail", "search_messages", 10)], tools: []),
                  instructions: "You read my mail. Draft short replies when one is obvious, for me to send."),
             Made(id: "asst-3", name: "Reel", persona: "reel", agent: "antigravity", unread: 1, thread: [
                 message(1, 50, "you", "Tomorrow at nine, message me with a poem."),
                 message(2, 50, "akyba", "Reminder set: A poem, tomorrow at 09:00", card: ["kind": .string("reminder"), "reminder": .string("t1"), "text": .string("Reminder set: A poem, tomorrow at 09:00")]),
-                message(3, 40, "assistant", "**Today**\n- 11:00 Design review, 30 minutes\n- 14:00 Planning with acme-api; the agenda is in ABC-140", card: brief(0)),
+                message(3, 45, "you", "Every Friday at 16:00, tell me next week's meetings."),
+                message(4, 45, "akyba", "Job set: Fridays at 16:00, next week's meetings", card: ["kind": .string("job"), "change": .integer(1), "text": .string("Job set: Fridays at 16:00, next week's meetings")]),
+                message(5, 45, "akyba", "", card: ["kind": .string("connect"), "server": .string("docs"), "name": .string("Docs")]),
+                message(6, 40, "assistant", "**Today**\n- 11:00 Design review, 30 minutes\n- 14:00 Planning with acme-api; the agenda is in ABC-140", card: brief(0)),
+                message(7, 20, "assistant", "I noticed two things. Should I do them?", card: ["kind": .string("noticed"), "noticed": .array([
+                    .object(["id": .string("n1"), "text": .string("Every Monday at 08:30, the week's meetings in a line each"), "keeps": .string("job"), "why": .string("asked 3 Mondays running")]),
+                    .object(["id": .string("n2"), "text": .string("Design reviews are never urgent"), "keeps": .string("rule"), "rule": .string("digest_only"), "why": .string("design reviews can wait")]),
+                ])]),
             ], settings: settings("asst-3", "Reel", "reel", agent: "antigravity", servers: ["calendar"], sources: [("Calendar", "calendar", "list_events", 15)], tools: []),
-                 instructions: "You keep my calendar. Each morning, tell me the day's meetings and what to read before each."),
+                 instructions: "You keep my calendar. Each morning, tell me the day's meetings and what to read before each.",
+                 personality: .object(["level": .string("expressive")]), length: .object(["level": .string("short")]),
+                 jobs: [
+                     job("j1", "the day's meetings and what to read before each", "Weekdays at 08:00", runs: [("Today at 08:00", "Told you: 2 meetings"), ("Yesterday at 08:00", "Told you: 4 meetings"), ("Fri at 08:00", "Nothing to say: no meetings")]),
+                     job("j2", "next week's meetings", "Fridays at 16:00", waitsFor: "Docs", asked: "You asked for this in the chat, today", canTry: false),
+                     job("j3", "", "Quiet from 22:00 to 07:00, only urgent news", canTry: false),
+                 ],
+                 versions: [
+                     version(2, "Today at 10:12", "Changed by you", "Next week's meetings on Fridays", jobs: [("both", "Weekdays at 08:00: the day's meetings and what to read before each"), ("now", "Fridays at 16:00: next week's meetings")]),
+                     version(1, "Mon 14 Dec at 09:30", "Made by you", "Made", text: [("both", "You keep my calendar. Each morning, tell me the day's meetings"), ("then", " and nothing else"), ("both", ".")], jobs: [("both", "Weekdays at 08:00: the day's meetings and what to read before each"), ("now", "Fridays at 16:00: next week's meetings")]),
+                 ]),
             Made(id: "asst-4", name: "Null", persona: "null", agent: "claude", on: false, thread: [], settings: settings("asst-4", "Null", "null", agent: "claude", on: false, servers: [], sources: [], tools: []),
                  instructions: "You stay quiet. Say nothing unless something truly can't wait."),
         ]
+    }
+
+    private static func job(_ id: String, _ what: String, _ when: String, waitsFor: String? = nil, asked: String? = nil, canTry: Bool = true, runs: [(String, String)] = []) -> JSONValue {
+        var job: [String: JSONValue] = ["id": .string(id), "what": .string(what), "when": .string(when), "on": .bool(true), "can_try": .bool(canTry),
+                                        "runs": .array(runs.map { .array([.string($0.0), .string($0.1)]) })]
+        if let waitsFor { job["waits_for"] = .string(waitsFor) }
+        if let asked { job["asked"] = .string(asked) }
+        return .object(job)
+    }
+
+    private static func version(_ number: Int64, _ when: String, _ by: String, _ changed: String, text: [(String, String)] = [], jobs: [(String, String)] = []) -> JSONValue {
+        let pairs = { (runs: [(String, String)]) in JSONValue.array(runs.map { .array([.string($0.0), .string($0.1)]) }) }
+        return .object(["version": .integer(number), "when": .string(when), "by": .string(by), "changed": .string(changed), "text": pairs(text), "jobs": pairs(jobs)])
     }
 
     private static func settings(_ id: String, _ name: String, _ persona: String, agent: String, on: Bool = true, servers: [String], sources: [(String, String, String, Int64)], tools: [(String, String, String)]) -> JSONValue {

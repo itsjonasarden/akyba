@@ -16,8 +16,12 @@ final class AssistantsClient {
     private var pressed: Set<Card> = []
     /// Assistants paused or resumed here, and which, until the list says so too.
     private var turning: [String: Bool] = [:]
-    /// Those of them whose settings are still to be read, changed and saved.
+    /// How it talks, chosen here, until the Mac's book says so too.
+    private var talking: [String: (personality: Talk<PersonalityLevel>?, length: Talk<LengthLevel>?)] = [:]
+    /// Those whose settings are still to be read, changed and saved.
     @ObservationIgnored private var toSave: Set<String> = []
+    /// Assistants asked to stop, until their turn ends.
+    private var stopping: Set<String> = []
     /// Threads on screen, to follow again after a reconnect.
     @ObservationIgnored private var following: Set<String> = []
     /// Whether the Mac has listed them on this connection, so one that's missing is gone.
@@ -49,7 +53,9 @@ final class AssistantsClient {
     func forgetAsked() {
         pressed = []
         turning = [:]
+        talking = [:]
         toSave = []
+        stopping = []
     }
 
     func take(_ update: AssistantUpdate) {
@@ -58,19 +64,26 @@ final class AssistantsClient {
         case .list(let rows):
             listed = true
             for row in rows where turning[row.id] == row.on { turning[row.id] = nil }
+            for row in rows where !row.working { stopping.remove(row.id) }
         case .thread(let assistant, let messages, _):
             answered(messages, in: assistant)
         case .message(let assistant, let message):
-            answered([message], in: assistant)
+            // A card that changed was answered, also one whose lines are answered one by one.
+            pressed.remove(Card(assistant: assistant, message: message.id))
         case .book(let kept):
             for assistant in kept {
-                guard toSave.remove(assistant.id) != nil, let on = turning[assistant.id] else { continue }
-                send(.save(assistant.turned(on: on)))
+                if let talks = talking[assistant.id],
+                   talks.personality.map({ $0 == assistant.personality }) ?? true, talks.length.map({ $0 == assistant.length }) ?? true {
+                    talking[assistant.id] = nil
+                }
+                guard toSave.remove(assistant.id) != nil else { continue }
+                let settings = turning[assistant.id].map { assistant.turned(on: $0) } ?? assistant.settings
+                send(.save(settings, personality: talking[assistant.id]?.personality, length: talking[assistant.id]?.length))
             }
             // One that isn't in the book was deleted meanwhile.
-            for id in toSave { turning[id] = nil }
+            for id in toSave { (turning[id], talking[id]) = (nil, nil) }
             toSave = []
-        case .learned:
+        case .learned, .setup:
             break
         }
     }
@@ -126,6 +139,33 @@ final class AssistantsClient {
     }
 
     func askBook() { send(.book) }
+
+    /// How it talks, counting what was just chosen here.
+    func personality(of id: String) -> Talk<PersonalityLevel>? { talking[id]?.personality ?? settings(of: id)?.personality }
+    func length(of id: String) -> Talk<LengthLevel>? { talking[id]?.length ?? settings(of: id)?.length }
+
+    /// Chooses how it talks. As with pausing, its settings are read anew first.
+    func talk(_ id: String, personality: Talk<PersonalityLevel>? = nil, length: Talk<LengthLevel>? = nil) {
+        let before = talking[id]
+        talking[id] = (personality ?? before?.personality, length ?? before?.length)
+        toSave.insert(id)
+        send(.book)
+    }
+
+    func askSetup(_ id: String) { send(.setup(assistant: id)) }
+
+    func setup(of id: String) -> AssistantSetup? { state.setups[id] }
+
+    func change(_ id: String, _ change: AssistantJobChange) { send(.change(assistant: id, change)) }
+
+    /// Whether it was asked to stop and still works.
+    func isStopping(_ id: String) -> Bool { stopping.contains(id) }
+
+    /// Stops what it does now; the thread says so.
+    func stop(_ id: String) {
+        stopping.insert(id)
+        send(.stop(assistant: id))
+    }
 
     func settings(of id: String) -> KeptAssistant? { state.book?.first { $0.id == id } }
 

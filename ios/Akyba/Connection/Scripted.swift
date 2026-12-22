@@ -71,6 +71,8 @@ nonisolated enum Scripted {
     /// The assistant to open, by its id, or `list`; and what of it: `settings` or `learned`.
     static var opensAssistant: String? { word("akybaOpenAssistant") }
     static var assistantPage: String? { word("akybaAssistantPage") }
+    /// In its settings, the job unfolded, by its id; in its versions, the one before now.
+    static var unfoldsJob: String? { word("akybaUnfoldJob") }
     /// Its first held reply opens for editing.
     static var editsReply: Bool { word("akybaEditReply") == "YES" }
     /// A held call shows as it's sent.

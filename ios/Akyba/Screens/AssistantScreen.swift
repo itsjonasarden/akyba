@@ -36,7 +36,10 @@ struct AssistantScreen: View {
                         .padding(.horizontal, Spacing.edge)
                         .padding(.bottom, Spacing.row)
                 }
-                AssistantThread(session: session, row: row, model: model)
+                AssistantThread(session: session, row: row, model: model) { example in
+                    model.draft = example
+                    writing = true
+                }
                     .panel()
                     .simultaneousGesture(TapGesture().onEnded { if writing { writing = false } })
                     .padding(.horizontal, Spacing.edge)
@@ -51,7 +54,11 @@ struct AssistantScreen: View {
         }
         .akybaScreen()
         .scrollDismissesKeyboard(.interactively)
-        .onAppear { session.assistants.follow(id) }
+        .onAppear {
+            session.assistants.follow(id)
+            // What it could be asked, for a conversation with nothing in it yet.
+            session.assistants.askSetup(id)
+        }
         .onDisappear { session.assistants.unfollow(id) }
         .navigationDestination(item: $mac.assistantPage) { page in
             Group {
@@ -125,6 +132,8 @@ private struct AssistantThread: View {
     let session: MacSession
     let row: AssistantRow
     let model: AssistantScreen.Model
+    /// Puts an example in the message box.
+    let pick: (String) -> Void
 
     var body: some View {
         let assistants = session.assistants
@@ -140,16 +149,16 @@ private struct AssistantThread: View {
                     MessageView(message: message, session: session, assistant: row.id, model: model)
                 }
                 if row.working {
-                    HStack(spacing: Spacing.iconGap) {
-                        Mark(state: .working)
-                        Text("\(row.name) is writing…").textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
-                    }
-                    .accessibilityElement(children: .combine)
+                    Working(row: row, stopping: assistants.isStopping(row.id)) { session.whenConnected { assistants.stop(row.id) } }
                 }
                 if messages?.isEmpty ?? true, !row.working {
-                    Text(empty(read: messages != nil))
-                        .textStyle(.secondary)
-                        .foregroundStyle(theme.palette.inkFaint.color)
+                    if messages != nil, let examples = assistants.setup(of: row.id)?.examples, !examples.isEmpty {
+                        Examples(name: row.name, examples: examples, pick: pick)
+                    } else {
+                        Text(empty(read: messages != nil))
+                            .textStyle(.secondary)
+                            .foregroundStyle(theme.palette.inkFaint.color)
+                    }
                 }
             }
             .scrollTargetLayout()
@@ -191,6 +200,12 @@ private struct MessageView: View {
             Digest(text: text, muted: muted, at: message.at)
         case .urgent(let title, let why, let source):
             Urgent(title: title, why: why, source: source)
+        case .telling(let place, let source, let needsYou, let links, let text, let also):
+            Telling(place: place, source: source, needsYou: needsYou, links: links, text: text, also: also)
+        case .noticed(let title, let lines, let all):
+            NoticedCard(title: title, lines: lines, all: all, pressed: session.assistants.isPressed(message.id, in: assistant)) { act, line in
+                session.whenConnected { session.assistants.act(act, on: message.id, in: assistant, text: line) }
+            }
         case .ask(let question, let answers):
             Ask(question: question, answers: answers, pressed: session.assistants.isPressed(message.id, in: assistant), id: message.id, model: model) { act, text in
                 session.whenConnected { session.assistants.act(act, on: message.id, in: assistant, text: text) }
@@ -210,6 +225,8 @@ private struct MessageView: View {
                      outcome: undone ? String(localized: "Undone") : nil)
         case .reminder(let text, let outcome):
             undoable(icon: "calendar-clock", words: text, outcome: outcome)
+        case .job(let text, let outcome):
+            undoable(icon: "list-checks", words: text, outcome: outcome)
         }
     }
 
@@ -286,7 +303,7 @@ private struct HeldBody: View {
     var body: some View {
         Group {
             switch question.body {
-            case .reply(let text):
+            case .reply(let text), .words(let text):
                 Text(verbatim: HeldCall.visible(text))
                     .textStyle(.body)
                     .foregroundStyle(theme.palette.inkBody.color)
@@ -311,7 +328,7 @@ private struct Ask: View {
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
     let question: AssistantShape.Question
-    let answers: [AssistantAct]
+    let answers: [AssistantShape.Answer]
     let pressed: Bool
     let id: Int
     @Bindable var model: AssistantScreen.Model
@@ -350,7 +367,7 @@ private struct Ask: View {
             } else {
                 ForEach(Array(answers.enumerated()), id: \.element) { index, one in
                     answer(index + 1, one.words) {
-                        if one == .edit { (model.edited, model.editing) = (question.reply ?? "", id) } else { act(one, nil) }
+                        if one.act == .edit { (model.edited, model.editing) = (question.reply ?? "", id) } else { act(one.act, nil) }
                     }
                 }
             }
@@ -359,7 +376,7 @@ private struct Ask: View {
         .padding(.bottom, Spacing.chip)
         .panel(ring: theme.palette.orange.color)
         #if DEBUG
-        .task { if Scripted.editsReply, answers.contains(.edit) { (model.edited, model.editing) = (question.reply ?? "", id) } }
+        .task { if Scripted.editsReply, answers.contains(.init(.edit)) { (model.edited, model.editing) = (question.reply ?? "", id) } }
         #endif
     }
 
@@ -372,7 +389,7 @@ private struct Ask: View {
 
 extension AssistantAct {
     /// What its button says.
-    var words: String {
+    nonisolated var words: String {
         switch self {
         case .send: String(localized: "Send")
         case .edit: String(localized: "Edit first")
@@ -381,6 +398,8 @@ extension AssistantAct {
         case .deny: String(localized: "Deny")
         case .undo: String(localized: "Undo")
         case .later: String(localized: "Later")
+        case .remember: String(localized: "Remember")
+        case .refuse: String(localized: "No")
         }
     }
 }
@@ -414,5 +433,164 @@ private struct Undoable: View {
                     .fixedSize()
             }
         }
+    }
+}
+
+/// What it does now, in words, and a way to stop it.
+private struct Working: View {
+    @Environment(\.theme) private var theme
+    let row: AssistantRow
+    let stopping: Bool
+    let stop: () -> Void
+
+    var body: some View {
+        HStack(spacing: Spacing.row) {
+            HStack(spacing: Spacing.iconGap) {
+                Mark(state: .working)
+                Text(row.doing ?? String(localized: "Writing…"))
+                    .closeLines()
+                    .textStyle(.secondary)
+                    .foregroundStyle(theme.palette.inkMuted.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+            Button(String(localized: "Stop"), action: stop)
+                .buttonStyle(.akyba)
+                .disabled(stopping)
+                .fixedSize()
+        }
+    }
+}
+
+/// What it could be asked, while nothing was said yet: a tap puts one in the message box.
+private struct Examples: View {
+    @Environment(\.theme) private var theme
+    let name: String
+    let examples: [String]
+    let pick: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.chip) {
+            Text("What should \(name) do for you?")
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.inkMuted.color)
+                .padding(.bottom, Spacing.chip)
+            ForEach(examples, id: \.self) { example in
+                Button { pick(example + ".") } label: {
+                    Text(example)
+                        .closeLines()
+                        .textStyle(.body)
+                        .foregroundStyle(theme.palette.inkBody.color)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: Size.target, alignment: .leading)
+                        .padding(.horizontal, Spacing.row)
+                        .background(Fill.slab, in: Rectangle())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// What a job's look found, as the assistant told it: a quiet line of where it came from (or that it
+/// needs your answer, in orange words, the one colour it has), a link to each conversation, the message
+/// as any of its answers, and the small things in a quiet line under it.
+private struct Telling: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.openURL) private var openURL
+    let place: String
+    let source: String
+    let needsYou: Bool
+    let links: [AssistantCard.Link]
+    let text: String
+    let also: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.between) {
+            HStack(spacing: Spacing.row) {
+                ((needsYou ? Text("Needs your answer").foregroundStyle(theme.palette.orange.color) + Text(verbatim: place.isEmpty ? "" : " · ") : Text(verbatim: ""))
+                    + Text(verbatim: place))
+                    .closeLines()
+                    .textStyle(.secondary)
+                    .foregroundStyle(theme.palette.inkMuted.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // One link sits on that line.
+                if links.count == 1, let link = links.first { open(link) }
+            }
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                MarkdownText(text: AssistantShape.plain(text), opensFiles: false)
+            }
+            if !also.isEmpty {
+                Text("Also: \(also)").textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+            }
+            // Several have a row of their own under the message, by name.
+            if links.count > 1 {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(links.enumerated()), id: \.offset) { _, link in open(link) }
+                }
+            }
+        }
+    }
+
+    private func open(_ link: AssistantCard.Link) -> some View {
+        let words = links.count == 1 || link.name.isEmpty
+            ? String(localized: "Open in \(source.isEmpty ? String(localized: "browser") : source)")
+            : String(localized: "Open \(link.name)")
+        return Button(words) { openURL(link.url) }
+            .buttonStyle(.akybaQuiet)
+            .fixedSize()
+    }
+}
+
+/// What it noticed, asking line by line whether to keep each: Remember or Do it, and No; and every one
+/// at once while more than one waits.
+private struct NoticedCard: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let lines: [AssistantShape.NoticedLine]
+    let all: String
+    let pressed: Bool
+    /// An answer, for the line by its id, or every one that waits.
+    let answer: (AssistantAct, String?) -> Void
+
+    var body: some View {
+        let open = lines.count { $0.outcome == nil }
+        VStack(alignment: .leading, spacing: 0) {
+            QuestionBar(words: title)
+            VStack(alignment: .leading, spacing: Spacing.between) {
+                ForEach(lines, id: \.id) { line in
+                    HStack(spacing: Spacing.row) {
+                        Text(line.text)
+                            .closeLines()
+                            .textStyle(.body)
+                            .foregroundStyle(theme.palette.inkBody.color)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let outcome = line.outcome {
+                            Text(outcome).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+                        } else {
+                            HStack(spacing: Spacing.chip) {
+                                Button(line.yes) { answer(.remember, line.id) }
+                                Button(String(localized: "No")) { answer(.refuse, line.id) }
+                            }
+                            .buttonStyle(.akybaCompact)
+                            .disabled(pressed)
+                            .fixedSize()
+                        }
+                    }
+                    .frame(minHeight: Size.target)
+                }
+                if open > 1 {
+                    Button(all) { answer(.remember, nil) }
+                        .buttonStyle(.akybaCompact)
+                        .disabled(pressed)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            .padding(.horizontal, Spacing.edge)
+            .padding(.vertical, Spacing.row)
+        }
+        .panel()
     }
 }

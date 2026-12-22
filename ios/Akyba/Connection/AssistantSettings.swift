@@ -7,8 +7,11 @@ nonisolated struct KeptAssistant: Decodable, Equatable, Sendable {
     let id: String
     let settings: JSONValue
     let instructions: String
+    /// How it talks, and how long it writes; a Mac from before them says neither.
+    var personality = Talk<PersonalityLevel>()
+    var length = Talk<LengthLevel>()
 
-    private enum CodingKeys: String, CodingKey { case assistant, instructions }
+    private enum CodingKeys: String, CodingKey { case assistant, instructions, personality, length }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -18,6 +21,8 @@ nonisolated struct KeptAssistant: Decodable, Equatable, Sendable {
         }
         self.id = id
         instructions = (try? container.decodeIfPresent(String.self, forKey: .instructions)) ?? ""
+        personality = (try? container.decodeIfPresent(Talk<PersonalityLevel>.self, forKey: .personality)) ?? Talk()
+        length = (try? container.decodeIfPresent(Talk<LengthLevel>.self, forKey: .length)) ?? Talk()
     }
 
     /// The settings with it paused or going on, to save.
@@ -29,6 +34,8 @@ nonisolated struct KeptAssistant: Decodable, Equatable, Sendable {
     /// The models it talks and sorts with; nil is the agent's default.
     var model: String? { settings["engine"]?["model"]?.string }
     var sortingModel: String? { settings["engine"]?["triage_model"]?.string }
+    /// The model that tells what its jobs found; nil is the one that sorts.
+    var newsModel: String? { settings["engine"]?["news_model"]?.string }
     var digest: AssistantSchedule? { settings["notify"]?["digest"].flatMap(AssistantSchedule.init) }
     var status: AssistantSchedule? { settings["notify"]?["status"].flatMap(AssistantSchedule.init) }
     /// From when until when only urgent news comes, or none (`quietIsSilent`).

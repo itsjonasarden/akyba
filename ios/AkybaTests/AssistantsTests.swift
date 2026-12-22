@@ -22,8 +22,8 @@ import Testing
 
     @Test func aHeldReplyAsksUntilItsAnswered() throws {
         let question = AssistantShape.Question(words: "Send this reply to Sam?", body: .reply("On it: ABC-123."))
-        #expect(AssistantShape(try Self.message(card: Self.draft)) == .ask(question, answers: [.send, .edit, .drop]))
-        #expect(AssistantShape(try Self.message(card: Self.draft, state: "later")) == .ask(question, answers: [.send, .edit, .drop]), "put off, it still waits")
+        #expect(AssistantShape(try Self.message(card: Self.draft)) == .ask(question, answers: [.init(.send), .init(.edit), .init(.drop)]))
+        #expect(AssistantShape(try Self.message(card: Self.draft, state: "later")) == .ask(question, answers: [.init(.send), .init(.edit), .init(.drop)]), "put off, it still waits")
         #expect(AssistantShape(try Self.message(card: Self.draft, state: "dropped")) == .answered(question, outcome: "Dropped"))
     }
 
@@ -36,7 +36,7 @@ import Testing
             Issue.record("not a held call")
             return
         }
-        #expect(question.words == "Update issue on Tracker?" && answers == [.allow, .deny])
+        #expect(question.words == "Update issue on Tracker?" && answers == [.init(.allow), .init(.deny)])
         #expect(call.tool == "update_issue", "the exact name is kept")
         // The number is one a Double can't hold: rounded, you'd agree to another issue than it changes.
         #expect(call.inputs == [
@@ -103,6 +103,124 @@ import Testing
         let said = demo.answer(.act(assistant: "asst-3", card: 2, act: .undo, text: nil))
         let message = try JSONDecoder().decode(AssistantMessage.self, from: JSONEncoder().encode(try #require(said.first?["message"])))
         #expect(AssistantShape(message) == .reminder(text: "Reminder set: A poem, tomorrow at 09:00", outcome: "Undone"))
+    }
+
+    @Test func aTellingSaysWhereItCameFromAndWhatWaits() throws {
+        let card = #"{"kind":"telling","source":"Chat messages","from":"DM with Sam","links":[{"name":"DM with Sam","url":"https://chat.example.com/D1"},{"url":"javascript:alert(1)"}],"needs_you":true,"also":"a thanks from Riley."}"#
+        guard case .telling(let place, let source, let needsYou, let links, let text, let also) = AssistantShape(try Self.message(text: "Sam asks for the notes.", card: card)) else {
+            Issue.record("not a telling")
+            return
+        }
+        #expect((place, source, needsYou, text, also) == ("Chat · DM with Sam", "Chat", true, "Sam asks for the notes.", "a thanks from Riley."))
+        #expect(links.map(\.url.absoluteString) == ["https://chat.example.com/D1"], "only a web address opens")
+        let small = #"{"kind":"telling","source":"Messages","from":"","also":"short replies from Ana."}"#
+        guard case .telling(let place, _, let waits, _, let words, _) = AssistantShape(try Self.message(text: "short replies from Ana.", card: small)) else {
+            Issue.record("not a telling")
+            return
+        }
+        #expect((place, waits, words) == ("Messages", false, ""), "a name that's only such words stays; only small things have no message of their own")
+    }
+
+    @Test func aJobOrALevelSetFromTheChatCanBeUndone() throws {
+        let job = #"{"kind":"job","change":3,"text":"Job set: weekdays at 09:00, my list"}"#
+        #expect(AssistantShape(try Self.message(from: "akyba", card: job)) == .job(text: "Job set: weekdays at 09:00, my list", outcome: nil))
+        #expect(AssistantShape(try Self.message(from: "akyba", card: job, state: "dropped")) == .job(text: "Job set: weekdays at 09:00, my list", outcome: "Changed since"))
+        let level = #"{"kind":"personality","before":"balanced","after":"subtle","text":"Personality: Subtle"}"#
+        #expect(AssistantShape(try Self.message(from: "akyba", card: level, state: "undone")) == .job(text: "Personality: Subtle", outcome: "Undone"))
+    }
+
+    @Test func whatItNoticedIsAnsweredLineByLine() throws {
+        let card = #"{"kind":"noticed","noticed":[{"id":"n1","text":"Mondays, the week","keeps":"job","why":"x"},{"id":"n2","text":"Sam runs releases","keeps":"fact","why":"y","answer":"kept"}]}"#
+        let lines = [
+            AssistantShape.NoticedLine(id: "n1", text: "Mondays, the week", yes: "Do it", outcome: nil),
+            AssistantShape.NoticedLine(id: "n2", text: "Sam runs releases", yes: "Remember", outcome: "Remembered"),
+        ]
+        #expect(AssistantShape(try Self.message(card: card)) == .noticed(title: "I noticed two things. Should I remember them?", lines: lines, all: "Yes to all"))
+        guard case .noticed(_, let gone, _) = AssistantShape(try Self.message(card: card, state: "expired")) else {
+            Issue.record("not noticed")
+            return
+        }
+        #expect(gone.map(\.outcome) == ["Expired", "Remembered"])
+        let one = #"{"kind":"noticed","noticed":[{"id":"n1","text":"Mondays","keeps":"job","why":"x"}]}"#
+        guard case .noticed(let title, _, _) = AssistantShape(try Self.message(card: one)) else { return }
+        #expect(title == "I noticed one thing. Should I do it?")
+    }
+
+    @Test func aServerAJobNeedsIsSwitchedOnOnlyByAYes() throws {
+        let card = #"{"kind":"connect","server":"docs","name":"Docs"}"#
+        let question = AssistantShape.Question(words: "Switch on Docs?", body: .words("Reading is allowed, changes ask you first."))
+        #expect(AssistantShape(try Self.message(from: "akyba", card: card)) == .ask(question, answers: [.init(.allow, "Switch on"), .init(.deny, "Not now")]))
+        #expect(AssistantShape(try Self.message(from: "akyba", card: card, state: "allowed")) == .answered(question, outcome: "Switched on"))
+        #expect(AssistantShape(try Self.message(from: "akyba", card: card, state: "denied")) == .answered(question, outcome: "Not now"))
+    }
+
+    @Test func readsWhatItDoesOnItsOwn() throws {
+        let json = #"{"type":"assistant_setup","assistant":"asst-1","jobs":[{"id":"j1","what":"what's on my list","when":"Weekdays at 09:00","on":true,"waits_for":"Tracker","can_try":true,"runs":[["Today at 09:00","Nothing to say: nothing is late"]]},{"id":"j2","when":"Quiet from 22:00","on":false,"paused":"Paused until Mon 28 Dec","can_try":false,"runs":[]}],"versions":[{"version":2,"when":"Today at 08:00","by":"Changed by you","changed":"New words","text":[["both","My list "],["then","at nine."],["now","at ten."]],"jobs":[]}],"examples":["Remind me at 17:00"],"asks_weekly":false}"#
+        guard case .setup(let assistant, let setup) = try Self.update(json) else {
+            Issue.record("not a setup")
+            return
+        }
+        #expect(assistant == "asst-1" && setup.examples == ["Remind me at 17:00"] && !setup.asksWeekly)
+        #expect(setup.jobs.map(\.title) == ["What's on my list", "Quiet from 22:00"])
+        #expect(setup.jobs.map(\.detail) == ["Weekdays at 09:00 · Waits until Tracker is on", "Paused until Mon 28 Dec"])
+        #expect(setup.jobs[0].runs.map(\.came) == ["Nothing to say: nothing is late"] && setup.jobs[0].canTry)
+        #expect(setup.versions[0].text.map(\.side) == [.both, .then, .now])
+    }
+
+    @Test func asksTheMacInItsOwnWords() throws {
+        func sent(_ request: AssistantRequest) throws -> String {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return String(decoding: try encoder.encode(request), as: UTF8.self)
+        }
+        #expect(try sent(.setup(assistant: "a")) == #"{"assistant":"a","type":"assistant_setup"}"#)
+        #expect(try sent(.stop(assistant: "a")) == #"{"assistant":"a","type":"assistant_stop"}"#)
+        #expect(try sent(.change(assistant: "a", .tryNow(job: "j1"))) == #"{"assistant":"a","job":"j1","op":"try","type":"assistant_change"}"#)
+        #expect(try sent(.change(assistant: "a", .pause(job: "j1"))) == #"{"assistant":"a","job":"j1","op":"pause","type":"assistant_change"}"#)
+        #expect(try sent(.change(assistant: "a", .resume(job: "j1"))) == #"{"assistant":"a","job":"j1","op":"resume","type":"assistant_change"}"#)
+        #expect(try sent(.change(assistant: "a", .remove(job: "j1"))) == #"{"assistant":"a","job":"j1","op":"remove","type":"assistant_change"}"#)
+        #expect(try sent(.change(assistant: "a", .restore(version: 2))) == #"{"assistant":"a","op":"restore","type":"assistant_change","version":2}"#)
+        #expect(try sent(.change(assistant: "a", .asksWeekly(false))) == #"{"assistant":"a","on":false,"op":"ask_weekly","type":"assistant_change"}"#)
+        #expect(try sent(.act(assistant: "a", card: 4, act: .remember, text: "n1")) == #"{"act":"remember","assistant":"a","card":4,"text":"n1","type":"assistant_act"}"#)
+        let settings = JSONValue.object(["id": .string("a")])
+        #expect(try sent(.save(settings)) == #"{"assistant":{"id":"a"},"type":"save_assistant"}"#, "how it talks stays as it is")
+        #expect(try sent(.save(settings, personality: Talk(level: .own, own: "Like a ship's log."), length: Talk(level: .short)))
+            == #"{"assistant":{"id":"a"},"length":{"level":"short"},"personality":{"level":"own","own":"Like a ship's log."},"type":"save_assistant"}"#)
+    }
+
+    @Test func howItTalksIsReadAndChosenAfterTheBookIsReadAgain() throws {
+        let book = try Self.update(#"{"type":"assistant_book","servers":[],"items":[{"assistant":{"id":"a","name":"Reel","on":true},"instructions":"","personality":{"level":"theatrical","own":"Mine"}}]}"#)
+        guard case .book(let kept) = book else { return }
+        #expect(kept[0].personality == Talk(level: .balanced, own: "Mine"), "a level from a newer Mac is the default, and the words stay")
+        #expect(kept[0].length == Talk(), "a Mac that doesn't send a length")
+        let client = AssistantsClient()
+        var sent: [AssistantRequest] = []
+        client.send = { sent.append($0) }
+        client.talk("a", length: Talk(level: .shortest))
+        #expect(sent == [.book] && client.length(of: "a")?.level == .shortest)
+        client.take(book)
+        #expect(sent.last == .save(.object(["id": .string("a"), "name": .string("Reel"), "on": .bool(true)]), personality: nil, length: Talk(level: .shortest)))
+    }
+
+    @Test func aRowSaysWhatItDoesNowAndStopIsPressedOnce() throws {
+        guard case .list(let rows) = try Self.update(#"{"type":"assistants","items":[{"id":"a","name":"Relay","working":true,"doing":"Looking in Mail…","unread":2,"waiting":0}]}"#) else { return }
+        #expect(rows[0].doing == "Looking in Mail…" && rows[0].state == .working)
+        let client = AssistantsClient()
+        client.stop("a")
+        #expect(client.isStopping("a"))
+        client.take(try Self.update(#"{"type":"assistants","items":[{"id":"a","name":"Relay","working":false,"unread":2,"waiting":0}]}"#))
+        #expect(!client.isStopping("a") && client.row("a")?.state == .yourTurn, "its turn ended; what it said waits unread")
+    }
+
+    @Test func theDemosNoticedLinesAreAnsweredOneByOne() throws {
+        var demo = DemoAssistants()
+        let said = demo.answer(.act(assistant: "asst-3", card: 7, act: .remember, text: "n1"))
+        let message = try JSONDecoder().decode(AssistantMessage.self, from: JSONEncoder().encode(try #require(said.first?["message"])))
+        guard case .noticed(_, let lines, _) = AssistantShape(message) else {
+            Issue.record("not noticed")
+            return
+        }
+        #expect(lines.map(\.outcome) == ["Set", nil])
     }
 
     @Test func strongLinesAreHeadingsAndTheRestIsPlain() {

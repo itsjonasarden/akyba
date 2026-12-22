@@ -466,7 +466,7 @@ nonisolated extension MacMessage: Decodable {
             self = .stats(try MachineStats(from: decoder))
         case "automations":
             self = .automations(try AutomationList(from: decoder).items)
-        case "assistants", "assistant_thread", "assistant_message", "assistant_learned", "assistant_book":
+        case "assistants", "assistant_thread", "assistant_message", "assistant_learned", "assistant_book", "assistant_setup":
             self = .assistant(try AssistantUpdate(from: decoder))
         case "simulators":
             let list = try SimulatorList(from: decoder)

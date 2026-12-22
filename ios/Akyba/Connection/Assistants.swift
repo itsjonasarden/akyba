@@ -17,11 +17,17 @@ nonisolated enum AssistantRequest: Equatable, Sendable, Encodable {
     case rule(assistant: String, rule: String, change: RuleChange)
     /// Every assistant's settings and instructions.
     case book
-    /// One's settings, as the Mac's own JSON came, with what changed; its instructions stay.
-    case save(JSONValue)
+    /// One's settings, as the Mac's own JSON came, with what changed; its instructions stay, and how it
+    /// talks too unless it's here.
+    case save(JSONValue, personality: Talk<PersonalityLevel>? = nil, length: Talk<LengthLevel>? = nil)
+    /// What it does on its own, the versions of that, and what it could be asked.
+    case setup(assistant: String)
+    case change(assistant: String, AssistantJobChange)
+    /// Stops what it does now.
+    case stop(assistant: String)
 
     private enum Keys: String, CodingKey {
-        case type, assistant, before, follow, text, card, act, rule, op
+        case type, assistant, before, follow, text, card, act, rule, op, personality, length, job, version, on
         case replyTo = "reply_to"
     }
 
@@ -63,9 +69,37 @@ nonisolated enum AssistantRequest: Equatable, Sendable, Encodable {
             }
         case .book:
             try container.encode("assistant_book", forKey: .type)
-        case .save(let settings):
+        case .save(let settings, let personality, let length):
             try container.encode("save_assistant", forKey: .type)
             try container.encode(settings, forKey: .assistant)
+            try container.encodeIfPresent(personality, forKey: .personality)
+            try container.encodeIfPresent(length, forKey: .length)
+        case .setup(let assistant):
+            try container.encode("assistant_setup", forKey: .type)
+            try container.encode(assistant, forKey: .assistant)
+        case .change(let assistant, let change):
+            try container.encode("assistant_change", forKey: .type)
+            try container.encode(assistant, forKey: .assistant)
+            switch change {
+            case .tryNow(let job), .pause(let job), .resume(let job), .remove(let job):
+                let op = switch change {
+                case .tryNow: "try"
+                case .pause: "pause"
+                case .resume: "resume"
+                default: "remove"
+                }
+                try container.encode(op, forKey: .op)
+                try container.encode(job, forKey: .job)
+            case .restore(let version):
+                try container.encode("restore", forKey: .op)
+                try container.encode(version, forKey: .version)
+            case .asksWeekly(let on):
+                try container.encode("ask_weekly", forKey: .op)
+                try container.encode(on, forKey: .on)
+            }
+        case .stop(let assistant):
+            try container.encode("assistant_stop", forKey: .type)
+            try container.encode(assistant, forKey: .assistant)
         }
     }
 }
@@ -73,6 +107,10 @@ nonisolated enum AssistantRequest: Equatable, Sendable, Encodable {
 /// A card's button.
 nonisolated enum AssistantAct: String, Encodable, Sendable {
     case send, edit, drop, allow, deny, undo, later
+    /// Keeps what it noticed: the line named in the text, or every one that waits.
+    case remember
+    /// Doesn't, and it's never asked again.
+    case refuse
 }
 
 /// What the person does to a rule or a fact.
@@ -89,6 +127,7 @@ nonisolated enum AssistantUpdate: Equatable, Sendable, Decodable {
     case message(assistant: String, AssistantMessage)
     case learned(assistant: String, rules: [AssistantRule], memory: [AssistantFact])
     case book([KeptAssistant])
+    case setup(assistant: String, AssistantSetup)
 
     private enum Keys: String, CodingKey { case type, items, assistant, messages, more, message, rules, memory }
 
@@ -108,6 +147,8 @@ nonisolated enum AssistantUpdate: Equatable, Sendable, Decodable {
         case "assistant_book":
             // The servers that come along are the Mac's own to set up; the phone keeps none of them.
             self = .book((try container.decodeIfPresent([Lenient<KeptAssistant>].self, forKey: .items) ?? []).compactMap(\.value))
+        case "assistant_setup":
+            self = .setup(assistant: try container.decode(String.self, forKey: .assistant), try AssistantSetup(from: decoder))
         default:
             self = .learned(
                 assistant: try container.decode(String.self, forKey: .assistant),
@@ -128,6 +169,8 @@ nonisolated struct AssistantRow: Decodable, Equatable, Sendable, Identifiable {
     var agent: Agent?
     var on = true
     var working = false
+    /// What it does in its turn, in words: "Looking in Tracker…".
+    var doing: String?
     var unread = 0
     /// Calls and drafts waiting for the person.
     var waiting = 0
@@ -138,7 +181,7 @@ nonisolated struct AssistantRow: Decodable, Equatable, Sendable, Identifiable {
     var mood = AssistantMood.done
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, persona, agent, on, working, unread, waiting, checked, problem, mood
+        case id, name, persona, agent, on, working, doing, unread, waiting, checked, problem, mood
         case nextDigest = "next_digest"
     }
 
@@ -150,6 +193,7 @@ nonisolated struct AssistantRow: Decodable, Equatable, Sendable, Identifiable {
         agent = (try? container.decodeIfPresent(String.self, forKey: .agent)).flatMap { $0.flatMap(Agent.init(rawValue:)) }
         on = (try? container.decodeIfPresent(Bool.self, forKey: .on)) ?? true
         working = (try? container.decodeIfPresent(Bool.self, forKey: .working)) ?? false
+        doing = try? container.decodeIfPresent(String.self, forKey: .doing)
         unread = (try? container.decodeIfPresent(Int.self, forKey: .unread)) ?? 0
         waiting = (try? container.decodeIfPresent(Int.self, forKey: .waiting)) ?? 0
         checked = (try? container.decodeIfPresent(Double.self, forKey: .checked)).flatMap { $0.map(Date.init(timeIntervalSince1970:)) }
@@ -239,15 +283,72 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
     case learned(rule: String, text: String, memory: Bool)
     /// A reminder was set, in Akyba's words; Undo cancels it.
     case reminder(reminder: String, text: String)
+    /// What a job's look found, told in the assistant's words (the message's text): the service it came
+    /// from and the conversation, a link to each, whether something waits for the person, and the small
+    /// things in a line.
+    case telling(source: String, from: String, links: [Link], needsYou: Bool, also: String)
+    /// A job that was set, changed or stopped, in Akyba's words; Undo puts it back as it was.
+    case job(change: Int, text: String)
+    /// Its personality was set to another level, as the person asked; Undo sets it back.
+    case personality(text: String)
+    /// What it noticed and asks once a week to remember; each line is answered, or every one at once.
+    case noticed([Noticed])
+    /// A job needs a server that's off: Allow switches it on.
+    case connect(server: String, name: String)
 
     struct BriefSection: Decodable, Equatable, Sendable {
         let source: String
         let items: [String]
     }
 
+    /// A conversation's link, by the name it's told by.
+    struct Link: Decodable, Equatable, Sendable {
+        var name = ""
+        let url: URL
+
+        private enum CodingKeys: String, CodingKey { case name, url }
+
+        init(name: String = "", url: URL) {
+            self.name = name
+            self.url = url
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+            // Only a web address opens: what it says came from someone else's message.
+            guard let url = URL(string: try container.decode(String.self, forKey: .url)), url.scheme?.lowercased() == "https" else {
+                throw DecodingError.dataCorruptedError(forKey: .url, in: container, debugDescription: "Not a web address")
+            }
+            self.url = url
+        }
+    }
+
+    /// A line of what it noticed.
+    struct Noticed: Decodable, Equatable, Sendable {
+        let id: String
+        let text: String
+        /// It's kept as a job, so its yes does it.
+        var isJob = false
+        /// "kept" or "refused"; nil while it waits.
+        var answer: String?
+
+        private enum CodingKeys: String, CodingKey { case id, text, keeps, answer }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            text = try container.decode(String.self, forKey: .text)
+            isJob = (try? container.decodeIfPresent(String.self, forKey: .keeps)) == "job"
+            answer = try? container.decodeIfPresent(String.self, forKey: .answer)
+        }
+    }
+
     private enum Keys: String, CodingKey {
         case kind, sections, muted, source, title, why, action, to, text, server, tool, arguments, rule, memory, reminder
+        case from, links, also, change, noticed, name
         case readOnly = "read_only"
+        case needsYou = "needs_you"
     }
 
     init(from decoder: Decoder) throws {
@@ -269,6 +370,18 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
                             memory: (try? container.decode(Bool.self, forKey: .memory)) ?? false)
         case "reminder":
             self = .reminder(reminder: try container.decode(String.self, forKey: .reminder), text: try container.decode(String.self, forKey: .text))
+        case "telling":
+            self = .telling(source: (try? container.decodeIfPresent(String.self, forKey: .source)) ?? "", from: (try? container.decodeIfPresent(String.self, forKey: .from)) ?? "",
+                            links: (try container.decodeIfPresent([Lenient<Link>].self, forKey: .links) ?? []).compactMap(\.value),
+                            needsYou: (try? container.decodeIfPresent(Bool.self, forKey: .needsYou)) ?? false, also: (try? container.decodeIfPresent(String.self, forKey: .also)) ?? "")
+        case "job":
+            self = .job(change: try container.decode(Int.self, forKey: .change), text: try container.decode(String.self, forKey: .text))
+        case "personality":
+            self = .personality(text: try container.decode(String.self, forKey: .text))
+        case "noticed":
+            self = .noticed((try container.decode([Lenient<Noticed>].self, forKey: .noticed)).compactMap(\.value))
+        case "connect":
+            self = .connect(server: try container.decode(String.self, forKey: .server), name: (try? container.decodeIfPresent(String.self, forKey: .name)) ?? "")
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "A card this app doesn't know")
         }
@@ -328,9 +441,11 @@ nonisolated struct AssistantsState: Equatable, Sendable {
     var learned: [String: (rules: [AssistantRule], memory: [AssistantFact])] = [:]
     /// Each one's settings, once asked for.
     var book: [KeptAssistant]?
+    /// What each does on its own, once asked for; a Mac from before jobs never says.
+    var setups: [String: AssistantSetup] = [:]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.rows == rhs.rows && lhs.threads == rhs.threads && lhs.older == rhs.older && lhs.book == rhs.book
+        lhs.rows == rhs.rows && lhs.threads == rhs.threads && lhs.older == rhs.older && lhs.book == rhs.book && lhs.setups == rhs.setups
             && lhs.learned.mapValues { $0.rules } == rhs.learned.mapValues { $0.rules }
             && lhs.learned.mapValues { $0.memory } == rhs.learned.mapValues { $0.memory }
     }
@@ -353,6 +468,8 @@ nonisolated struct AssistantsState: Equatable, Sendable {
             learned[assistant] = (rules, memory)
         case .book(let kept):
             book = kept
+        case .setup(let assistant, let setup):
+            setups[assistant] = setup
         }
     }
 
