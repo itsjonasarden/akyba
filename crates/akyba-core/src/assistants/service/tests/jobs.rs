@@ -612,12 +612,16 @@ fn what_a_jobs_look_finds_is_told_by_the_assistant_itself_and_nothing_is_sorted_
         let ran = runs(&world);
         assert!(!ran.iter().any(|run| run.contains("Sort these")), "{name}: nothing sorted");
         let told = ran.last().expect("a turn");
-        assert!(told.contains("New from what you watch") && told.contains("any message to me"), "{name}: {told}");
+        assert!(told.contains("You're messaging the person") && told.contains("any message to me"), "{name}: {told}");
+        // Who it is comes right before what came, as in chat.
+        let voice = told.rfind("Your character:").expect("its character");
+        assert!(voice < told.rfind("DM with Sam Lee").expect("what came"), "{name}: its voice first");
+        assert!(told.contains("the way you'd tell it in chat"), "{name}");
         assert!(told.contains("DM with Sam Lee") && told.contains("DM with Ana Ruiz"), "{name}: each new message");
         assert!(!told.contains("Search results") && !told.contains("DM with Lee Park"), "{name}: only what's new");
         assert!(
             told.contains("read tools of its server")
-                && told.contains("as a message from you")
+                && told.contains("your message to the person")
                 && told.contains("needs nothing from the person")
                 && !told.contains("short list"),
             "{name}: {told}"

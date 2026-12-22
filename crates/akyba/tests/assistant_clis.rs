@@ -1173,7 +1173,7 @@ fn check_telling(agent: Agent) {
         [Step::Desk("read_conversation", json!({"thread": "launch"})), Step::Akyba("draft", draft)]
             .into_iter()
             .collect();
-    // How it talks comes with the telling, its character last.
+    // How it talks comes with the telling, its character right before what came.
     let chosen = Personality { level: personality::Level::Expressive, own: String::new() };
     service.set_personality(id, &chosen, now).expect("kept");
     service.set_length(id, &Length { level: length::Level::Short, own: String::new() }, now).expect("kept");
@@ -1208,15 +1208,18 @@ fn check_telling(agent: Agent) {
     let heard = world.model.heard.lock().expect("heard").clone();
     let telling = &heard[before..];
     let character = persona::find(&world.assistant.persona).character.split("\n\n").last().expect("a paragraph");
-    let asked = telling.find("New from what you watch").unwrap_or_else(|| panic!("{name}: the telling"));
+    let asked = telling.find("You're messaging the person").unwrap_or_else(|| panic!("{name}: the telling"));
     for wanted in [SHARED.lines().next().expect("a line"), "one or two sentences per item", "Expressive: your voice"] {
         assert!(telling.contains(wanted), "{name}: {wanted}");
     }
-    assert!(telling.rfind(character).is_some_and(|at| at > asked), "{name}: its character comes after what came");
+    let came = telling[asked..].find("What came is below").map(|at| at + asked);
+    let voice = telling[asked..].find(character).map(|at| at + asked);
+    assert!(voice.is_some() && voice < came, "{name}: its character comes right before what came");
+    assert!(telling.contains("Tell it the way you'd tell it in chat"), "{name}: as in chat");
     for report in ["short list", "nothing for you", "Markdown only", "in one message"] {
         assert!(!telling[asked..].contains(report), "{name}: no rule of a report's: {report}");
     }
-    assert!(heard.contains("New from what you watch") && heard.contains("DM with Sam Lee"), "{name}");
+    assert!(heard.contains("You're messaging the person") && heard.contains("DM with Sam Lee"), "{name}");
     assert!(heard.contains("DM with Ana Ruiz") && !heard.contains("Sort these"), "{name}: nothing sorted");
     assert!(
         world.calls().iter().any(|(tool, _)| tool == "read_conversation"),

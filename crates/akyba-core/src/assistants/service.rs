@@ -362,15 +362,8 @@ fn how_to_write(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
     }
     let chosen = Personality::load(&home.personality());
     let openings = personality::openings(&Thread::at(&home.thread()).page(None, 40).0);
-    let mut note = personality::note(&assistant.name, &chosen, &openings);
-    // A telling's prompt is long and its session new: its character comes again last, where a small
-    // model doesn't lose it under what came.
-    if kind == RunKind::Telling {
-        let character = personality::character(persona::find(&assistant.persona), &assistant.name, &chosen);
-        if let Some(open) = note.strip_suffix(')') {
-            note = format!("{open}\n\n{character})");
-        }
-    }
+    // A telling's character comes in its prompt, right before what came (`frame::tell_prompt`).
+    let note = personality::note(&assistant.name, &chosen, &openings);
     // After the character, so it wins on length; inside the note's parentheses.
     let length = Length::load(&home.length()).note();
     match note.strip_suffix(')') {
@@ -2162,9 +2155,13 @@ impl Service {
             return;
         }
         self.held_back.lock().expect("not poisoned").insert(assistant.id.clone(), Vec::new());
-        let told = self.with_files(&assistant.id, |home| told_before(&Thread::at(&home.thread()).messages(), items));
-        let mut result =
-            self.turn(assistant, RunKind::Telling, &frame::tell_prompt(&job.what, &job.why, items, &told), None, now);
+        let (told, voice) = self.with_files(&assistant.id, |home| {
+            let chosen = Personality::load(&home.personality());
+            let voice = personality::character(persona::find(&assistant.persona), &assistant.name, &chosen);
+            (told_before(&Thread::at(&home.thread()).messages(), items), voice)
+        });
+        let prompt = frame::tell_prompt(&job.what, &job.why, &voice, items, &told);
+        let mut result = self.turn(assistant, RunKind::Telling, &prompt, None, now);
         super::job_runs::honest(&mut result);
         let came = Came::of(&result);
         self.with_files(&assistant.id, |home| jobs::note_run(home, &job.id, came.clone(), now));
