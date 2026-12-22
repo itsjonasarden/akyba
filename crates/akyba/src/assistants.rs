@@ -16,6 +16,7 @@ pub mod jobs;
 pub mod learned;
 pub mod on_screen;
 pub mod pictures;
+pub mod sounds;
 pub mod sprites;
 pub mod versions;
 pub mod window;
@@ -25,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::shell::notify::Chime;
 use akyba_bridge::{Bridge, HookCall};
 use akyba_core::assistants::bundle::{Arriving, Part};
 use akyba_core::assistants::catalogue::{Server, Transport};
@@ -39,7 +41,6 @@ use akyba_core::assistants::personality::Personality;
 use akyba_core::assistants::reach::{Look, Places, Reach};
 use akyba_core::assistants::runner::{self, LoginPath};
 use akyba_core::assistants::service::{Act, Connection as Connected, Event, Listed, Row, Service, Setup};
-use akyba_core::assistants::sounds;
 use akyba_core::assistants::thread::Message;
 use akyba_core::assistants::{Assistant, Engine};
 use gpui_kit::{App, AppContext as _, Global, Task};
@@ -257,18 +258,23 @@ fn tell(events: &[Event], cx: &mut App) {
             _ => continue,
         };
         let assistant = event.assistant();
-        if wanted {
-            let opens = akyba_core::notification::Opens::Assistant(assistant.to_owned());
-            let key = akyba_core::phone::push::assistant_key(assistant);
-            crate::shell::notify::post_opening(&key, &title, body, true, Some(&opens));
-        }
         let sound = cx.try_global::<Shown>().and_then(|shown| {
             let whose = shown.list.iter().find(|each| each.id == assistant)?;
             let quiet = quiet_now(&whose.notify);
-            sounds::of_assistant(whose, settings.assistant_sounds, sounds::of_event(event)?, quiet)
+            let sound = akyba_core::assistants::sounds::of_event(event)?;
+            akyba_core::assistants::sounds::of_assistant(whose, settings.assistant_sounds, sound, quiet)
         });
+        if wanted {
+            let opens = akyba_core::notification::Opens::Assistant(assistant.to_owned());
+            let key = akyba_core::phone::push::assistant_key(assistant);
+            let named = sound.map(|(persona, sound)| sound.file(persona));
+            crate::shell::notify::post_opening(&key, &title, body, Chime::from(named.as_deref()), Some(&opens));
+        }
         let alert = akyba_core::phone::push::assistant_alert(assistant, &title, body, sound);
         crate::phone::push_assistant(&alert, cx);
+    }
+    if cx.active_window().is_some() {
+        sounds::news(events, cx);
     }
     if !events.is_empty() {
         crate::phone::assistants_changed(events, cx);

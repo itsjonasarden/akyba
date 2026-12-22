@@ -138,6 +138,9 @@ bundle() {
     cp -R "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/"
   fi
   cp -R plugin "$app/Contents/Resources/plugin"
+  # The assistants' sounds, where the app plays them from and its notifications find them by name.
+  mkdir -p "$app/Contents/Library/Sounds"
+  cp crates/akyba/assets/sounds/*.caf "$app/Contents/Library/Sounds/"
 
   cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

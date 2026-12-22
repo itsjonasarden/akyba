@@ -86,6 +86,20 @@ pub fn of_event(event: &Event) -> Option<Sound> {
     }
 }
 
+/// The one sound for news that came together, when it's several: what needs the person first, then a
+/// digest, an answer, and other news. One assistant makes one sound at a time.
+#[must_use]
+pub fn loudest(sounds: impl IntoIterator<Item = Sound>) -> Option<Sound> {
+    let rank = |sound: &Sound| match sound {
+        Sound::NeedsYou => 0,
+        Sound::BriefReady => 1,
+        Sound::Done => 2,
+        Sound::Notification => 3,
+        Sound::Pet | Sound::Pickup | Sound::Land => 4,
+    };
+    sounds.into_iter().min_by_key(rank)
+}
+
 /// Whether an assistant's sounds are on: its own choice, else everyone's (`global`).
 #[must_use]
 pub fn on(global: bool, own: Option<bool>) -> bool {
@@ -197,5 +211,13 @@ mod tests {
         let brief = Event::Brief { assistant: "a".into(), name: "Yin".into(), items: 3, message: 2 };
         assert_eq!((of_event(&urgent), of_event(&brief)), (Some(Sound::NeedsYou), Some(Sound::BriefReady)));
         assert_eq!(of_event(&Event::Changed { assistant: "a".into() }), None);
+    }
+
+    #[test]
+    fn news_that_comes_together_makes_its_loudest_sound_once() {
+        assert_eq!(loudest([Sound::Notification, Sound::NeedsYou, Sound::Done]), Some(Sound::NeedsYou));
+        assert_eq!(loudest([Sound::Notification, Sound::Done]), Some(Sound::Done));
+        assert_eq!(loudest([Sound::BriefReady, Sound::Done]), Some(Sound::BriefReady));
+        assert_eq!(loudest([]), None);
     }
 }

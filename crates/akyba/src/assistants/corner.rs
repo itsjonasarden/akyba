@@ -14,6 +14,7 @@ use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::on_screen::{self as rules, Fade, Kind, Stack, Stage, When, Words};
 use akyba_core::assistants::places::{self, Rect, Room, Speaks, Stands};
 use akyba_core::assistants::service::Row;
+use akyba_core::assistants::sounds::Sound;
 use akyba_design::{size, space};
 use akyba_terminal::view::TerminalView;
 use gpui_kit::component::WindowExt as _;
@@ -561,6 +562,7 @@ impl Corner {
         if picked_up {
             self.menu = None;
             self.show(&id, Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
+            super::sounds::play(&id, Sound::Pickup, cx);
         }
         cx.notify();
     }
@@ -570,6 +572,7 @@ impl Corner {
     fn released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else { return };
         if !press.carried {
+            super::sounds::play(&press.id, Sound::Pet, cx);
             let unread = super::has_said(&press.id, cx).unread_card();
             if self.chats.iter().any(|chat| chat.id == press.id) {
                 self.close_chat(&press.id, window, cx);
@@ -592,6 +595,7 @@ impl Corner {
             .collect();
         let spot = places::set_down(self.carried_to, self.standing_room(), STANDS, &others);
         self.show(&press.id, Picture::Land, None, LAND, window, cx);
+        super::sounds::play(&press.id, Sound::Land, cx);
         super::on_screen::change(&press.id, |kept| kept.spot = Some(spot), cx);
     }
 

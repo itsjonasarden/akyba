@@ -21,6 +21,7 @@ use akyba_core::assistants::desk::{self, Release};
 use akyba_core::assistants::on_screen::{self as rules, Stack, Stage};
 use akyba_core::assistants::places::Rect;
 use akyba_core::assistants::service::Row;
+use akyba_core::assistants::sounds::Sound;
 use akyba_design::{size, space};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, Global,
@@ -551,6 +552,7 @@ impl Floating {
             press.lifted = true;
             self.menu = None;
             self.carry(Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
+            super::sounds::play(&self.id, Sound::Pickup, cx);
         }
         if window.left_button_down() {
             return false;
@@ -564,6 +566,7 @@ impl Floating {
     fn lands(&mut self, window: &Window, cx: &mut Context<Self>) {
         if matches!(self.carrying, Some((Picture::Pickup | Picture::Drag, _))) {
             self.carry(Picture::Land, None, LAND, window, cx);
+            super::sounds::play(&self.id, Sound::Land, cx);
         }
     }
 
@@ -604,12 +607,14 @@ impl Floating {
         }
         if !matches!(self.carrying, Some((Picture::Land, _))) {
             self.carry(Picture::Land, None, LAND, window, cx);
+            super::sounds::play(&self.id, Sound::Land, cx);
         }
         cx.defer(sync);
     }
 
     /// A click shows what's unread, opens its chat, or closes it.
     fn clicked(&mut self, cx: &mut Context<Self>) {
+        super::sounds::play(&self.id, Sound::Pet, cx);
         let unread = super::has_said(&self.id, cx).unread_card();
         self.menu = None;
         if self.chat.is_some() {

@@ -155,14 +155,31 @@ pub fn request_permission() {
     );
 }
 
+/// What a notification sounds like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chime<'a> {
+    Silent,
+    /// The Mac's own notification sound.
+    Default,
+    /// A sound of the app bundle's `Contents/Library/Sounds`, by its file's name: an assistant's own.
+    Named(&'a str),
+}
+
+impl<'a> From<Option<&'a str>> for Chime<'a> {
+    /// A named sound, or the Mac's own without one.
+    fn from(named: Option<&'a str>) -> Self {
+        named.map_or(Self::Default, Self::Named)
+    }
+}
+
 /// Shows a notification. One `id` (one tab) keeps one notification: a newer one replaces it.
 pub fn post(id: &str, title: &str, body: &str, sound: bool) {
-    post_opening(id, title, body, sound, None);
+    post_opening(id, title, body, if sound { Chime::Default } else { Chime::Silent }, None);
 }
 
 /// Shows a notification that, clicked, opens `opens`.
 #[expect(unsafe_code, reason = "a notification's userInfo is typed loosely, so it's handed over cast")]
-pub fn post_opening(id: &str, title: &str, body: &str, sound: bool, opens: Option<&Opens>) {
+pub fn post_opening(id: &str, title: &str, body: &str, chime: Chime, opens: Option<&Opens>) {
     if crate::spike::is_hidden() {
         eprintln!("notification: {title}: {body}");
         return;
@@ -174,8 +191,11 @@ pub fn post_opening(id: &str, title: &str, body: &str, sound: bool, opens: Optio
     content.setTitle(&NSString::from_str(title));
     content.setBody(&NSString::from_str(body));
     content.setThreadIdentifier(&NSString::from_str("akyba-agents"));
-    if sound {
-        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    match chime {
+        Chime::Silent => {}
+        Chime::Default => content.setSound(Some(&UNNotificationSound::defaultSound())),
+        // Found in the bundle's Library/Sounds; a name it doesn't have plays the Mac's own.
+        Chime::Named(file) => content.setSound(Some(&UNNotificationSound::soundNamed(&NSString::from_str(file)))),
     }
     if let Some(opens) = opens {
         let info = NSDictionary::<NSString, NSString>::from_slices(
