@@ -5,7 +5,8 @@
 gpui-kit 1.0.0 builds on. Their patches: drop shadows that stay outside their element; lists that
 keep their items' heights as hints when their width changes, so a diff review scrolls; an automated
 run that keeps its clipboard to itself and never comes forward; files dragged in right after typing,
-which land; letter spacing and capital-centred lines for the interface face; and two stand-ins for
+which land; letter spacing and capital-centred lines for the interface face; a window kind for
+an assistant over other apps; and two stand-ins for
 standard library calls that Akyba's pinned Rust doesn't have yet. The root `Cargo.toml` points Akyba
 at these copies with `[patch.crates-io]`; the workspace excludes them, so Akyba's lints and formatter
 leave them alone. `gpui`'s examples were left out.
@@ -36,6 +37,15 @@ Every change is marked "Akyba's patch":
   a review couldn't scroll past the rows already drawn.
 - `gpui/src/app.rs`: `GpuiBorrow` holds its entity with a small drop guard of its own, the same as
   `std::mem::DropGuard`, which isn't stable in the Rust that `rust-toolchain.toml` pins.
+- `gpui/src/platform.rs`, `gpui/src/window.rs`, `gpui_platform_macos/src/window.rs`: `WindowKind::Overlay`,
+  the window an assistant stands in over other apps: a panel that never brings Akyba forward, at
+  the floating level (over other apps' windows, under the menu bar), on every Space but not over
+  an app in full screen (no `FullScreenAuxiliary`, which `PopUp` has, at a level over the menu
+  bar), out of the window cycle, still shown while another app is in front, and key only when
+  asked. With it, `Window::set_mouse_passthrough` lets clicks through where nothing is drawn,
+  `Window::pointer_now` asks where the pointer is (a window that lets it through hears no moves),
+  `Window::set_bounds` moves and sizes the window at once, and `Window::take_keyboard` makes it
+  the key window without activating the app, for a click into its text field.
 - `gpui-macros/src/derive_inspector_reflection.rs`, `gpui-pre-macros/src/derive_inspector_reflection.rs`:
   `strip_prefix` in place of `str::trim_prefix`, for the same reason. Both of these go when the
   toolchain moves to a Rust that has them.

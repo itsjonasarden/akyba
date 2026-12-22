@@ -1074,7 +1074,8 @@ impl MacWindow {
                 }
                 // `AnchoredPopup` is rejected in `MacPlatform::open_window`, grouped here only
                 // for exhaustiveness.
-                WindowKind::PopUp | WindowKind::AnchoredPopup(_) => {
+                // Akyba's patch: an overlay is a panel that doesn't bring the app forward, too.
+                WindowKind::PopUp | WindowKind::AnchoredPopup(_) | WindowKind::Overlay => {
                     style_mask |= NSWindowStyleMask::NonactivatingPanel;
                     msg_send![PANEL_CLASS, alloc]
                 }
@@ -1327,6 +1328,18 @@ impl MacWindow {
                     ];
                     let _: () = msg_send![native_window, setCollectionBehavior: NSWindowCollectionBehavior::CanJoinAllSpaces
                             | NSWindowCollectionBehavior::FullScreenAuxiliary];
+                }
+                // Akyba's patch: over other apps' windows but under the menu bar, on every Space
+                // but not over an app in full screen, left out of the window cycle, shown while
+                // another app is in front, and given the keyboard only by `take_keyboard`.
+                WindowKind::Overlay => {
+                    add_mouse_tracking_area(tracking_view);
+                    let _: () = msg_send![native_window, setLevel: NSFloatingWindowLevel];
+                    let _: () = msg_send![native_window, setCollectionBehavior: NSWindowCollectionBehavior::CanJoinAllSpaces
+                            | NSWindowCollectionBehavior::Stationary
+                            | NSWindowCollectionBehavior::IgnoresCycle];
+                    let _: () = msg_send![native_window, setHidesOnDeactivate: Bool::NO];
+                    let _: () = msg_send![native_window, setBecomesKeyOnlyIfNeeded: Bool::YES];
                 }
                 WindowKind::Dialog => {
                     if !main_window.is_null() {
@@ -2468,6 +2481,52 @@ impl PlatformWindow for MacWindow {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let event: *mut AnyObject = msg_send![app, currentEvent];
             let _: () = msg_send![window, performWindowDragWithEvent: event];
+        }
+    }
+
+    // Akyba's patch: a mostly transparent window lets clicks through where it draws nothing.
+    fn set_mouse_passthrough(&self, through: bool) {
+        let window = self.0.lock().native_window;
+        unsafe {
+            let _: () = msg_send![window, setIgnoresMouseEvents: through.to_objc()];
+        }
+    }
+
+    // Akyba's patch: the inverse of `bounds`, on the screen the window is on.
+    fn set_bounds(&self, bounds: Bounds<Pixels>) {
+        let this = self.0.lock();
+        let window = this.native_window();
+        let Some(screen) = window.screen() else {
+            return;
+        };
+        let screen_frame = screen.frame();
+        let height = bounds.size.height.as_f32() as f64;
+        let top = bounds.origin.y.as_f32() as f64 - screen_frame.origin.y;
+        let frame = NSRect::new(
+            NSPoint::new(
+                screen_frame.origin.x + bounds.origin.x.as_f32() as f64,
+                screen_frame.size.height - top - height,
+            ),
+            NSSize::new(bounds.size.width.as_f32() as f64, height),
+        );
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        // Later, as `resize` does: moving the window calls back into it, which takes this lock.
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || unsafe {
+                    let _: () = msg_send![window, setFrame: frame, display: Bool::YES];
+                })
+            })
+            .detach();
+    }
+
+    // Akyba's patch: the key window without activating the app, as a panel that doesn't
+    // activate it can be.
+    fn take_keyboard(&self) {
+        let window = self.0.lock().native_window;
+        unsafe {
+            let _: () = msg_send![window, makeKeyWindow];
         }
     }
 

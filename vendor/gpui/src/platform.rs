@@ -1470,6 +1470,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn request_decorations(&self, _decorations: WindowDecorations) {}
     fn show_window_menu(&self, _position: Point<Pixels>) {}
     fn start_window_move(&self) {}
+    /// Akyba's patch: lets mouse events through the window to whatever is under it, for a window
+    /// that's mostly transparent and catches the pointer only where it draws.
+    fn set_mouse_passthrough(&self, _through: bool) {}
+    /// Akyba's patch: moves and sizes the window at once, in the coordinates `bounds` reports, on
+    /// the display it's on.
+    fn set_bounds(&self, _bounds: Bounds<Pixels>) {}
+    /// Akyba's patch: gives the window the keyboard without bringing the app forward.
+    fn take_keyboard(&self) {}
     fn can_start_external_drag(&self) -> bool {
         false
     }
@@ -3082,6 +3090,11 @@ pub enum WindowKind {
 
     /// A floating window that appears on top of its parent window
     Floating,
+
+    /// Akyba's patch: a window of its own over other apps' windows, as a desk accessory: it never
+    /// brings the app forward, stays under the menu bar, shows on every Space but not over an app
+    /// in full screen, and takes the keyboard only when asked (`Window::take_keyboard`).
+    Overlay,
 
     /// A Wayland LayerShell window, used to draw overlays or backgrounds for applications such as
     /// docks, notifications or wallpapers.
