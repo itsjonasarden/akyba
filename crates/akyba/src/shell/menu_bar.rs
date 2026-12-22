@@ -106,6 +106,11 @@ pub fn set_shown(shown: bool) {
     });
 }
 
+/// Whether the item is in the menu bar now.
+pub fn is_shown() -> bool {
+    STATE.with_borrow(|state| state.item.is_some())
+}
+
 /// How many agents in window `window` are waiting for you.
 pub fn set_waiting(window: u64, count: usize) {
     let Some(main_thread) = MainThreadMarker::new() else { return };

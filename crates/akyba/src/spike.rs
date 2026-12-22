@@ -1050,7 +1050,7 @@ pub fn window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
 /// `press 390,600` and `release 390,600` (a drag, with `pull 390,700` between), `scroll 390,600 0,-300`,
 /// `key cmd-shift-p`, `type fix login`, `run History` (a palette command), `drop 390,600 /tmp/a|/tmp/b` (files
 /// from Finder), `clip text hello` (see `step_clipboard`), `lines-off` (prints the menu bar's lines that are
-/// off), `sidebar` (prints what the sidebar shows), `notified asst-1` (a click on that assistant's notification), `close-window` and `dock-quit` (what macOS does), `shot /tmp/a.png`, `quit`.
+/// off), `sidebar` (prints what the sidebar shows), `notified asst-1` (a click on that assistant's notification), `close-window` and `dock-quit` (what macOS does), `shot /tmp/a.png`, `quit`, `menubar-quit` (the menu bar item's Quit, which prints whether the item shows).
 fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
     let Ok(steps) = std::env::var("AKYBA_STEPS") else { return };
     let handle = window.window_handle();
@@ -1070,6 +1070,12 @@ fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
             if what == "quit" {
                 cx.update(crate::editor::unsaved::quit);
                 return;
+            }
+            // What the menu bar item's Quit does, also with no window open.
+            if what == "menubar-quit" {
+                eprintln!("the menu bar item shows: {}", crate::shell::menu_bar::is_shown());
+                cx.update(crate::workspace::quit_asking);
+                continue;
             }
             let (what, rest) = (what.to_owned(), rest.to_owned());
             let done = handle.update(cx, |_, window, cx| one_step(&what, &rest, window, cx));
@@ -1266,6 +1272,11 @@ fn step_macos(what: &str) {
     unsafe {
         let windows: objc2::rc::Retained<objc2_foundation::NSArray<AnyObject>> = msg_send![&*app, windows];
         for window in windows {
+            // Akyba's own window, not an assistant's on the Mac, which is a panel.
+            let panel: Bool = msg_send![&*window, isKindOfClass: objc2::class!(NSPanel)];
+            if panel.as_bool() {
+                continue;
+            }
             let delegate: *mut AnyObject = msg_send![&*window, delegate];
             let Some(delegate) = delegate.as_ref() else { continue };
             let closes: Bool = msg_send![delegate, windowShouldClose: &*window];
