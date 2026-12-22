@@ -582,6 +582,8 @@ The phone has Tailscale built in too, with no Tailscale app to install: Add a Ma
 the browser, with the same account, and then lists your Macs that are connected, wherever the phone is.
 A phone asks once; Akyba asks you, and you allow it or not. Or scan the QR code in Settings → Devices
 with Scan code in Add a Mac: it adds this Mac and lets the phone in without asking.
+The first time a Mac opens on the phone, Yin, one of the assistants, shows you around it: her card beside
+each part, from your panes to the assistants and their sounds (Settings → Take the tour shows it again).
 When an agent needs you, the phone hears it even while the app is closed: notifications reach its
 lock screen through Akyba's relay, which carries them sealed, so it can't read them. An allowed phone sees the
 repositories and panes of every window, what each agent waits for, and what each pane's header shows (its

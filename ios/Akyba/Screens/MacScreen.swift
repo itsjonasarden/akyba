@@ -38,7 +38,7 @@ struct MacScreen: View {
         }
         .overlay { if sizeClass == .regular { StatsCard(shown: $statsShown, row: statsRow, session: session) } }
         .akybaScreen()
-        .tour(Self.tourSteps, showing: $touring) { listAt.scrollTo(y: min(max(listOffset + $0, 0), listEnd)) }
+        .tour(Self.tourSteps(assistants: session.assistants.rows != nil), showing: $touring) { listAt.scrollTo(y: min(max(listOffset + $0, 0), listEnd)) }
         .onChange(of: touring) { _, now in if !now { tourDone = true } }
         .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
         .onAppear { if !session.panes.isEmpty { startTour() } }
@@ -337,14 +337,22 @@ extension MacScreen {
         }
     }
 
-    /// The tour's stops on this screen, in order; one whose part isn't showing is left out.
-    static let tourSteps = [
-        TourStep(id: "pane", title: String(localized: "Your panes"), words: String(localized: "Each row is a terminal on your Mac. Its square is the agent: blue while it works, orange when it needs you, green when it's your turn.")),
-        TourStep(id: "needs", title: String(localized: "When an agent needs you"), words: String(localized: "Tap it to see what it asks, and answer: allow, choose, or write back.")),
-        TourStep(id: "groups", title: String(localized: "Keep a task's panes together"), words: String(localized: "Tap a group to fold it; hold a pane to move it to another group, or + to make one.")),
-        TourStep(id: "new", title: String(localized: "New agent or terminal"), words: String(localized: "+ starts either, or an agent on one of your issues. Hold New agent to pick another agent.")),
-        TourStep(id: "more", title: String(localized: "Automations and simulators"), words: String(localized: "Watch a simulator live and tap it yourself. In a pane, swipe left or right for the next one.")),
-    ]
+    /// The tour's stops on this screen, in order, Yin saying each; one whose part isn't showing is left
+    /// out, and the assistants' two with a Mac from before them.
+    static func tourSteps(assistants: Bool) -> [TourStep] {
+        [
+            TourStep(id: "hello", title: String(localized: "Hi, I'm Yin"), words: String(localized: "I'm one of your assistants. Let me show you around your Mac from here."), pose: .glad, about: false),
+            TourStep(id: "pane", title: String(localized: "Your panes"), words: String(localized: "Each row is a terminal on your Mac. Its square is the agent: blue while it works, orange when it needs you, green when it's your turn.")),
+            TourStep(id: "needs", title: String(localized: "When an agent needs you"), words: String(localized: "Tap it to see what it asks. Allow it, choose, or write back.")),
+            TourStep(id: "groups", title: String(localized: "Keep a task's panes together"), words: String(localized: "Tap a group to fold it. Hold a pane to move it to another group, or + to make one.")),
+            TourStep(id: "new", title: String(localized: "New agent or terminal"), words: String(localized: "+ starts either, or an agent on one of your issues. Hold New agent to pick another agent.")),
+        ] + (assistants ? [
+            TourStep(id: "assistants", title: String(localized: "Your assistants"), words: String(localized: "We keep an eye on what you ask us to, in your own words, and tell you what matters. Tap here to meet us.")),
+            TourStep(id: "sounds", title: String(localized: "We each have a sound"), words: String(localized: "You'll hear which of us has news, even with the app closed. Settings turns our sounds off."), pose: .news, about: false),
+        ] : []) + [
+            TourStep(id: "more", title: String(localized: "Automations and simulators"), words: String(localized: "Watch a simulator live and tap it yourself. In a pane, swipe left or right for the next one."), pose: .glad),
+        ]
+    }
 
     private var subtitle: String? {
         switch session.status {
@@ -422,6 +430,7 @@ extension MacScreen {
                             SectionLabel(text: String(localized: "Assistants"))
                                 .padding(.top, session.stats == nil ? 0 : Spacing.group - Spacing.between)
                             AssistantsWayIn(rows: rows) { model.assistantsShown = true }
+                                .tourStop("assistants")
                         }
                         SectionLabel(text: String(localized: "Repositories"))
                             .padding(.top, session.stats == nil && session.assistants.rows?.isEmpty ?? true ? 0 : Spacing.group - Spacing.between)

@@ -46,6 +46,8 @@ enum Size {
     static let messageWidth: CGFloat = 440
     /// The tour's card on an iPad: as wide as the cards in its list, which it's mostly about.
     static let tourCard: CGFloat = 348
+    /// Yin, who guides the tour: as tall as an assistant in its list's detail.
+    static let guide: CGFloat = 64
     /// A chip's look; its touch area is `target`.
     static let chip: CGFloat = 30
     /// A mark's square: an agent's state, a ticket's status (the playground's 8, a touch larger).

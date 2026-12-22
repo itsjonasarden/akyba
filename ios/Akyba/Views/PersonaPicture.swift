@@ -41,6 +41,8 @@ struct PersonaPicture: View {
     let mood: AssistantMood
     /// The most room there is; the picture takes the largest whole multiple of the art within it.
     var side: CGFloat = 128
+    /// Held on its first frame, as Reduce Motion holds it.
+    var still = false
     @State private var frames: [PersonaArt.Frame] = []
     @State private var shown = 0
 
@@ -62,10 +64,10 @@ struct PersonaPicture: View {
         }
         .frame(width: drawn, height: drawn)
         .accessibilityHidden(true)
-        .task(id: Playing(persona: persona, mood: mood, still: reduceMotion)) {
+        .task(id: Playing(persona: persona, mood: mood, still: reduceMotion || still)) {
             let read = await PersonaArt.frames(persona, mood)
             (frames, shown) = (read, 0)
-            guard !reduceMotion, read.count > 1 else { return }
+            guard !reduceMotion, !still, read.count > 1 else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: read[shown].lasts)
                 guard !Task.isCancelled else { return }
