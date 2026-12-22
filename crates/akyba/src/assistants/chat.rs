@@ -195,8 +195,9 @@ pub(super) fn chat_card(
         .child(div().flex_1().min_h_0().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(conversation))
 }
 
-/// An assistant's menu: its place in Assistants, when and where it stands on screen, and, `home`,
-/// its corner. Each line closes it first (`close`); what opens in Assistants opens in Akyba's window.
+/// An assistant's menu: its settings in Assistants (whose tabs reach its conversation), when and
+/// where it stands on screen, and, `home`, its corner. Each line closes it first (`close`); its
+/// settings open in Akyba's window.
 pub(super) fn menu_card(row: &Row, home: bool, close: &Close, cx: &App) -> Stateful<Div> {
     let line = |id: &'static str, icon_name: &'static str, words: &'static str| {
         chrome::menu_row(id, false)
@@ -209,21 +210,17 @@ pub(super) fn menu_card(row: &Row, home: bool, close: &Close, cx: &App) -> State
         move |window: &mut Window, cx: &mut App| close(window, cx)
     };
     let kept = super::on_screen::of(&row.id, cx);
-    let (talk, set_up, home_id) = (row.id.clone(), row.id.clone(), row.id.clone());
-    let (closes_talk, closes_set_up, closes_home) = (closes(close), closes(close), closes(close));
-    let mut list = chrome::menu_list()
-        .child(line("assistant-menu-talk", "message-square", "Open in Assistants").on_click(move |_, window, cx| {
-            closes_talk(window, cx);
-            let talk = talk.clone();
-            super::floating::in_akyba(cx, move |window, cx| super::window::open(Some(talk), window, cx));
-        }))
-        .child(line("assistant-menu-settings", "settings-2", "Settings").on_click(move |_, window, cx| {
+    let (set_up, home_id) = (row.id.clone(), row.id.clone());
+    let (closes_set_up, closes_home) = (closes(close), closes(close));
+    let mut list = chrome::menu_list().child(line("assistant-menu-settings", "settings-2", "Settings").on_click(
+        move |_, window, cx| {
             closes_set_up(window, cx);
             let set_up = set_up.clone();
             super::floating::in_akyba(cx, move |window, cx| {
                 super::window::open_on(Some(set_up), super::window::Page::Settings, window, cx);
             });
-        }));
+        },
+    ));
     if home && kept.spot.is_some() && kept.stage == Stage::InAkyba {
         list = list.child(line("assistant-menu-home", "rotate-ccw", "Back to the corner").on_click(
             move |_, window, cx| {

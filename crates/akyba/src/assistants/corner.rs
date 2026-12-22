@@ -64,9 +64,19 @@ pub(super) struct ReplyCard {
     /// The pointer is over it; once it has been, what it shows is read.
     pub(super) over: bool,
     looked: bool,
+    /// Its menu was opened: the person is doing something with it, so it stays until its ✕, also
+    /// while what the menu opened is in front.
+    pub(super) time: Time,
     /// What had the keyboard when it came, which has it again once its chat closes.
     before: Option<FocusHandle>,
     _wrote: Subscription,
+}
+
+/// Whether a card's time runs, or it stays until its ✕.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Time {
+    Runs,
+    Stays,
 }
 
 impl ReplyCard {
@@ -99,6 +109,7 @@ impl ReplyCard {
             fading: None,
             over: false,
             looked: clicked,
+            time: Time::Runs,
             before: window.focused(cx),
             _wrote: wrote,
         })
@@ -152,7 +163,10 @@ impl ReplyCard {
             self.fade = Fade::default();
         }
         let fades = shown.and_then(|shown| self.known.get(&shown)).is_some_and(|words| words.kind.fades());
-        let let_be = !self.over && !conversation.holds_focus(window, cx) && conversation.typed(cx).trim().is_empty();
+        let let_be = !self.over
+            && self.time == Time::Runs
+            && !conversation.holds_focus(window, cx)
+            && conversation.typed(cx).trim().is_empty();
         fades && self.fade.pass(tick, seen && let_be)
     }
 }
@@ -748,6 +762,9 @@ impl Corner {
         let just_closed = self.menu_closed.take().is_some_and(|closed| closed.elapsed() < SAME_CLICK);
         if self.menu.take().is_none() && !(from_chat && just_closed) {
             self.menu = Some(OpenMenu { id: id.to_owned(), at, from_chat });
+            if let Some(card) = self.cards.get_mut(id) {
+                card.time = Time::Stays;
+            }
         }
         cx.notify();
     }

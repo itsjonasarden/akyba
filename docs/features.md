@@ -273,7 +273,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   left edge to make them all wider or narrower; the width is kept): the conversation, with every card's buttons, and the message box
   (Return sends, Shift-Return starts a new line, Escape closes it; what you typed is kept). Panes stay
   usable beside it, and several can be open, the one clicked in front. Its ⋯, or a right click on the
-  assistant, opens it in Assistants or its settings, and says when and where it's on screen.
+  assistant, opens its settings in Assistants (with its conversation a tab away), and says when and
+  where it's on screen; a card whose ⋯ was used stays until its ✕.
   Drag one anywhere in the window and it stays there from then on, its chat with it, beside any other
   it's dropped on, and on the status bar when it's set down close to it; Back to the corner, in its menu,
   undoes that. In a small window they stand in more rows, a chat gets shorter, and with no room for
