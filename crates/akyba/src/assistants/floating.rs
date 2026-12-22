@@ -259,27 +259,76 @@ fn open(row: Row, cx: &mut App) {
     reason = "GPUI has no child windows: AppKit's own call, on the main thread, with both windows open"
 )]
 fn attach(parent: AnyWindowHandle, child: AnyWindowHandle, cx: &mut App) {
-    use objc2::msg_send;
+    let (Some(parent), Some(child)) = (ns_window(parent, cx), ns_window(child, cx)) else { return };
+    // SAFETY: both are windows GPUI keeps open, read just now on the main thread; NSWindowAbove is 1.
+    unsafe {
+        let _: () = objc2::msg_send![parent, addChildWindow: child, ordered: 1_isize];
+    }
+    debug("a window beside it is attached to it");
+}
+
+/// A GPUI window's `NSWindow`, through its view's AppKit handle.
+#[expect(unsafe_code, reason = "a view's `window`, on the main thread, of a view GPUI keeps open")]
+fn ns_window(handle: AnyWindowHandle, cx: &mut App) -> Option<*mut objc2::runtime::AnyObject> {
     use objc2::runtime::AnyObject;
     use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
-    let view = |handle: AnyWindowHandle, cx: &mut App| {
-        handle
-            .update(cx, |_, window, _| match window.window_handle().map(|handle| handle.as_raw()) {
-                Ok(RawWindowHandle::AppKit(appkit)) => Some(appkit.ns_view.as_ptr().cast::<AnyObject>()),
-                _ => None,
-            })
-            .ok()
-            .flatten()
-    };
-    let (Some(parent), Some(child)) = (view(parent, cx), view(child, cx)) else { return };
-    // SAFETY: both views belong to windows GPUI keeps open, read just now on the main thread; a view's
-    // `window` is its NSWindow, and NSWindowAbove is 1.
-    unsafe {
-        let parent: *mut AnyObject = msg_send![parent, window];
-        let child: *mut AnyObject = msg_send![child, window];
-        if !parent.is_null() && !child.is_null() {
-            let _: () = msg_send![parent, addChildWindow: child, ordered: 1_isize];
-            debug("a window beside it is attached to it");
+    let view = handle
+        .update(cx, |_, window, _| match window.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::AppKit(appkit)) => Some(appkit.ns_view.as_ptr().cast::<AnyObject>()),
+            _ => None,
+        })
+        .ok()
+        .flatten()?;
+    // SAFETY: `view` is the NSView GPUI draws the window in, alive while the window is open.
+    let window: *mut AnyObject = unsafe { objc2::msg_send![view, window] };
+    (!window.is_null()).then_some(window)
+}
+
+/// Hears a click anywhere but in `menu` (an `NSWindow`), in other apps too, as a popover does
+/// (AppKit's event monitors, global and local), while it's kept; `clicked` is told of each.
+struct Outside {
+    monitors: Vec<objc2::rc::Retained<objc2::runtime::AnyObject>>,
+}
+
+impl Outside {
+    #[expect(unsafe_code, reason = "AppKit's event monitors, on the main thread; removed when this is dropped")]
+    fn watch(menu: *mut objc2::runtime::AnyObject, clicked: async_channel::Sender<()>) -> Self {
+        use block2::RcBlock;
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::{NSEvent, NSEventMask};
+        let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+        let mut monitors = Vec::new();
+        let elsewhere = clicked.clone();
+        let global = RcBlock::new(move |_: std::ptr::NonNull<NSEvent>| {
+            let _ = elsewhere.try_send(());
+        });
+        // AppKit keeps the block while the monitor is there; the monitor is removed on drop.
+        if let Some(monitor) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global) {
+            monitors.push(monitor);
+        }
+        let menu = menu as usize;
+        let local = RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit hands over a live event, for the length of this call.
+            let window: *mut AnyObject = unsafe { objc2::msg_send![event.as_ptr(), window] };
+            if window as usize != menu {
+                let _ = clicked.try_send(());
+            }
+            event.as_ptr()
+        });
+        // SAFETY: as above; the event is passed on unchanged.
+        if let Some(monitor) = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local) } {
+            monitors.push(monitor);
+        }
+        Self { monitors }
+    }
+}
+
+impl Drop for Outside {
+    #[expect(unsafe_code, reason = "removing the monitors `watch` added, on the main thread")]
+    fn drop(&mut self) {
+        for monitor in self.monitors.drain(..) {
+            // SAFETY: each was returned by AppKit when it was added, and is removed once.
+            unsafe { objc2_app_kit::NSEvent::removeMonitor(&monitor) };
         }
     }
 }
@@ -338,6 +387,8 @@ pub struct Floating {
     beside: HashMap<Part, Beside>,
     press: Option<Press>,
     press_watch: Option<Task<()>>,
+    /// While its menu's window is open: clicks anywhere else close it.
+    outside: Option<(Outside, Task<()>)>,
     /// The carrying picture showing, and since when.
     carrying: Option<(Picture, Instant)>,
     carried_task: Option<Task<()>>,
@@ -383,6 +434,7 @@ impl Floating {
             beside: HashMap::new(),
             press: None,
             press_watch: None,
+            outside: None,
             carrying: None,
             carried_task: None,
             keyboard: false,
@@ -740,6 +792,9 @@ impl Floating {
             match (self.beside.get(&part).copied(), place) {
                 (Some(Beside { window: Some(open), .. }), None) => {
                     self.beside.remove(&part);
+                    if part == Part::Menu {
+                        self.outside = None;
+                    }
                     debug(format_args!("its {part:?} window closes"));
                     cx.defer(move |cx| {
                         let _ = open.update(cx, |_, window, _| window.remove_window());
@@ -806,6 +861,24 @@ impl Floating {
                 }),
             )
             .into_any_element()
+    }
+
+    /// Closes its menu at the next click anywhere outside its window `menu`.
+    fn watch_outside(&mut self, menu: AnyWindowHandle, cx: &mut Context<Self>) {
+        let Some(window) = ns_window(menu, cx) else { return };
+        let (clicked, heard) = async_channel::unbounded();
+        let outside = Outside::watch(window, clicked);
+        let task = cx.spawn(async move |this, cx| {
+            if heard.recv().await.is_ok() {
+                let _ = this.update(cx, |this, cx| {
+                    debug("a click outside its menu closes it");
+                    this.menu = None;
+                    this.outside = None;
+                    cx.notify();
+                });
+            }
+        });
+        self.outside = Some((outside, task));
     }
 
     fn toggle_menu(&mut self, from_card: bool, cx: &mut Context<Self>) {
@@ -910,6 +983,9 @@ fn open_beside(part: Part, place: Rect, parent: AnyWindowHandle, floating: WeakE
                         return false;
                     };
                     beside.window = Some(window);
+                    if part == Part::Menu {
+                        floating.watch_outside(window, cx);
+                    }
                     cx.notify();
                     true
                 });
