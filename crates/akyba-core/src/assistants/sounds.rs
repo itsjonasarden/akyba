@@ -1,4 +1,4 @@
-//! The sounds an assistant makes: each persona has its own for being petted, picked up and set down, and
+//! The sounds an assistant makes: each persona has its own for being picked up and set down, and
 //! for what it tells you. Which one an event makes is decided here, the same for every agent; the app plays
 //! them, and a notification carries the file's name. The files are named `akyba-<persona>-<event>.caf`,
 //! the same on the Mac and the iPhone.
@@ -11,8 +11,6 @@ use super::thread::{Card, From, Message};
 /// What an assistant makes a sound for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
-    /// A click on it.
-    Pet,
     /// Picked up, to be dragged.
     Pickup,
     /// Set down.
@@ -28,14 +26,13 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Self; 7] =
-        [Self::Pet, Self::Pickup, Self::Land, Self::Done, Self::Notification, Self::NeedsYou, Self::BriefReady];
+    pub const ALL: [Self; 6] =
+        [Self::Pickup, Self::Land, Self::Done, Self::Notification, Self::NeedsYou, Self::BriefReady];
 
     /// The event's part of the file's name.
     #[must_use]
     pub fn event(self) -> &'static str {
         match self {
-            Self::Pet => "pet",
             Self::Pickup => "pickup",
             Self::Land => "land",
             Self::Done => "done",
@@ -95,7 +92,7 @@ pub fn loudest(sounds: impl IntoIterator<Item = Sound>) -> Option<Sound> {
         Sound::BriefReady => 1,
         Sound::Done => 2,
         Sound::Notification => 3,
-        Sound::Pet | Sound::Pickup | Sound::Land => 4,
+        Sound::Pickup | Sound::Land => 4,
     };
     sounds.into_iter().min_by_key(rank)
 }
@@ -107,10 +104,10 @@ pub fn on(global: bool, own: Option<bool>) -> bool {
 }
 
 /// Whether a sound plays now: they're on and it isn't the assistant's quiet hours. What the person does
-/// with it themselves (petting, dragging) sounds in quiet hours too: they're there.
+/// with it themselves (dragging it) sounds in quiet hours too: they're there.
 #[must_use]
 pub fn plays(sound: Sound, on: bool, quiet: bool) -> bool {
-    on && (!quiet || matches!(sound, Sound::Pet | Sound::Pickup | Sound::Land))
+    on && (!quiet || matches!(sound, Sound::Pickup | Sound::Land))
 }
 
 /// What an assistant's notification sounds like, if it sounds at all: its persona's key beside the sound,
@@ -181,8 +178,8 @@ mod tests {
         assert!(!on(true, Some(false)) && on(false, Some(true)));
         assert!(plays(Sound::NeedsYou, true, false));
         assert!(!plays(Sound::NeedsYou, true, true) && !plays(Sound::Done, true, true));
-        assert!(plays(Sound::Pet, true, true), "you're there when you pet it");
-        assert!(!plays(Sound::Pet, false, false));
+        assert!(plays(Sound::Pickup, true, true), "you're there when you carry it");
+        assert!(!plays(Sound::Land, false, false));
     }
 
     #[test]

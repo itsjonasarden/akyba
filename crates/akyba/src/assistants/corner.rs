@@ -572,7 +572,6 @@ impl Corner {
     fn released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else { return };
         if !press.carried {
-            super::sounds::play(&press.id, Sound::Pet, cx);
             let unread = super::has_said(&press.id, cx).unread_card();
             if self.chats.iter().any(|chat| chat.id == press.id) {
                 self.close_chat(&press.id, window, cx);

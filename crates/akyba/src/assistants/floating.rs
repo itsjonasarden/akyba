@@ -614,7 +614,6 @@ impl Floating {
 
     /// A click shows what's unread, opens its chat, or closes it.
     fn clicked(&mut self, cx: &mut Context<Self>) {
-        super::sounds::play(&self.id, Sound::Pet, cx);
         let unread = super::has_said(&self.id, cx).unread_card();
         self.menu = None;
         if self.chat.is_some() {

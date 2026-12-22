@@ -1154,7 +1154,7 @@ impl AssistantsView {
         let detail = match assistant.notify.sounds {
             None if everyone => "On, as for every assistant. Quiet in its quiet hours.",
             None => "Off, as for every assistant.",
-            Some(true) => "Its own, when you pet it and when it tells you something. Quiet in its quiet hours.",
+            Some(true) => "Its own, when you carry it and when it tells you something. Quiet in its quiet hours.",
             Some(false) => "None for this one.",
         };
         slab("Sounds", Some(detail.to_owned()), choice, false)
