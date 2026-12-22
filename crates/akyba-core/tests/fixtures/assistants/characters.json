@@ -146,6 +146,13 @@
       "level": "expressive",
       "length": "normal",
       "does": "telling"
+    },
+    {
+      "name": "telling-cache-balanced",
+      "persona": "cache",
+      "level": "balanced",
+      "length": "normal",
+      "does": "telling"
     }
   ],
   "never_said": ["nothing for you", "needs nothing", "nothing needed", "m2", "m3", "d412"],

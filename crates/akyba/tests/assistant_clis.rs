@@ -1045,6 +1045,15 @@ fn check_personas(agent: Agent) {
         let paragraphs = persona.character.split("\n\n").all(|paragraph| heard.contains(paragraph));
         assert!(paragraphs && heard.contains(SHARED.lines().next().expect("a line")), "{name} {}", persona.key);
         assert!(!heard.contains("closing line"), "{name} {}", persona.key);
+        // In tagged blocks, with where its voice holds and a few lines in it.
+        for block in
+            ["<persona>", "</persona>", "<voice_scope>", "news from your jobs", "<voice_examples>", "never facts"]
+        {
+            assert!(heard.contains(block), "{name} {}: {block}", persona.key);
+        }
+        assert!(persona.examples.iter().all(|example| heard.contains(example)), "{name} {}: its examples", persona.key);
+        // Codex's models start at low verbosity, where a voice is the first thing to go.
+        assert_eq!(heard.contains("\"verbosity\":\"medium\""), agent == Agent::Codex, "{name}: verbosity");
     }
     println!("{name}: each of the twelve characters reaches its model under the shared prompt");
 }
@@ -1095,7 +1104,7 @@ fn check_codex_roles(world: &World, own: &Path) {
     assert_eq!(who("Writing style"), Vec::<&str>::new(), "Codex's own rules on style are out");
     assert!(who("is data from outside").contains(&"developer"), "{:?}", who("is data from outside"));
     // In JSON, as the messages are searched: the line break after the heading escaped.
-    let character = "Your character:\\n\\nYou are Spool";
+    let character = "<persona>\\nYou are Spool";
     assert!(who(character).contains(&"developer"), "{:?}", who(character));
     assert_eq!(who("Watch the door instead."), ["user"], "what changes is in the frame alone");
 }
@@ -1162,9 +1171,10 @@ fn check_telling(agent: Agent) {
     write(&calls.with_extension("jsonl.thread"), &json!({"content": [{"type": "text", "text": thread}]}).to_string());
     let body = "- **Ana** asks you to review ABC-123 today. Draft below.\n- **Sam** asks whether the deploy can move \
                 to 4; in your launch thread he agrees with the plan, with a picture I can't see.";
+    // The message first, Akyba's lines after it.
     let words = format!(
-        "From: two conversations\nLink: DM with Ana Ruiz | https://desk.example.com/d/2\n\
-         Link: DM with Sam Lee | https://desk.example.com/d/1\nNeeds you: yes\n{body}\nAlso: a reaction from Lee."
+        "{body}\n\nAlso: a reaction from Lee.\nFrom: two conversations\nLink: DM with Ana Ruiz | https://desk.example.com/d/2\n\
+         Link: DM with Sam Lee | https://desk.example.com/d/1\nNeeds you: yes"
     );
     *world.model.says.lock().expect("says") = Some(words.clone());
     let draft = json!({"tool": format!("{}__send_message", desk.key), "arguments": {"to": "ana", "text": "On it today."},
@@ -1208,14 +1218,22 @@ fn check_telling(agent: Agent) {
     let heard = world.model.heard.lock().expect("heard").clone();
     let telling = &heard[before..];
     let character = persona::find(&world.assistant.persona).character.split("\n\n").last().expect("a paragraph");
+    assert!(telling.contains(character), "{name}: its character, in its frame");
     let asked = telling.find("You're messaging the person").unwrap_or_else(|| panic!("{name}: the telling"));
     for wanted in [SHARED.lines().next().expect("a line"), "one or two sentences per item", "Expressive: your voice"] {
         assert!(telling.contains(wanted), "{name}: {wanted}");
     }
     let came = telling[asked..].find("What came is below").map(|at| at + asked);
-    let voice = telling[asked..].find(character).map(|at| at + asked);
-    assert!(voice.is_some() && voice < came, "{name}: its character comes right before what came");
+    let voice = telling[asked..].find("in the voice of <persona>").map(|at| at + asked);
+    assert!(voice.is_some() && voice < came, "{name}: its voice is asked for right before what came");
     assert!(telling.contains("Tell it the way you'd tell it in chat"), "{name}: as in chat");
+    let (prose, lines) =
+        (telling[asked..].find("Write your message to the person first"), telling[asked..].find("From: each"));
+    assert!(prose.is_some() && prose < lines, "{name}: the message comes before Akyba's lines");
+    for block in ["<persona>", "<voice_scope>", "<voice_examples>"] {
+        assert!(telling.contains(block), "{name}: {block}");
+    }
+    assert_eq!(telling.contains("\"verbosity\":\"medium\""), agent == Agent::Codex, "{name}: verbosity");
     for report in ["short list", "nothing for you", "Markdown only", "in one message"] {
         assert!(!telling[asked..].contains(report), "{name}: no rule of a report's: {report}");
     }
