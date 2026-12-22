@@ -480,6 +480,12 @@ pub fn write_as(id: &str, chosen: Length, done: impl FnOnce(Result<(), String>, 
     changing(move |service| service.set_length(&id, &chosen, now()), done, cx);
 }
 
+/// Turns an assistant's sounds on or off, or has them follow Settings (`None`).
+pub fn sound(id: &str, on: Option<bool>, cx: &mut App) {
+    let id = id.to_owned();
+    changing(move |service| service.set_sounds(&id, on), |_, _| {}, cx);
+}
+
 /// Has an assistant ask once a week what to remember, or not.
 pub fn ask_weekly(id: &str, on: bool, cx: &mut App) {
     let id = id.to_owned();

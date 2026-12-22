@@ -198,6 +198,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   may do, what it writes for others, or Akyba's own lines. The built-in texts were rewritten in this version; an
   assistant's own words for how it talks stay as they were. Length, under it, is how long it writes to you: Normal, Short (one or two sentences for each thing),
   Shortest (only what you can act on, a line for each thing), or My own, in your words under How long it writes.
+  Sounds, under Length, are its character's own: a click, being picked up and set down, something done, news,
+  something waiting for you, a digest. As in Settings follows Assistant sounds there; On and Off are for this one.
+  Its notifications carry its sound, and so do its pushes to the iPhone, sealed with the rest.
   It holds for its answers, what its jobs tell you, digests and the weekly question, and never drops who, what's
   asked of you, when, links or drafts. A change of it is a version too.
   What a job's look found is told in a run of its own each time, not in the conversation: it hears what it

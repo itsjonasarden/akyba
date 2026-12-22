@@ -755,6 +755,15 @@ impl Service {
         self.change_settings(id, |assistant| assistant.on = on)
     }
 
+    /// Turns an assistant's sounds on or off, or (`None`) has them follow the setting for every
+    /// assistant.
+    ///
+    /// # Errors
+    /// When there's no such assistant or it can't be written, in words.
+    pub fn set_sounds(&self, id: &str, on: Option<bool>) -> Result<(), String> {
+        self.change_settings(id, |assistant| assistant.notify.sounds = on)
+    }
+
     /// Changes who an assistant is and what runs it, and nothing it does: its jobs may have changed
     /// since these were read.
     ///

@@ -24,6 +24,14 @@ Under **Notifications**, for while Akyba is in the background:
 | When an agent needs you       | On      | A failed turn too     |
 | When it's your turn           | On      |                       |
 | Sound when an agent needs you | None    | One of macOS's sounds |
+| Assistant sounds              | On      | Each assistant's own  |
+
+Assistant sounds are each assistant's character's: when you pet it (a click), pick it up and set it
+down, when something it ran is done, when it tells you something, when something waits for you, and
+when a digest is ready. While Akyba is in front they play in the app; behind it they come with the
+notification, so Focus and Do Not Disturb silence them as they do any notification. None play in an
+assistant's quiet hours, except for what you do to it yourself, and none for small things (a
+reaction, a thanks). An assistant's own Settings has Sounds: As in Settings, On or Off.
 
 ## Permissions
 

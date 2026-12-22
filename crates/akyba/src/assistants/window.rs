@@ -929,6 +929,7 @@ impl AssistantsView {
             .child(chrome::heading("Its character", None).px_0())
             .children(self.render_personality(cx))
             .children(self.render_length(cx))
+            .children(assistant.as_ref().map(Self::render_sounds))
             .child(chrome::heading("What runs it", None).px_0())
             .child(slab("Agent", None, self.render_agents(cx), false))
             .children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)))
@@ -1138,6 +1139,25 @@ impl AssistantsView {
                 false,
             ),
         ]
+    }
+
+    /// Its own sounds: as Settings has them for every assistant, or on or off for this one.
+    fn render_sounds(assistant: &Assistant) -> AnyElement {
+        const CHOICES: [Option<bool>; 3] = [None, Some(true), Some(false)];
+        let values = [chrome::Choice::new("As in Settings"), chrome::Choice::new("On"), chrome::Choice::new("Off")];
+        let chosen = CHOICES.iter().position(|choice| *choice == assistant.notify.sounds).unwrap_or(0);
+        let id = assistant.id.clone();
+        let choice = chrome::choice("assistant-sounds", &values, chosen, None, move |index, _, cx| {
+            super::sound(&id, CHOICES[index], cx);
+        });
+        let everyone = crate::settings::load().assistant_sounds;
+        let detail = match assistant.notify.sounds {
+            None if everyone => "On, as for every assistant. Quiet in its quiet hours.",
+            None => "Off, as for every assistant.",
+            Some(true) => "Its own, when you pet it and when it tells you something. Quiet in its quiet hours.",
+            Some(false) => "None for this one.",
+        };
+        slab("Sounds", Some(detail.to_owned()), choice, false)
     }
 
     fn render_weekly(&self, id: String, cx: &mut Context<Self>) -> AnyElement {

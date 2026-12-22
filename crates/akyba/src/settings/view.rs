@@ -676,6 +676,15 @@ impl SettingsView {
                     )),
             )
             .under("Notifications"),
+            Row::new(
+                Section::General,
+                "Assistant sounds",
+                "Each assistant's own, quiet in its quiet hours.",
+                self.switch("assistant-sounds", settings.assistant_sounds, |settings, on| {
+                    settings.assistant_sounds = on;
+                }),
+            )
+            .under("Notifications"),
         ]
     }
 
