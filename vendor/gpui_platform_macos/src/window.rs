@@ -2529,7 +2529,7 @@ impl PlatformWindow for MacWindow {
     // event that called this is handled: AppKit tracks the drag itself (and moves the window
     // between displays), which it can't do from inside GPUI's handling of that event, nor from a
     // move GPUI made up. A press already let go is a click, and isn't dragged.
-    fn drag_from_press(&self) {
+    fn drag_from_press(&self, done: Box<dyn FnOnce()>) {
         let this = self.0.lock();
         let window = this.native_window;
         let closed = this.closed.clone();
@@ -2539,13 +2539,17 @@ impl PlatformWindow for MacWindow {
         let state = Rc::downgrade(&self.0);
         this.foreground_executor
             .spawn(async move {
-                if_window_not_closed(closed, || unsafe {
+                if_window_not_closed(closed, move || unsafe {
                     let buttons: NSUInteger = msg_send![class!(NSEvent), pressedMouseButtons];
                     if buttons & 1 == 0 {
+                        // Let go before the drag could start: over already.
+                        done();
                         return;
                     }
                     let event: *mut AnyObject = Retained::as_ptr(&pressed).cast_mut().cast();
+                    // Runs the window server's own loop, and returns when the button comes up.
                     let _: () = msg_send![window, performWindowDragWithEvent: event];
+                    done();
                     // The drag took the button's release: GPUI's made-up drags stop here.
                     if let Some(state) = state.upgrade() {
                         state.lock().synthetic_drag_counter += 1;

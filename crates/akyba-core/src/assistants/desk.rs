@@ -7,6 +7,28 @@
 
 use super::places::Rect;
 
+/// What a press on the assistant comes to once the window server's drag returns, the button up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Release {
+    /// Its window was dragged: it's set down where it is now.
+    SetDown,
+    /// It was let go where it was pressed: a click.
+    Click,
+    /// It was picked up and brought back to where it was: it only stops looking carried.
+    Lands,
+}
+
+/// What a press comes to: `lifted` when it was seen carried while held, `moved` when its window is
+/// somewhere else now. Only a drag the window server did sets it down somewhere new.
+#[must_use]
+pub fn release(lifted: bool, moved: bool) -> Release {
+    match (lifted, moved) {
+        (_, true) => Release::SetDown,
+        (true, false) => Release::Lands,
+        (false, false) => Release::Click,
+    }
+}
+
 /// Where it stands, and what it shows, in a window that holds them both.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
@@ -74,6 +96,24 @@ pub fn lay_out(at: [f32; 2], side: f32, card: Option<[f32; 2]>, visible: Rect, g
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_drag_sets_it_down_and_a_lift_brought_back_only_lands() {
+        assert_eq!(release(true, true), Release::SetDown);
+        assert_eq!(release(false, true), Release::SetDown, "moved before it was seen lifted");
+        assert_eq!(release(false, false), Release::Click);
+        assert_eq!(release(true, false), Release::Lands, "no click, nothing opens");
+    }
+
+    #[test]
+    fn set_down_where_its_window_is_whole_it_stays_exactly_there() {
+        let visible = Rect { left: 0., top: 25., width: 1512., height: 900. };
+        let other = Rect { left: 1512., top: -200., width: 2560., height: 1415. };
+        for (display, at) in [(visible, [300.5, 400.]), (visible, [0., 25.]), (other, [3000., 1000.])] {
+            let kept = kept(at, display);
+            assert_eq!(spot(Some(kept), display, 112., 0.), at, "{at:?} on {display:?}");
+        }
+    }
 
     const SIDE: f32 = 100.;
     const GAP: f32 = 4.;

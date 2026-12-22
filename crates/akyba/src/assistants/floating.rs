@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use akyba_core::agents::state::AgentState;
-use akyba_core::assistants::desk;
+use akyba_core::assistants::desk::{self, Release};
 use akyba_core::assistants::on_screen::{self as rules, Stack, Stage};
 use akyba_core::assistants::places::Rect;
 use akyba_core::assistants::service::Row;
@@ -387,6 +387,7 @@ pub struct Floating {
     beside: HashMap<Part, Beside>,
     press: Option<Press>,
     press_watch: Option<Task<()>>,
+    drag_watch: Option<Task<()>>,
     /// While its menu's window is open: clicks anywhere else close it.
     outside: Option<(Outside, Task<()>)>,
     /// The carrying picture showing, and since when.
@@ -434,6 +435,7 @@ impl Floating {
             beside: HashMap::new(),
             press: None,
             press_watch: None,
+            drag_watch: None,
             outside: None,
             carrying: None,
             carried_task: None,
@@ -502,17 +504,33 @@ impl Floating {
     }
 
     /// A press on the assistant: the window server drags its window from it, smoothly and across
-    /// displays, its card's window with it; let go where it was, it's a click. The drag takes the
-    /// button's release, so the press is asked about until it's over.
+    /// displays, its card's window with it; let go where it was, it's a click. The drag's own loop
+    /// takes the button's release and returns then, which is the drop. Only that, or the release
+    /// reaching its window, ends the press; nothing else moves the window.
     fn pressed(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.prevent_default();
         cx.stop_propagation();
-        if self.press.is_some() {
-            return;
+        if self.press.take().is_some() {
+            // The last press's end was never heard: a new one means it was let go.
+            debug("a press that never ended is dropped");
+            self.lands(window, cx);
         }
         self.press = Some(Press { origin: window.origin_on_desktop(), lifted: false });
         debug("pressed");
-        window.drag_from_press();
+        let returned = window.drag_from_press();
+        self.drag_watch = Some(cx.spawn_in(window, async move |this, cx| {
+            // Cancelled when no drag could start: then the release reaches its window.
+            if returned.await.is_err() {
+                return;
+            }
+            // Its window may be busy a moment: asked again while the press is there.
+            while this.update_in(cx, |this, window, cx| this.let_go("the drag returned", window, cx)).is_err() {
+                if !this.read_with(cx, |this, _| this.press.is_some()).unwrap_or(false) {
+                    break;
+                }
+                cx.background_executor().timer(PRESS_POLL).await;
+            }
+        }));
         self.press_watch = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(PRESS_POLL).await;
@@ -525,7 +543,8 @@ impl Floating {
         cx.notify();
     }
 
-    /// True once the press is over.
+    /// Shows it carried once its window moves, and stops showing that once the button is up. It
+    /// only changes the picture: the press ends when the drag returns. True once that's done.
     fn follow_press(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(press) = &mut self.press else { return true };
         if !press.lifted && Self::moved_since(press.origin, window) {
@@ -536,20 +555,36 @@ impl Floating {
         if window.left_button_down() {
             return false;
         }
-        self.let_go(window, cx);
+        debug("the button is up");
+        self.lands(window, cx);
         true
     }
 
-    /// The press is over: set down where the window server dragged the window, or a click.
-    fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Stops it looking carried, if it does.
+    fn lands(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if matches!(self.carrying, Some((Picture::Pickup | Picture::Drag, _))) {
+            self.carry(Picture::Land, None, LAND, window, cx);
+        }
+    }
+
+    /// The press is over, as `seen`: set down where the window server dragged the window, a
+    /// click, or, picked up and brought back, only no longer carried.
+    fn let_go(&mut self, seen: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else { return };
-        if Self::moved_since(press.origin, window) {
-            let now = rect(window.bounds());
-            debug(format_args!("dragged to {:.0},{:.0}", now.left, now.top));
-            self.put_down(now, window, cx);
-        } else {
-            debug("clicked");
-            self.clicked(cx);
+        match desk::release(press.lifted, Self::moved_since(press.origin, window)) {
+            Release::SetDown => {
+                let now = rect(window.bounds());
+                debug(format_args!("dragged to {:.0},{:.0}; {seen}", now.left, now.top));
+                self.put_down(now, window, cx);
+            }
+            Release::Click => {
+                debug(format_args!("clicked; {seen}"));
+                self.clicked(cx);
+            }
+            Release::Lands => {
+                debug(format_args!("brought back; {seen}"));
+                self.lands(window, cx);
+            }
         }
         cx.notify();
     }
@@ -567,7 +602,9 @@ impl Floating {
             let spot = desk::kept(self.at, visible);
             super::on_screen::change(&self.id, |kept| kept.on_mac.put_down(&key, spot), cx);
         }
-        self.carry(Picture::Land, None, LAND, window, cx);
+        if !matches!(self.carrying, Some((Picture::Land, _))) {
+            self.carry(Picture::Land, None, LAND, window, cx);
+        }
         cx.defer(sync);
     }
 
@@ -851,7 +888,10 @@ impl Floating {
                 }
             })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::pressed))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.let_go(window, cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.let_go("the release reached it", window, cx)),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
