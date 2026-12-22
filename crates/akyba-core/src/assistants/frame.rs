@@ -357,15 +357,16 @@ pub fn tell_prompt(what: &str, why: &str, voice: &str, items: &[Item], told: &[S
          of its server first, in a few calls at most. Keep to the person's words: every message they ask for, and \
          when they set a condition, only what meets it. When an item comes with how it was at the last look, only \
          what's new since counts.\n\n\
-         Start with these lines for Akyba, the words before the colon as they are:\n\
-         From: each conversation you tell of, in a few words and in the order you tell them, such as DM with \
+         Write your message to the person first: that's your whole answer to them. When a reply is obvious, draft \
+         it with akyba__draft and say Draft below. Never say that something needs nothing from the person, there or \
+         anywhere. Never paste what a tool gave, and never name a job, an id or how Akyba works.\n\n\
+         After the message, on lines of their own, add these for Akyba, the words before the colon as they are. The \
+         person doesn't read them as you write them:\n\
+         Also: small things, such as reactions or thanks, in a few words; leave it out when there are none\n\
+         From: each conversation you told of, in a few words and in the order you told them, such as DM with \
          Sam, #launch\n\
          Link: its name | the permalink the tools gave; a line for each conversation, none without one\n\
-         Needs you: yes when something waits for the person, else no\n\
-         Then your message to the person. When a reply is obvious, draft it with akyba__draft and say Draft below. \
-         Small things, such as reactions or thanks, may go in one last line that starts with Also:. Never say that \
-         something needs nothing from the person, there or anywhere. Never paste what a tool gave, and never name a \
-         job, an id or how Akyba works.\n\n{}",
+         Needs you: yes when something waits for the person, else no\n\n{}",
         nothing_to_say(),
         items = wrapped.join("\n\n"),
     )

@@ -161,37 +161,51 @@ fn link(words: &str) -> Option<Link> {
     web.then(|| Link { name: name.to_owned(), url: url.to_owned() })
 }
 
-/// Reads a telling: its first lines for Akyba (`From:`, `Link:`, `Needs you:`), the message, and a
-/// last `Also:` line.
+/// Takes in one of the lines for Akyba, or says it's none.
+fn for_akyba(line: &str, telling: &mut Telling, links: &mut Vec<Link>) -> bool {
+    if let Some(from) = after(line, "From:") {
+        from.clone_into(&mut telling.from);
+    } else if let Some(words) = after(line, "Link:") {
+        links.extend(link(words));
+    } else if let Some(answer) = after(line, "Needs you:") {
+        telling.needs_you = answer.to_ascii_lowercase().starts_with('y');
+    } else if let Some(also) = after(line, "Also:") {
+        also.clone_into(&mut telling.also);
+    } else {
+        return false;
+    }
+    true
+}
+
+/// Reads a telling: the message, then its lines for Akyba (`Also:`, `From:`, `Link:`, `Needs you:`), in
+/// any order. Lines before the message are read too, as a telling wrote them before its prose came first.
 #[must_use]
 pub fn read(words: &str) -> Telling {
     let mut telling = Telling::default();
     let mut lines: Vec<&str> = words.trim().lines().collect();
+    let mut found = Vec::new();
     let mut start = 0;
     while let Some(line) = lines.get(start) {
-        if line.trim().is_empty() {
-            start += 1;
-        } else if let Some(from) = after(line, "From:") {
-            from.clone_into(&mut telling.from);
-            start += 1;
-        } else if let Some(words) = after(line, "Link:") {
-            telling.links.extend(link(words));
-            start += 1;
-        } else if let Some(answer) = after(line, "Needs you:") {
-            telling.needs_you = answer.to_ascii_lowercase().starts_with('y');
+        let akybas = !line.trim_start().starts_with("Also:") && for_akyba(line, &mut telling, &mut found);
+        if line.trim().is_empty() || akybas {
             start += 1;
         } else {
             break;
         }
     }
     lines.drain(..start);
-    while lines.last().is_some_and(|line| line.trim().is_empty()) {
-        lines.pop();
+    // From the end: written last, they come in backwards.
+    let mut last = Vec::new();
+    while let Some(line) = lines.last() {
+        if line.trim().is_empty() || for_akyba(line, &mut telling, &mut last) {
+            lines.pop();
+        } else {
+            break;
+        }
     }
-    if let Some(also) = lines.last().and_then(|line| after(line, "Also:")) {
-        also.clone_into(&mut telling.also);
-        lines.pop();
-    }
+    last.reverse();
+    found.extend(last);
+    telling.links = found;
     lines.join("\n").trim().clone_into(&mut telling.text);
     telling
 }
@@ -253,6 +267,28 @@ mod tests {
         let small = read("From: #launch\nAlso: reactions from Kim and Lee.");
         assert!(small.only_small() && small.text.is_empty());
         assert!(!read("Also: in the middle\nthen more").only_small(), "only a last line is the small things");
+    }
+
+    #[test]
+    fn a_telling_written_prose_first_has_its_lines_for_akyba_after_it() {
+        let words = "Sam wants to know if the deploy can move to 4.\n\nAna needs ABC-123 reviewed today. Draft below.\n\n\
+                     Also: a thanks from Lee.\nFrom: DM with Sam, DM with Ana\n\
+                     Link: DM with Sam | https://acme.example.com/d/1\nLink: DM with Ana | https://acme.example.com/d/2\n\
+                     Needs you: yes";
+        let telling = read(words);
+        assert_eq!(
+            telling.text,
+            "Sam wants to know if the deploy can move to 4.\n\nAna needs ABC-123 reviewed today. Draft below."
+        );
+        assert_eq!(
+            (telling.from.as_str(), telling.needs_you, telling.also.as_str()),
+            ("DM with Sam, DM with Ana", true, "a thanks from Lee.")
+        );
+        let names: Vec<&str> = telling.links.iter().map(|link| link.name.as_str()).collect();
+        assert_eq!(names, ["DM with Sam", "DM with Ana"], "in the order they were written");
+        // Written the old way, its lines first, it reads the same.
+        let before = read("From: #launch\nNeeds you: no\n\nLee says the banner is live.");
+        assert_eq!((before.from.as_str(), before.text.as_str()), ("#launch", "Lee says the banner is live."));
     }
 
     #[test]
