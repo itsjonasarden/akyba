@@ -5,7 +5,7 @@ import SwiftUI
 /// it's set up.
 struct AssistantScreen: View {
     /// A page of it, over the conversation.
-    enum Page: String { case learned, settings }
+    enum Page: String { case learned, settings, versions }
 
     @Environment(\.theme) private var theme
     @Environment(Menus.self) private var menus
@@ -65,6 +65,7 @@ struct AssistantScreen: View {
                 switch page {
                 case .learned: LearnedScreen(session: session, id: id)
                 case .settings: AssistantSettingsScreen(session: session, id: id)
+                case .versions: VersionsScreen(session: session, id: id)
                 }
             }
             .opensWhatsAsked(of: session, routes)

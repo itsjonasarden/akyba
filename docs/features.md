@@ -612,9 +612,19 @@ conversation, as the Mac's window has it: its digests, what couldn't wait, the r
 reminders it set with Undo, and the replies and calls it holds for your yes, answered there (Send, Edit first
 or Drop; Allow or Deny). A call says what it does ("Update issue on Tracker?") and lists everything it would
 send by name, whole; the tool's exact name under it opens the call as it's sent, and a character that can't be
-seen is written out. You write to it below, and its ⋯ has what it learned (on or off, reworded, deleted), its settings and connections to read,
-and Pause or Resume. The assistants stay the Mac's: making one, its settings, servers and sign-ins, and what its
-runs used are there. News that can't wait, a digest and a reply or call held for you reach a phone that's away as
+seen is written out. What a job found comes as the assistant's own message under a quiet line of where it came
+from ("Chat · DM with Sam"), with "Needs your answer" in orange only when something waits, Open in for each
+conversation, the small things in an Also line and any draft after it. A job or a personality level set in the
+chat shows with Undo, a server a job needs asks to be switched on, and the weekly "I noticed" card is answered
+line by line (Remember or Do it, No, or all at once). While it works, the last line says at what, with Stop; with
+nothing said yet, a tap on one of its examples puts it in the message box. You write to it below, and its ⋯ has
+what it learned (on or off, reworded, deleted), its settings and Pause or Resume. Its settings list what it does on
+its own, each job in its words with when; a tap unfolds its last runs, Try it now, Runs by itself and Stop this
+job. Versions shows what it was told before, marked as a diff, with Restore. Personality (Subtle, Balanced,
+Expressive or My own) and Length (Normal, Short, Shortest or My own, your words kept with Save) are chosen there
+too, with whether it asks once a week what to remember; its models and connections are there to read. What a job
+does or when it comes changes in words, in the conversation. Making one, the rest of its settings, servers and
+sign-ins, and what its runs used are the Mac's. News that can't wait, a digest and a reply or call held for you reach a phone that's away as
 a notification that opens the conversation, with its own switch (Settings → Notifications: News from
 assistants), once the phone knows a Mac that has some. A Mac on an older Akyba shows none of it.
 Removing a phone (Settings → Devices) asks first, as the phone does when it removes a Mac. The app's
