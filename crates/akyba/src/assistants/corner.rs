@@ -613,6 +613,9 @@ impl Corner {
         if read {
             super::read(id, cx);
         }
+        if self.menu.as_ref().is_some_and(|menu| menu.id == id && menu.from_chat) {
+            self.menu = None;
+        }
         Self::put_away(id, cx);
     }
 
@@ -832,7 +835,7 @@ impl Corner {
 
     /// The bubbles, each clear of the others, of the assistants, the chats, the message boxes and the
     /// pane you type in.
-    fn render_bubbles(&mut self, chats: &[(String, Rect)], window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_bubbles(&mut self, chats: &[(String, Rect)], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut taken: Vec<Rect> = self.standing.iter().map(|one| Rect::at(one.at, [STANDS, STANDS])).collect();
         taken.extend(chats.iter().map(|(_, at)| *at));
         let (most, wide) = (self.room[1] / 2., self.chat_width(cx));
@@ -859,7 +862,7 @@ impl Corner {
         for ((one, words, _), at) in speaking.into_iter().zip(&placed) {
             // One with no place shows once another is put away.
             let (Some(at), Some(card)) = (*at, self.cards.get(&one.row.id)) else { continue };
-            bubbles.push(Self::render_bubble(&one.row, words, card, at, window, cx));
+            bubbles.push(self.render_bubble(&one.row, words, card, at, cx));
         }
         self.placed = Placed { speaks: all, taken, at: placed };
         bubbles
@@ -898,7 +901,7 @@ impl Render for Corner {
         for (index, one) in self.standing.iter().enumerate() {
             root = root.child(self.render_standing(index, one, cx));
         }
-        root = root.children(self.render_bubbles(&chats, window, cx));
+        root = root.children(self.render_bubbles(&chats, cx));
         let mut order: Vec<&OpenChat> = self.chats.iter().collect();
         order.sort_by_key(|chat| chat.front);
         for (layer, chat) in order.into_iter().enumerate() {

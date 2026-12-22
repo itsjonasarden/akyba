@@ -8,7 +8,7 @@ use akyba_core::assistants::places::Rect;
 use akyba_core::assistants::service::Row;
 use akyba_design::{color, icon, radius, size, space, text};
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    Anchor, AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point,
     prelude::FluentBuilder as _, px,
 };
@@ -68,33 +68,23 @@ impl Corner {
     /// also when others' cards keep it from standing right by it. It never takes the keyboard: only a
     /// click into its message box does. The ✕ puts it away, except a yes, which stays until answered.
     pub(super) fn render_bubble(
+        &self,
         row: &Row,
         words: &Words,
         card: &ReplyCard,
         at: Rect,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (away, points) = (row.id.clone(), row.id.clone());
+        // A yes waits until it's answered: it has no ✕.
         let dismiss = (words.kind != Kind::Held).then(|| {
-            chrome::corner_button(("assistant-bubble-away", words.message), "x", false)
-                .tooltip(chrome::tip("Dismiss"))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.close_card(&away, true, window, cx);
-                }))
+            let dismiss = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.close_card(&away, true, window, cx);
+            });
+            ("Dismiss", dismiss)
         });
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .h(px(size::BAR))
-            .pl(len(space::SPACE_3))
-            .pr(len(space::SPACE_1))
-            .child(super::window::portrait(&row.persona, super::window::LINE_PORTRAIT, window, cx))
-            .child(name(row))
-            .children(dismiss);
+        let header = self.render_header(row, at, dismiss, cx);
         chrome::floating(div())
             .id(gpui_kit::ElementId::Name(format!("assistant-bubble-{}", row.id).into()))
             .absolute()
@@ -123,6 +113,38 @@ impl Corner {
             )
             .child(Self::render_edge(("assistant-bubble-edge", words.message), at, cx))
             .into_any_element()
+    }
+
+    /// The header a chat and a reply card share: the assistant's name and state, its ⋯, and its ✕
+    /// (`close`, with what it does) unless what it shows waits for a yes.
+    fn render_header(
+        &self,
+        row: &Row,
+        at: Rect,
+        close: Option<(&'static str, impl Fn(&ClickEvent, &mut Window, &mut App) + 'static)>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let opens = row.id.clone();
+        let menu_open = self.menu.as_ref().is_some_and(|menu| menu.id == row.id && menu.from_chat);
+        let hangs = point(px(at.right() - space::SPACE_1), px(at.top + size::BAR));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(size::BAR))
+            // The name on the messages' left edge.
+            .pl(len(space::SPACE_3))
+            .pr(len(space::SPACE_1))
+            .child(name(row))
+            .child(
+                chrome::icon_button("assistant-chat-menu", "ellipsis", true)
+                    .when(menu_open, |button| button.bg(theme::fill_pressed()))
+                    .tooltip(chrome::tip("Assistants, and when it's on screen"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(&opens, hangs, true, cx))),
+            )
+            .children(close.map(|(what, close)| {
+                chrome::corner_button("assistant-chat-close", "x", false).tooltip(chrome::tip(what)).on_click(close)
+            }))
     }
 
     /// A card's left edge, which a drag makes it wider or narrower by, for every chat and card.
@@ -156,29 +178,9 @@ impl Corner {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = row.id.clone();
-        let (front, closes, escapes, opens) = (id.clone(), id.clone(), id.clone(), id.clone());
-        let menu_open = self.menu.as_ref().is_some_and(|menu| menu.id == id && menu.from_chat);
-        let hangs = point(px(at.right() - space::SPACE_1), px(at.top + size::BAR));
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(size::BAR))
-            // The name on the messages' left edge.
-            .pl(len(space::SPACE_3))
-            .pr(len(space::SPACE_1))
-            .child(name(row))
-            .child(
-                chrome::icon_button("assistant-chat-menu", "ellipsis", true)
-                    .when(menu_open, |button| button.bg(theme::fill_pressed()))
-                    .tooltip(chrome::tip("Assistants, and when it's on screen"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(&opens, hangs, true, cx))),
-            )
-            .child(
-                chrome::corner_button("assistant-chat-close", "x", false)
-                    .tooltip(chrome::tip("Close"))
-                    .on_click(cx.listener(move |this, _, window, cx| this.close_chat(&closes, window, cx))),
-            );
+        let (front, closes, escapes) = (id.clone(), id.clone(), id.clone());
+        let close = cx.listener(move |this, _: &ClickEvent, window, cx| this.close_chat(&closes, window, cx));
+        let header = self.render_header(row, at, Some(("Close", close)), cx);
         let conversation = chat.conversation.clone();
         let card = chrome::floating(div())
             .id(gpui_kit::ElementId::Name(format!("assistant-chat-{id}").into()))
