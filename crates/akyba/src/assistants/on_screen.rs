@@ -2,7 +2,7 @@
 //! (`assistants-on-screen.json`), and shared by every window. What each choice means is
 //! `akyba_core::assistants::on_screen`; the window's corner draws them ([`super::corner`]).
 
-use akyba_core::assistants::on_screen::{Kept, OnScreen, When};
+use akyba_core::assistants::on_screen::{Kept, OnScreen, Stage, When};
 use akyba_design::{icon, space, text};
 use gpui_kit::{
     AnyElement, App, Global, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
@@ -95,6 +95,16 @@ pub fn choice(id: &str, cx: &App) -> AnyElement {
     })
 }
 
+/// Where an assistant stands, in Akyba's windows or on the Mac over every app, as a dropdown.
+pub fn stage_choice(id: &str, cx: &App) -> AnyElement {
+    let values = Stage::ALL.map(|stage| chrome::Choice::new(stage.words()));
+    let current = Stage::ALL.iter().position(|stage| *stage == of(id, cx).stage).unwrap_or(0);
+    let picked = id.to_owned();
+    chrome::choice(format!("assistant-stage-{id}"), &values, current, None, move |index, _, cx| {
+        change(&picked, |kept| kept.stage = Stage::ALL[index], cx);
+    })
+}
+
 /// Every assistant with its choice, a page of the Assistants window.
 pub fn page(window: &Window, cx: &mut App) -> AnyElement {
     let rows = super::shown(cx).0.to_vec();
@@ -115,6 +125,7 @@ pub fn page(window: &Window, cx: &mut App) -> AnyElement {
                         .font_weight(theme::name_weight())
                         .child(row.name.clone()),
                 )
+                .child(stage_choice(&row.id, cx))
                 .child(choice(&row.id, cx)),
         );
     }

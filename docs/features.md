@@ -253,7 +253,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   outside its hours. On screen, in an assistant's Settings, says when: Always, When it has something, or
   Never; On screen under the Assistants window's list has them all, and an assistant's menu its own. The one that stood in the corner
   before there was a choice stays, always; the others come when they have something.
-  What one has for you shows by itself in a reply card under its portrait, whole, its Markdown drawn as in
+  What one has for you shows by itself in a reply card beside it, with the chat's header (its name, ⋯ and ✕), whole, its Markdown drawn as in
   the chat (a long one grows to half the window and scrolls inside): a digest, news that couldn't wait, a
   reminder, an answer, a reply or call held for your yes with its buttons. Under it, Write to …: it never
   takes the keyboard by itself, only a click into it does; Return sends, and the card becomes the chat.
@@ -273,11 +273,19 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   left edge to make them all wider or narrower; the width is kept): the conversation, with every card's buttons, and the message box
   (Return sends, Shift-Return starts a new line, Escape closes it; what you typed is kept). Panes stay
   usable beside it, and several can be open, the one clicked in front. Its ⋯, or a right click on the
-  assistant, opens it in Assistants or its settings, and says when it's on screen.
+  assistant, opens it in Assistants or its settings, and says when and where it's on screen.
   Drag one anywhere in the window and it stays there from then on, its chat with it, beside any other
   it's dropped on, and on the status bar when it's set down close to it; Back to the corner, in its menu,
   undoes that. In a small window they stand in more rows, a chat gets shorter, and with no room for
   all, those that need you stand first. With Reduce motion on in macOS they stand still.
+- **Assistants on your Mac**: Where, beside When on the On screen page, in an assistant's Settings and in its
+  menu, puts it In Akyba or On my Mac. On the Mac it stands over every app, on every Space, under the menu
+  bar and not over an app in full screen, and does there what it does in the window: its reply card, its
+  chat on a click, its menu on a right click. Clicks go through everywhere but the assistant and what it
+  shows, and nothing there brings Akyba forward or takes the keyboard until you click into its message
+  box. Drag it anywhere, on any display: it stays where you put it down on each display. With every
+  window of Akyba's closed it goes on working, Akyba leaves the Dock and keeps its menu bar item, which
+  opens a window again; Quit ends all of it.
 - **Several repositories**: with more than one in the window, New agent's repository chip (in its
   field, beside the group) picks the one the work starts in. A pane in a worktree lists the same
   work's worktrees in the window's other repositories in its ⋯.

@@ -908,6 +908,17 @@ impl AssistantsView {
                     false,
                 )
             }))
+            .children(assistant.as_ref().map(|assistant| {
+                slab(
+                    "Where",
+                    Some(
+                        "In Akyba's windows, or on your Mac over every app, also with no window of Akyba's open."
+                            .to_owned(),
+                    ),
+                    super::on_screen::stage_choice(&assistant.id, cx),
+                    false,
+                )
+            }))
             .child(self.render_box(
                 Words::Does,
                 "What it does",
