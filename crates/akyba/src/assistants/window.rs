@@ -1232,7 +1232,7 @@ impl AssistantsView {
         }
         let ids: Vec<Option<String>> =
             std::iter::once(None).chain(known.iter().map(|model| Some(model.id.clone()))).collect();
-        let first = if which == Models::News { "Same as sorting" } else { "Agent's default" };
+        let first = if which == Models::News { "Like sorting" } else { "Agent's default" };
         let values: Vec<chrome::Choice> = std::iter::once(chrome::Choice::new(first))
             .chain(known.into_iter().map(|model| {
                 let choice = chrome::Choice::new(model.name);
