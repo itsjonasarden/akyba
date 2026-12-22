@@ -45,7 +45,7 @@ It isn't an IDE; it's where the agents live.
 - **Automations.** Agents on a schedule: every weekday morning, every few hours.
 - **Assistants.** Say in your own words what to watch and when: your mail, chat, tracker or
   calendar, through the servers your agent already has. They tell you what came in their own words,
-  with a reply ready for your yes, in Akyba or over every app on your Mac.
+  with a reply ready for your yes, in Akyba or over every app on your Mac, each with its own sounds.
 - **From your iPhone.** See every agent, allow a command or answer in one tap, wherever you are.
 
 [Everything Akyba does →](https://akyba.dev/docs/getting-started)

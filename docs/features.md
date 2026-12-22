@@ -32,9 +32,9 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
 - **Hints**, once each: the first time an agent waits for you, and the first time your pull requests
   show. Got it puts one away for good; Settings → General turns them off.
 
-| ![Setup: the agents on this Mac, each ready or one click from it](images/setup.png) | ![The tour: an agent's pane lit, with what its square means](images/tour.png) |
-| :---------------------------------------------------------------------------------: | :---------------------------------------------------------------------------: |
-|                                      **Setup**                                      |                                 **The tour**                                  |
+| ![Setup: Yin says one ready agent is enough, over the agents on this Mac, each ready or one click from it](images/setup.png) | ![The tour: an agent's pane lit, and Yin saying what its square means](images/tour.png) |
+| :--------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
+|                                                          **Setup**                                                           |                                      **The tour**                                       |
 
 ## Agents
 
