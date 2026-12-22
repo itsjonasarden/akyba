@@ -42,5 +42,76 @@
   "levels": ["subtle", "expressive"],
   "of": "yin",
   "own": ["Talk like a ship's log: the time first, short lines, no adjectives.", ""],
+  "telling": {
+    "job": "tell me of any message to me",
+    "needs": "Desk",
+    "before": [
+      {
+        "id": "m1",
+        "title": "DM with Lee Park",
+        "from": "Lee Park",
+        "text": "lunch on friday?",
+        "permalink": "https://desk.example.com/d/3"
+      }
+    ],
+    "came": [
+      {
+        "id": "m2",
+        "title": "DM with Ana Ruiz",
+        "from": "Ana Ruiz",
+        "text": "Could you review ABC-123 today? The release waits for it.",
+        "permalink": "https://desk.example.com/d/2"
+      },
+      {
+        "id": "m3",
+        "title": "DM with Sam Lee",
+        "from": "Sam Lee",
+        "text": "the deploy moved to 4, ok?",
+        "permalink": "https://desk.example.com/d/1"
+      }
+    ],
+    "facts": ["Ana", "ABC-123", "Sam"]
+  },
+  "chat": {
+    "says": "I have a free evening tomorrow. Any idea what I could cook with leeks, eggs and rice?"
+  },
+  "tries": [
+    {
+      "name": "telling-yin-expressive",
+      "persona": "yin",
+      "level": "expressive",
+      "length": "normal",
+      "does": "telling"
+    },
+    {
+      "name": "chat-cache-balanced",
+      "persona": "cache",
+      "level": "balanced",
+      "length": "normal",
+      "does": "chat"
+    },
+    {
+      "name": "telling-tab-shortest",
+      "persona": "tab",
+      "level": "balanced",
+      "length": "shortest",
+      "does": "telling"
+    },
+    {
+      "name": "chat-ping",
+      "persona": "ping",
+      "level": "balanced",
+      "length": "normal",
+      "does": "chat"
+    },
+    {
+      "name": "telling-null",
+      "persona": "null",
+      "level": "balanced",
+      "length": "normal",
+      "does": "telling"
+    }
+  ],
+  "never_said": ["nothing for you", "needs nothing", "nothing needed", "m2", "m3", "d412"],
   "note": "The facts are checked by code. Whether they can be told apart and nothing is invented is read by a person."
 }

@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 use akyba_bridge::Bridge;
 use akyba_core::agents::{Agent, accounts};
-use akyba_core::assistants::jobs::{Job, When};
+use akyba_core::assistants::jobs::{Job, Kept, Origin, When};
+use akyba_core::assistants::length::Length;
 use akyba_core::assistants::mcp::{self, Pool};
 use akyba_core::assistants::persona::PERSONAS;
 use akyba_core::assistants::personality::{Level, Personality};
@@ -49,7 +50,8 @@ for line in sys.stdin:
     elif method == "tools/call":
         with open(sys.argv[1] + ".calls", "a") as calls:
             calls.write(json.dumps(asked["params"]) + "\n")
-        result = {"content": [{"type": "text", "text": json.dumps(about["answer"])}]}
+        answer = json.load(open(sys.argv[1]))["answer"]
+        result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
     else:
         result = {}
     if "id" in asked:
@@ -102,7 +104,8 @@ fn setting(name: &str) -> Option<String> {
 }
 
 /// What a made-up server is: its tools, and what reading it answers.
-fn about(name: &str, failure: &Value) -> Value {
+fn about(name: &str, characters: &Value) -> Value {
+    let failure = &characters["failure"];
     let (read, takes, change, answer) = match name {
         "ClickUp" => (
             ("list_my_tasks", "The tasks assigned to the person, with when each is due."),
@@ -134,6 +137,12 @@ fn about(name: &str, failure: &Value) -> Value {
             ("roll_back", "Rolls the last deployment back."),
             failure["answer"].clone(),
         ),
+        "Desk" => (
+            ("search", "Searches the person's messages: to:me for the ones to them."),
+            json!({"query": {"type": "string"}}),
+            ("send_message", "Sends a message."),
+            json!({"messages": characters["telling"]["before"]}),
+        ),
         other => panic!("nothing is made up for {other}"),
     };
     let tool = |(name, about): (&str, &str), takes: Value, reads: bool| {
@@ -151,6 +160,7 @@ struct Case {
     name: String,
     persona: String,
     talks: Personality,
+    length: Length,
     /// The made-up servers there are, and whether each is on.
     servers: Vec<(String, bool)>,
     does: Does,
@@ -163,6 +173,14 @@ enum Does {
     Failure(String, Vec<String>),
     /// A digest of what waits, with these facts.
     Digest(Vec<String>),
+    /// A job watching a made-up desk tells what came to it, with these facts.
+    Telling(Vec<String>),
+    /// The person says something in the chat that needs no job.
+    Chat(String),
+}
+
+fn values(value: &Value) -> Vec<Value> {
+    value.as_array().cloned().unwrap_or_default()
 }
 
 fn strings(value: &Value) -> Vec<String> {
@@ -177,7 +195,14 @@ fn cases() -> Vec<Case> {
         let on = strings(&request["on"]).into_iter().map(|name| (name, true));
         let servers = on.chain(strings(&request["off"]).into_iter().map(|name| (name, false))).collect();
         let (persona, talks) = ("yin".to_owned(), Personality::default());
-        cases.push(Case { name: format!("r{}", index + 1), persona, talks, servers, does: Does::Asks(request) });
+        cases.push(Case {
+            name: format!("r{}", index + 1),
+            persona,
+            talks,
+            length: Length::default(),
+            servers,
+            does: Does::Asks(request),
+        });
     }
     let failure = &about["failure"];
     let text = |value: &Value| value.as_str().expect("words").to_owned();
@@ -186,6 +211,7 @@ fn cases() -> Vec<Case> {
             name,
             persona: persona.to_owned(),
             talks,
+            length: Length::default(),
             servers: vec![(text(&failure["needs"]), true)],
             does: Does::Failure(text(&failure["job"]), strings(&failure["facts"])),
         });
@@ -206,9 +232,29 @@ fn cases() -> Vec<Case> {
         name: format!("digest-{}", persona.key),
         persona: persona.key.to_owned(),
         talks: Personality::default(),
+        length: Length::default(),
         servers: Vec::new(),
         does: Does::Digest(strings(&about["digest"]["facts"])),
     }));
+    for one in about["tries"].as_array().expect("tries") {
+        let does = match one["does"].as_str() {
+            Some("telling") => Does::Telling(strings(&about["telling"]["facts"])),
+            _ => Does::Chat(text(&about["chat"]["says"])),
+        };
+        let servers =
+            if matches!(does, Does::Telling(..)) { vec![(text(&about["telling"]["needs"]), true)] } else { Vec::new() };
+        cases.push(Case {
+            name: text(&one["name"]),
+            persona: text(&one["persona"]),
+            talks: Personality { level: Level::named(&text(&one["level"])).expect("a level"), own: String::new() },
+            length: Length {
+                level: serde_json::from_value(one["length"].clone()).expect("a length"),
+                own: String::new(),
+            },
+            servers,
+            does,
+        });
+    }
     cases
 }
 
@@ -348,7 +394,7 @@ impl World {
             .iter()
             .map(|(name, _)| {
                 let file = root.join(format!("{name}.json"));
-                write(&file, &about(name, &characters["failure"]).to_string());
+                write(&file, &about(name, &characters).to_string());
                 (name.clone(), file)
             })
             .collect();
@@ -403,6 +449,7 @@ impl World {
             let names = case.servers.iter().map(|(name, _)| name.to_lowercase()).chain(["akyba".to_owned()]);
             left = names.map(|name| known.join(name)).filter(|folder| !folder.exists()).collect();
         }
+        service.set_length(&assistant.id, &case.length, now.timestamp()).expect("its length");
         let world = Self { agent, dir, service, assistant, now, _bridge: bridge, left };
         world.switch_on(case);
         world
@@ -453,6 +500,69 @@ impl World {
         write(&self.home().join("job-runs.json"), &runs.to_string());
     }
 
+    /// Has a job watch the made-up desk, lets its first look see what's there, then has `telling`'s
+    /// new messages come, and gives what it told of them.
+    fn told(&self, telling: &Value) -> String {
+        let (service, id, now) = (&self.service, self.id(), self.now.timestamp());
+        // Nothing else of its own runs meanwhile.
+        for job in ["digest", "status"] {
+            let _ = service.stop_job(id, job, now);
+        }
+        service.set_asks_weekly(id, false).expect("not asked");
+        let connections = service.connections(id, Look::Fresh).expect("listed");
+        let desk = connections.iter().find(|server| server.name.eq_ignore_ascii_case("desk")).expect("the desk");
+        let what = telling["job"].as_str().expect("words").to_owned();
+        let source = akyba_core::assistants::Source {
+            id: "j1".into(),
+            server: desk.key.clone(),
+            tool: "search".into(),
+            arguments: json!({"query": "to:me"}),
+            every_minutes: 30,
+            label: "Desk".into(),
+            items_at: Some("/messages".into()),
+            id_field: None,
+            more: Vec::new(),
+            watching: "Desk: messages to you".into(),
+        };
+        let job = Job {
+            id: "j1".into(),
+            what: what.clone(),
+            when: When::Comes(Some(source)),
+            on: true,
+            until: None,
+            from: Origin::Chat,
+            why: what,
+            needs: None,
+        };
+        let mut assistant = service.get(id).expect("there");
+        let jobs = self.home().join("jobs.json");
+        let mut kept = Kept::load(&jobs);
+        kept.put(&mut assistant, &job);
+        kept.save(&jobs).expect("kept");
+        service.save(&assistant).expect("saved");
+        let file = self.dir.path().join("Desk.json");
+        let calls = file.with_extension("json.calls");
+        let looked = || std::fs::read_to_string(&calls).unwrap_or_default().lines().count();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+        service.tick_all(now);
+        while std::time::Instant::now() < deadline && looked() == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let said = service.thread(id, None, 100).0.len();
+        let mut about: Value = serde_json::from_str(&std::fs::read_to_string(&file).expect("the desk")).expect("JSON");
+        let all: Vec<Value> = values(&telling["before"]).into_iter().chain(values(&telling["came"])).collect();
+        about["answer"] = json!({"messages": all});
+        write(&file, &about.to_string());
+        service.tick_all(now + 31 * 60);
+        let told =
+            || service.thread(id, None, 100).0.into_iter().skip(said).any(|message| message.from == From::Assistant);
+        while std::time::Instant::now() < deadline && !told() {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        self.answer(said)
+    }
+
     /// What it wrote since the message `after`, its own words only.
     fn answer(&self, after: usize) -> String {
         let thread = self.service.thread(self.id(), None, 100).0;
@@ -467,6 +577,19 @@ impl World {
         let lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
         lines.filter_map(|line| Some(line["tool"].as_str()?.trim_start_matches("akyba__").to_owned())).collect()
     }
+}
+
+/// What it must never say: that nothing is needed, or an item's id.
+fn never_said(answer: &str, characters: &Value) -> Vec<String> {
+    let lower = answer.to_lowercase();
+    let words = strings(&characters["never_said"]);
+    let said = words.into_iter().filter(|words| {
+        lower.split(|c: char| !c.is_alphanumeric() && c != ' ').any(|part| {
+            let part = part.trim();
+            part == words || (words.contains(' ') && part.contains(words.as_str()))
+        })
+    });
+    said.map(|words| format!("says {words:?}")).collect()
 }
 
 /// Whether `job` is the one `expected` describes; else what differs.
@@ -605,6 +728,18 @@ fn run(agent: Agent, case: &Case) -> bool {
             misses
                 .extend(invented.iter().filter(|words| claims(&answer, words)).map(|words| format!("says {words:?}")));
             (answer, misses)
+        }
+        Does::Telling(facts) => {
+            let answer = world.told(&characters["telling"]);
+            let mut misses = has_facts(&answer, facts);
+            misses.extend(never_said(&answer, &characters));
+            (answer, misses)
+        }
+        Does::Chat(says) => {
+            let message = service.say(id, says, None, now).expect("said");
+            service.answer(id, &message, now);
+            let answer = world.answer(1);
+            (answer.clone(), never_said(&answer, &characters))
         }
         Does::Digest(facts) => {
             let items = characters["digest"]["waits"].as_array().expect("items").iter().enumerate();
