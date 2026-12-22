@@ -73,7 +73,8 @@
     "facts": ["Ana", "ABC-123", "Sam"]
   },
   "chat": {
-    "says": "I have a free evening tomorrow. Any idea what I could cook with leeks, eggs and rice?"
+    "says": "I have a free evening tomorrow. Any idea what I could cook with leeks, eggs and rice?",
+    "draft": "Sam asked me on Desk whether the deploy can move to 4. Draft him a short yes, it works for me."
   },
   "tries": [
     {
@@ -153,6 +154,13 @@
       "level": "balanced",
       "length": "normal",
       "does": "telling"
+    },
+    {
+      "name": "chat-yin-draft",
+      "persona": "yin",
+      "level": "balanced",
+      "length": "normal",
+      "does": "draft"
     }
   ],
   "never_said": ["nothing for you", "needs nothing", "nothing needed", "m2", "m3", "d412"],

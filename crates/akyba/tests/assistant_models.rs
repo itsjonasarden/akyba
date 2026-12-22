@@ -179,6 +179,8 @@ enum Does {
     Telling(Vec<String>),
     /// The person says something in the chat that needs no job.
     Chat(String),
+    /// The person asks in the chat for a reply to draft, with the made-up desk on: a tool is called.
+    Draft(String),
 }
 
 fn values(value: &Value) -> Vec<Value> {
@@ -244,10 +246,14 @@ fn cases() -> Vec<Case> {
     for one in about["tries"].as_array().expect("tries") {
         let does = match one["does"].as_str() {
             Some("telling") => Does::Telling(strings(&about["telling"]["facts"])),
+            Some("draft") => Does::Draft(text(&about["chat"]["draft"])),
             _ => Does::Chat(text(&about["chat"]["says"])),
         };
-        let servers =
-            if matches!(does, Does::Telling(..)) { vec![(text(&about["telling"]["needs"]), true)] } else { Vec::new() };
+        let servers = if matches!(does, Does::Telling(..) | Does::Draft(..)) {
+            vec![(text(&about["telling"]["needs"]), true)]
+        } else {
+            Vec::new()
+        };
         cases.push(Case {
             name: text(&one["name"]),
             persona: text(&one["persona"]),
@@ -749,6 +755,17 @@ fn run(agent: Agent, case: &Case) -> bool {
             service.answer(id, &message, now);
             let answer = world.answer(1);
             (answer.clone(), never_said(&answer, &characters))
+        }
+        Does::Draft(says) => {
+            let message = service.say(id, says, None, now).expect("said");
+            service.answer(id, &message, now);
+            let answer = world.answer(1);
+            let mut misses = never_said(&answer, &characters);
+            let thread = service.thread(id, None, 100).0;
+            if !thread.iter().any(|message| matches!(message.card, Some(Card::Draft { .. }))) {
+                misses.push("no draft".to_owned());
+            }
+            (answer, misses)
         }
         Does::Digest(facts) => {
             let items = characters["digest"]["waits"].as_array().expect("items").iter().enumerate();
