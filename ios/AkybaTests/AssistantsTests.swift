@@ -100,7 +100,7 @@ import Testing
 
     @Test func theDemosReminderIsUndone() throws {
         var demo = DemoAssistants()
-        let said = demo.answer(.act(assistant: "asst-3", card: 2, act: .undo, text: nil))
+        let said = demo.answer(.act(assistant: "asst-3", card: 6, act: .undo, text: nil))
         let message = try JSONDecoder().decode(AssistantMessage.self, from: JSONEncoder().encode(try #require(said.first?["message"])))
         #expect(AssistantShape(message) == .reminder(text: "Reminder set: A poem, tomorrow at 09:00", outcome: "Undone"))
     }
@@ -214,7 +214,7 @@ import Testing
 
     @Test func theDemosNoticedLinesAreAnsweredOneByOne() throws {
         var demo = DemoAssistants()
-        let said = demo.answer(.act(assistant: "asst-3", card: 7, act: .remember, text: "n1"))
+        let said = demo.answer(.act(assistant: "asst-3", card: 11, act: .remember, text: "n1"))
         let message = try JSONDecoder().decode(AssistantMessage.self, from: JSONEncoder().encode(try #require(said.first?["message"])))
         guard case .noticed(_, let lines, _) = AssistantShape(message) else {
             Issue.record("not noticed")

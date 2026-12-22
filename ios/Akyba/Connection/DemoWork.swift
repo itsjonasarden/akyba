@@ -3,6 +3,8 @@ import Foundation
 /// What the demo Mac's agents work on, one task each, so a pane's conversation, its changes and its
 /// question are about the same thing.
 nonisolated struct DemoWork: Sendable {
+    /// What the person asked before, and the agent's answers: the start of the conversation.
+    let earlier: [(asked: String, answer: String)]
     /// What the person asked for.
     let asked: String
     /// What the agent read and searched first.
@@ -33,6 +35,11 @@ nonisolated struct DemoWork: Sendable {
     }
 
     static let uploads = DemoWork(
+        earlier: [
+            ("What happens to an upload when the app is closed?", "It stops. Uploads run in the page, so closing it ends them:\n\n- the file in flight is lost\n- the ones waiting are kept in the list\n- nothing tells the person which ones failed"),
+            ("Which tests cover uploads today?", "Two, in `tests/upload.test.ts`: one sends a small file, one a large one. Neither drops the connection, so nothing checks what happens then."),
+            ("How do uploads reach the server?", "`upload()` in `src/upload.ts` hands each file to `send()` in `src/connection.ts`, one request per file. Nothing is kept or tried again: a dropped connection loses the file."),
+        ],
         asked: "Uploads stop when the connection drops. Can you make them try again, and add a test?",
         file: "src/upload.ts",
         search: "Grep \"send(\" in src",
@@ -67,6 +74,11 @@ nonisolated struct DemoWork: Sendable {
     )
 
     static let login = DemoWork(
+        earlier: [
+            ("Where is the session saved after signing in?", "In `src/session.ts`, in two steps:\n\n1. The server answers with a token.\n2. `session.save()` writes it to storage, a moment later.\n\nAnything that reads the page between the two sees no session yet."),
+            ("How long does the test suite take on main?", "About four minutes. The browser tests are most of it: **signs in** alone runs for 40 seconds, since it starts a fresh session each time."),
+            ("Which tests failed on main this week?", "Only one: **signs in**, in `tests/login.test.ts`. It failed 6 of 31 runs, never twice in a row, so it looks flaky rather than broken."),
+        ],
         asked: "The login test fails about one time in five. Can you find out why and fix it?",
         file: "tests/login.test.ts",
         search: "Grep \"page.url()\" in tests",
@@ -101,6 +113,11 @@ nonisolated struct DemoWork: Sendable {
     )
 
     static let react = DemoWork(
+        earlier: [
+            ("What uses React most in the app?", "Three places:\n\n- the settings pages, with 24 components\n- the upload list\n- the sign-in form, where `Field` lives\n\nOnly `Field` does anything React 19 changes."),
+            ("Which React version are we on?", "React 18.3, with `react-dom` 18.3. The last upgrade was in March; the lockfile pins both."),
+            ("What would break if we moved to React 19?", "Little. The app uses no legacy context or string refs. `Field` wraps its input in `forwardRef`, which React 19 no longer needs, and the tests use `@testing-library/react` 16, which supports it."),
+        ],
         asked: "Upgrade to React 19, and keep the tests passing.",
         file: "src/Field.tsx",
         search: "Grep \"forwardRef\" in src",
@@ -150,7 +167,9 @@ nonisolated extension DemoWork {
         change.diff = diff
         var subagent = turn("t9", .tool, "Task: \(check)", tool: "Task", status: .running)
         subagent.subagent = "sa1"
-        var turns = [
+        var turns = earlier.enumerated().flatMap { index, pair in
+            [turn("u0-\(index)", .you, pair.asked), turn("a0-\(index)", .agent, pair.answer)]
+        } + [
             turn("u1", .you, asked),
             turn("t1", .tool, "Read \(file)", tool: "Read", path: file),
             turn("t2", .tool, search, tool: "Grep"),
