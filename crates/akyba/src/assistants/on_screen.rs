@@ -46,6 +46,21 @@ pub fn change(id: &str, change: impl FnOnce(&mut Kept), cx: &mut App) {
     }
 }
 
+/// How wide the chats and reply cards are, as last dragged.
+pub fn chat_width(cx: &App) -> Option<f32> {
+    cx.try_global::<Choices>().and_then(|choices| choices.0.chat_width)
+}
+
+/// Keeps how wide they were dragged.
+pub fn set_chat_width(width: f32, cx: &mut App) {
+    load(cx);
+    let choices = cx.global_mut::<Choices>();
+    if choices.0.chat_width != Some(width) {
+        choices.0.chat_width = Some(width);
+        save(cx);
+    }
+}
+
 fn save(cx: &App) {
     let Some(path) = file() else { return };
     if let Ok(text) = serde_json::to_string_pretty(&cx.global::<Choices>().0) {

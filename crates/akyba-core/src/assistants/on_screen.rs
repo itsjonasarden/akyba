@@ -60,6 +60,9 @@ pub struct OnScreen {
     /// The one that stood in the corner before there was a choice has been taken over.
     pub settled: bool,
     pub assistants: BTreeMap<String, Kept>,
+    /// How wide the chats and reply cards are, once dragged; the default until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_width: Option<f32>,
 }
 
 impl OnScreen {

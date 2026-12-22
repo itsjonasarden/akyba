@@ -24,7 +24,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::chat::{self, CHAT, CHAT_LEAST};
+use super::chat::{self, CHAT, CHAT_LEAST, CHAT_NARROWEST};
 use super::conversation::{Conversation, Wrote};
 use super::pictures::{Pictures, Shows};
 use super::sprites::{self, Picture};
@@ -103,6 +103,13 @@ pub(super) struct OpenChat {
     when: When,
 }
 
+/// A card's left edge being dragged: where its right edge stays, and how wide it is now.
+#[derive(Clone, Copy)]
+struct Resizing {
+    right: f32,
+    width: f32,
+}
+
 /// An assistant's open menu, where it hangs.
 pub(super) struct OpenMenu {
     pub(super) id: String,
@@ -163,6 +170,7 @@ pub struct Corner {
     chats: Vec<OpenChat>,
     /// The reply cards showing, by their assistants' ids.
     pub(super) cards: HashMap<String, ReplyCard>,
+    resizing: Option<Resizing>,
     /// What was typed in chats since closed, not sent.
     typed: HashMap<String, String>,
     pub(super) menu: Option<OpenMenu>,
@@ -212,6 +220,7 @@ impl Corner {
             carrying: None,
             chats: Vec::new(),
             cards: HashMap::new(),
+            resizing: None,
             typed: HashMap::new(),
             menu: None,
             menu_closed: None,
@@ -347,22 +356,40 @@ impl Corner {
         Rect { left: edge, top, width: self.room[0] - 2. * edge, height: self.room[1] - top - edge }
     }
 
-    /// Places each open chat by its assistant, those opened first first.
-    fn place_chats(&mut self) -> Vec<(String, Rect)> {
+    /// How wide the chats and cards are: as dragged, or being dragged, as far as there's room.
+    fn chat_width(&self, cx: &App) -> f32 {
+        let wanted = self.resizing.map_or_else(|| super::on_screen::chat_width(cx).unwrap_or(CHAT[0]), |one| one.width);
+        wanted.min(self.inside().width).max(CHAT_NARROWEST.min(self.inside().width))
+    }
+
+    /// A drag of a card's left edge begins: `at` is where the card is.
+    pub(super) fn start_resizing(&mut self, at: Rect, cx: &mut Context<Self>) {
+        self.resizing = Some(Resizing { right: at.right(), width: at.width });
+        cx.notify();
+    }
+
+    /// Places each open chat by its assistant, those opened first first, `width` wide; one that was
+    /// made wider or narrower keeps its right edge.
+    fn place_chats(&mut self, width: f32) -> Vec<(String, Rect)> {
         let inside = self.inside();
         let mut placed: Vec<(String, Rect)> = Vec::new();
         for index in 0..self.chats.len() {
             let id = self.chats[index].id.clone();
             let Some([x, y]) = self.at(&id) else { continue };
             let one = Rect::at([x, y], [STANDS, STANDS]);
-            let stayed = self.chats[index].from.map(|from| Rect { left: x + from.left, top: y + from.top, ..from });
+            let stayed = self.chats[index].from.map(|from| Rect {
+                left: x + from.right() - width,
+                top: y + from.top,
+                width,
+                height: from.height,
+            });
             let at = stayed.filter(|at| inside.holds(at)).unwrap_or_else(|| {
                 let others = self.standing.iter().filter(|other| other.row.id != id);
                 let taken: Vec<Rect> = others
                     .map(|other| Rect::at(other.at, [STANDS, STANDS]))
                     .chain(placed.iter().map(|(_, chat)| *chat))
                     .collect();
-                places::chat(one, CHAT, CHAT_LEAST, inside, &taken, &self.feet, space::SPACE_1)
+                places::chat(one, [width, CHAT[1]], CHAT_LEAST, inside, &taken, &self.feet, space::SPACE_1)
             });
             self.chats[index].from = Some(Rect { left: at.left - x, top: at.top - y, ..at });
             placed.push((id, at));
@@ -742,6 +769,36 @@ impl Corner {
             .into_any_element()
     }
 
+    /// While a card's edge is dragged the whole window follows the pointer: the cards grow to the
+    /// left, as far as there's room, and keep the width once let go.
+    fn render_resizing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.resizing?;
+        let layer = div()
+            .id("assistant-resizing")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .cursor(gpui_kit::CursorStyle::ResizeLeftRight)
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if let Some(resizing) = &mut this.resizing {
+                    resizing.width = (resizing.right - f32::from(event.position.x)).max(CHAT_NARROWEST);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    let width = this.chat_width(cx);
+                    this.resizing = None;
+                    super::on_screen::set_chat_width(width, cx);
+                    cx.notify();
+                }),
+            );
+        Some(gpui_kit::deferred(layer).with_priority(1 + self.chats.len()).into_any_element())
+    }
+
     /// While the button is down the whole window follows the pointer, so a quick move that leaves the
     /// assistant behind still carries it.
     fn render_carrying(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -778,14 +835,14 @@ impl Corner {
     fn render_bubbles(&mut self, chats: &[(String, Rect)], window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut taken: Vec<Rect> = self.standing.iter().map(|one| Rect::at(one.at, [STANDS, STANDS])).collect();
         taken.extend(chats.iter().map(|(_, at)| *at));
-        let most = self.room[1] / 2.;
+        let (most, wide) = (self.room[1] / 2., self.chat_width(cx));
         let speaking: Vec<(&Standing, &Words, [f32; 2])> = self
             .standing
             .iter()
             .filter_map(|one| {
                 let words = one.words.as_ref()?;
                 let more = self.cards.get(&one.row.id).is_some_and(|card| card.messages.len() > 1);
-                Some((one, words, chat::measure(words, more, most, cx)))
+                Some((one, words, chat::measure(words, more, [wide, most], cx)))
             })
             .collect();
         let all: Vec<_> = speaking
@@ -835,7 +892,7 @@ impl Render for Corner {
         }
         self.stand(cx);
         self.sync_cards(window, cx);
-        let chats = self.place_chats();
+        let chats = self.place_chats(self.chat_width(cx));
         self.show_pictures(cx);
         let mut root = div().absolute().top_0().left_0().size_full();
         for (index, one) in self.standing.iter().enumerate() {
@@ -855,7 +912,7 @@ impl Render for Corner {
             let one = self.standing.iter().find(|one| one.row.id == menu.id)?;
             Some(Self::render_menu(&one.row, menu, cx))
         });
-        root.children(menu).children(self.render_carrying(cx))
+        root.children(menu).children(self.render_carrying(cx)).children(self.render_resizing(cx))
     }
 }
 

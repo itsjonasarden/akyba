@@ -258,7 +258,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   would notify you then shows, and the answers you asked for. One that's there when it has something
   leaves once you've read it and its card is gone, unless something still waits for your yes or it's working
   on what you asked.
-  A click with nothing unread opens its chat beside it: the conversation, with every card's buttons, and the message box
+  A click with nothing unread opens its chat beside it, 520 points wide where there's room (drag a chat's or a card's
+  left edge to make them all wider or narrower; the width is kept): the conversation, with every card's buttons, and the message box
   (Return sends, Shift-Return starts a new line, Escape closes it; what you typed is kept). Panes stay
   usable beside it, and several can be open, the one clicked in front. Its ⋯, or a right click on the
   assistant, opens it in Assistants or its settings, and says when it's on screen.

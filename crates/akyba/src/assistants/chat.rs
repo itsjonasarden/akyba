@@ -19,13 +19,15 @@ use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 
 /// How big a chat opens, and the least height it shrinks to beside its assistant in a small window.
-pub const CHAT: [f32; 2] = [340., 420.]; // off-scale: a phone's width of words, and a few messages
+pub const CHAT: [f32; 2] = [520., 420.]; // off-scale: a few sentences to a line, and a few messages
+/// The narrowest a chat is dragged to.
+pub const CHAT_NARROWEST: f32 = 340.; // off-scale: a phone's width of words
 pub const CHAT_LEAST: f32 = 280.; // off-scale: a held reply and the message box
-/// How big a reply card is: as wide as a chat, as tall as what it shows up to `most`, where it
+/// How big a reply card is: as wide as a chat (`wide`), as tall as what it shows up to `most`, where it
 /// scrolls. Measured before it's laid out, from its words wrapped at its width: what it shows in
 /// Markdown is about as tall. `more`: it has "2 more" over the message.
-pub(super) fn measure(words: &Words, more: bool, most: f32, cx: &App) -> [f32; 2] {
-    let width = px(CHAT[0] - 2. * space::SPACE_3);
+pub(super) fn measure(words: &Words, more: bool, [wide, most]: [f32; 2], cx: &App) -> [f32; 2] {
+    let width = px(wide - 2. * space::SPACE_3);
     let lines: usize =
         words.lines.iter().map(|words| chrome::wrapped_lines(words, text::BODY, theme::text_weight(), width, cx)).sum();
     #[expect(clippy::cast_precision_loss, reason = "a message has a few hundred lines at most")]
@@ -42,7 +44,7 @@ pub(super) fn measure(words: &Words, more: bool, most: f32, cx: &App) -> [f32; 2
     let step = if more { text::META.line_height + space::SPACE_1 } else { 0. };
     let message_box = chrome::CONTROL_HEIGHT + 2. * space::SPACE_1;
     let high = size::BAR + step + said + card + space::SPACE_3 + space::SPACE_1 + message_box + space::SPACE_3;
-    [CHAT[0], high.min(most.max(CHAT_LEAST))]
+    [wide, high.min(most.max(CHAT_LEAST))]
 }
 
 /// An assistant's name and its state's square, "paused" after it when so.
@@ -119,6 +121,28 @@ impl Corner {
                     .pb(len(space::SPACE_3))
                     .child(card.conversation.clone()),
             )
+            .child(Self::render_edge(("assistant-bubble-edge", words.message), at, cx))
+            .into_any_element()
+    }
+
+    /// A card's left edge, which a drag makes it wider or narrower by, for every chat and card.
+    fn render_edge(id: impl Into<gpui_kit::ElementId>, at: Rect, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id(id)
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(len(space::SPACE_1))
+            .cursor(gpui_kit::CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.start_resizing(at, cx);
+                }),
+            )
             .into_any_element()
     }
 
@@ -184,7 +208,8 @@ impl Corner {
             .child(header)
             // Never cached: this is drawn after the window (deferred), and what GPUI keeps of a view cached
             // there is out of date once the workspace itself was reused for a frame, which crashes.
-            .child(div().flex_1().min_h_0().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(conversation));
+            .child(div().flex_1().min_h_0().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(conversation))
+            .child(Self::render_edge(("assistant-chat-edge", layer), at, cx));
         // Over the pictures, under every dialog and menu.
         deferred(card).with_priority(1 + layer).into_any_element()
     }
