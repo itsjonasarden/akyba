@@ -333,11 +333,17 @@ const CODEX_SETTINGS: &str = ".codex/config.toml";
 /// voice is the first thing to go.
 const CODEX_VERBOSITY: &str = "medium";
 
+/// How much a chat answer or a telling thinks first, where Codex's models start at low and write with no
+/// thinking at all: the likeliest message, the same whoever is meant to write it. At medium it still barely
+/// thought; at high, with the telling's example and its last line, its characters wrote apart. Claude Code
+/// thinks by itself.
+const CODEX_EFFORT: &str = "high";
+
 fn codex_settings(standing: &str, kind: RunKind) -> String {
     // A JSON string is one of TOML's too, but for this one character.
     let standing = json!(standing.replace('\u{7f}', ""));
     let verbosity = if matches!(kind, RunKind::Chat | RunKind::Telling) {
-        format!("model_verbosity = \"{CODEX_VERBOSITY}\"\n")
+        format!("model_verbosity = \"{CODEX_VERBOSITY}\"\nmodel_reasoning_effort = \"{CODEX_EFFORT}\"\n")
     } else {
         String::new()
     };
@@ -1097,6 +1103,8 @@ mod tests {
             assert_eq!(settings["personality"].as_str(), Some("none"));
             let verbosity = (kind == RunKind::Chat).then_some("medium");
             assert_eq!(settings.get("model_verbosity").and_then(|value| value.as_str()), verbosity, "{kind:?}");
+            let effort = settings.get("model_reasoning_effort").and_then(|value| value.as_str());
+            assert_eq!(effort, (kind == RunKind::Chat).then_some("high"), "{kind:?}: it thinks before it writes");
             assert_eq!(settings["approval_policy"].as_str(), Some("never"), "trusted, it would ask");
             assert_eq!(settings["developer_instructions"].as_str(), Some("Say \"no\"\\\nto nobody."));
             let words = run.args.join(" ");
