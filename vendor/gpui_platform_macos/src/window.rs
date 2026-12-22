@@ -1067,6 +1067,10 @@ impl MacWindow {
             } else {
                 style_mask = NSWindowStyleMask::Titled | NSWindowStyleMask::FullSizeContentView;
             }
+            // Akyba's patch: an overlay has no frame at all, so no rounded corners or outline.
+            if matches!(kind, WindowKind::Overlay) {
+                style_mask = NSWindowStyleMask::Borderless;
+            }
 
             let native_window: *mut AnyObject = match kind {
                 WindowKind::Normal => {
@@ -1340,6 +1344,7 @@ impl MacWindow {
                             | NSWindowCollectionBehavior::IgnoresCycle];
                     let _: () = msg_send![native_window, setHidesOnDeactivate: Bool::NO];
                     let _: () = msg_send![native_window, setBecomesKeyOnlyIfNeeded: Bool::YES];
+                    let _: () = msg_send![native_window, setHasShadow: Bool::NO];
                 }
                 WindowKind::Dialog => {
                     if !main_window.is_null() {
@@ -2519,6 +2524,39 @@ impl PlatformWindow for MacWindow {
                 })
             })
             .detach();
+    }
+
+    // Akyba's patch: the pointer on the whole desktop, in AppKit's screen coordinates.
+    fn pointer_on_desktop(&self) -> Point<Pixels> {
+        let at: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
+        point(px(at.x as f32), px(at.y as f32))
+    }
+
+    // Akyba's patch: the window's frame origin in the same coordinates.
+    fn origin_on_desktop(&self) -> Point<Pixels> {
+        let frame = self.0.lock().native_window().frame();
+        point(px(frame.origin.x as f32), px(frame.origin.y as f32))
+    }
+
+    // Akyba's patch: later, as `resize` does, since moving the window calls back into it.
+    fn set_origin_on_desktop(&self, origin: Point<Pixels>) {
+        let this = self.0.lock();
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        let to = NSPoint::new(origin.x.as_f32() as f64, origin.y.as_f32() as f64);
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || unsafe {
+                    let _: () = msg_send![window, setFrameOrigin: to];
+                })
+            })
+            .detach();
+    }
+
+    // Akyba's patch: the left button is the first of `pressedMouseButtons`.
+    fn left_button_down(&self) -> bool {
+        let pressed: NSUInteger = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
+        pressed & 1 == 1
     }
 
     // Akyba's patch: the key window without activating the app, as a panel that doesn't

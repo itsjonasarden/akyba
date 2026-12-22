@@ -3721,6 +3721,27 @@ impl Window {
         self.platform_window.take_keyboard()
     }
 
+    /// Akyba's patch: the pointer on the whole desktop, across displays, for a window that moves
+    /// itself with it (`origin_on_desktop` is in the same coordinates).
+    pub fn pointer_on_desktop(&self) -> Point<Pixels> {
+        self.platform_window.pointer_on_desktop()
+    }
+
+    /// Akyba's patch: the window's origin on the whole desktop.
+    pub fn origin_on_desktop(&self) -> Point<Pixels> {
+        self.platform_window.origin_on_desktop()
+    }
+
+    /// Akyba's patch: moves the window there on the whole desktop, keeping its size.
+    pub fn set_origin_on_desktop(&self, origin: Point<Pixels>) {
+        self.platform_window.set_origin_on_desktop(origin)
+    }
+
+    /// Akyba's patch: whether the left mouse button is down now, also outside the window.
+    pub fn left_button_down(&self) -> bool {
+        self.platform_window.left_button_down()
+    }
+
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);

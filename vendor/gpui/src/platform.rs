@@ -1478,6 +1478,21 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_bounds(&self, _bounds: Bounds<Pixels>) {}
     /// Akyba's patch: gives the window the keyboard without bringing the app forward.
     fn take_keyboard(&self) {}
+    /// Akyba's patch: the pointer's place on the whole desktop, across displays, in the system's
+    /// own coordinates (on the Mac, from the main display's bottom left, upwards).
+    fn pointer_on_desktop(&self) -> Point<Pixels> {
+        Point::default()
+    }
+    /// Akyba's patch: the window's origin in the same coordinates as `pointer_on_desktop`.
+    fn origin_on_desktop(&self) -> Point<Pixels> {
+        Point::default()
+    }
+    /// Akyba's patch: moves the window's origin there, keeping its size.
+    fn set_origin_on_desktop(&self, _origin: Point<Pixels>) {}
+    /// Akyba's patch: whether the left mouse button is down now, wherever the pointer is.
+    fn left_button_down(&self) -> bool {
+        false
+    }
     fn can_start_external_drag(&self) -> bool {
         false
     }

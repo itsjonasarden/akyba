@@ -1,8 +1,8 @@
 //! The assistants you put on your Mac (Where: On my Mac): each stands in a window of its own over
 //! every app, on every Space, also while Akyba has no window open, and does there what it does in
 //! Akyba's corner: what it has for you shows in its reply card, a click opens its chat, a right click
-//! its menu. The window is as big as the assistant and what it shows beside it, transparent around
-//! them, and lets the pointer through everywhere else. It never brings Akyba forward or takes the
+//! its menu. The window keeps room for the biggest of those beside the assistant, has no frame, is
+//! transparent around them, and lets the pointer through everywhere else. It never brings Akyba forward or takes the
 //! keyboard: only a click into its message box does. The assistant is dragged anywhere on any
 //! display, the window with it, and stays where it was put down on each display, across launches.
 //! Where it goes and what it catches is decided in `akyba_core::assistants::desk`.
@@ -40,10 +40,10 @@ const POLL: Duration = Duration::from_millis(40);
 const TICK_POLLS: u32 = 6;
 /// How far the pointer moves with the button down before a press drags the assistant, in points.
 const CARRY_AFTER: f32 = 4.;
-/// How long the window stays put after it was dragged before it's set down there.
-const SETTLE: Duration = Duration::from_millis(400);
-/// How long a drag that never moved the window waits before it counts as let go.
-const STILL_DRAG: Duration = Duration::from_secs(1);
+/// How often the window follows the pointer while it's dragged: a frame.
+const DRAG_POLL: Duration = Duration::from_millis(16);
+/// How long after it's let go the window's place is read, once its last move is done.
+const SET_DOWN: Duration = Duration::from_millis(120);
 /// How long being picked up and set down take when their pictures aren't read yet.
 const PICKUP: Duration = Duration::from_millis(420);
 const LAND: Duration = Duration::from_millis(600);
@@ -209,7 +209,7 @@ fn open(row: Row, cx: &mut App) {
     let key = display_id(&display);
     let visible = rect(display.visible_bounds());
     let at = desk::spot(key.as_ref().and_then(|key| on_mac.spots.get(key).copied()), visible, STANDS, MARGIN);
-    let layout = desk::lay_out(at, STANDS, None, visible, space::SPACE_1);
+    let layout = desk::lay_out(at, STANDS, Some(room(cx)), visible, space::SPACE_1).holding(None);
     let options = WindowOptions {
         titlebar: None,
         kind: WindowKind::Overlay,
@@ -253,10 +253,19 @@ struct Press {
     dragged: Option<Instant>,
 }
 
-/// Where the window was dragged to, and since when it's been there.
-struct Moved {
-    to: [f32; 2],
-    since: Instant,
+/// A drag: where the pointer and the window were on the desktop when it started, and where the
+/// window was last sent.
+struct Drag {
+    pointer: Point<Pixels>,
+    origin: Point<Pixels>,
+    sent: Point<Pixels>,
+}
+
+/// The room an assistant's window keeps for what it shows, whether it shows it or not: the biggest
+/// of its chat, its menu and its card, so the window never changes as they open and close.
+fn room(cx: &App) -> [f32; 2] {
+    let width = super::on_screen::chat_width(cx).unwrap_or(CHAT[0]);
+    [width, CHAT[1].max(MENU[1])]
 }
 
 pub struct Floating {
@@ -274,7 +283,8 @@ pub struct Floating {
     /// Whether the window lets the pointer through, as last set.
     through: Option<bool>,
     press: Option<Press>,
-    moved: Option<Moved>,
+    drag: Option<Drag>,
+    setting_down: bool,
     /// The carrying picture showing, and since when.
     carrying: Option<(Picture, Instant)>,
     carried_task: Option<Task<()>>,
@@ -308,7 +318,8 @@ impl Floating {
         ];
         let poll = cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor().timer(POLL).await;
+                let dragged = this.update(cx, |this, _| this.drag.is_some()).unwrap_or(false);
+                cx.background_executor().timer(if dragged { DRAG_POLL } else { POLL }).await;
                 if this.update_in(cx, Self::poll).is_err() {
                     break;
                 }
@@ -325,7 +336,8 @@ impl Floating {
             typed: None,
             through: None,
             press: None,
-            moved: None,
+            drag: None,
+            setting_down: false,
             carrying: None,
             carried_task: None,
             keyboard: false,
@@ -346,11 +358,13 @@ impl Floating {
 
     /// Whether something of it is open, which keeps it standing whatever was chosen.
     fn holds_open(&self) -> bool {
-        self.chat.is_some() || self.card.is_some() || self.menu.is_some() || self.press.is_some()
+        self.chat.is_some() || self.card.is_some() || self.menu.is_some() || self.press.is_some() || self.dragged()
     }
 
+    /// Whether it's dragged, or let go and not set down yet: the window is where the pointer took
+    /// it, and nothing lays it out again meanwhile.
     fn dragged(&self) -> bool {
-        self.press.as_ref().is_some_and(|press| press.dragged.is_some())
+        self.drag.is_some() || self.setting_down
     }
 
     /// Asks the system where the pointer is, to let it through or catch it, and where the window
@@ -373,29 +387,31 @@ impl Floating {
         self.spike_shot(window, cx);
     }
 
-    /// The window was dragged: once it stays put, the assistant is set down where it is now.
+    /// While it's dragged the window follows the pointer across the desktop, any display, until the
+    /// button comes up, wherever the pointer is then.
     fn follow_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = rect(window.bounds());
-        let (want, to) = (self.layout.window, [now.left, now.top]);
-        let same_size = (now.width - want.width).abs() < 1. && (now.height - want.height).abs() < 1.;
-        let moved = same_size && ((now.left - want.left).abs() >= 1. || (now.top - want.top).abs() >= 1.);
-        if !moved {
-            self.moved = None;
-            // A drag that never moved it is over.
-            if self.press.as_ref().and_then(|press| press.dragged).is_some_and(|since| since.elapsed() > STILL_DRAG) {
-                self.press = None;
-                self.land(window, cx);
-            }
-            return;
+        let Some(drag) = &mut self.drag else { return };
+        let pointer = window.pointer_on_desktop();
+        let to = point(drag.origin.x + (pointer.x - drag.pointer.x), drag.origin.y + (pointer.y - drag.pointer.y));
+        if to != drag.sent {
+            drag.sent = to;
+            window.set_origin_on_desktop(to);
         }
-        match &self.moved {
-            Some(moved) if (moved.to[0] - to[0]).abs() < 0.5 && (moved.to[1] - to[1]).abs() < 0.5 => {
-                if moved.since.elapsed() >= SETTLE {
-                    self.put_down(now, window, cx);
-                }
-            }
-            _ => self.moved = Some(Moved { to, since: Instant::now() }),
+        if !window.left_button_down() {
+            self.let_go(window, cx);
         }
+    }
+
+    /// Let go: once its last move is done, it's set down where the window is.
+    fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drag = None;
+        self.press = None;
+        self.setting_down = true;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(SET_DOWN).await;
+            let _ = this.update_in(cx, |this, window, cx| this.put_down(rect(window.bounds()), window, cx));
+        })
+        .detach();
     }
 
     /// Sets it down where the window was dragged, on the display that's on, and keeps that.
@@ -407,8 +423,7 @@ impl Floating {
         // Whole on the display, if it was let go half off it.
         self.at = desk::spot(Some(desk::kept(at, visible)), visible, STANDS, 0.);
         self.display.clone_from(&key);
-        self.moved = None;
-        self.press = None;
+        self.setting_down = false;
         self.layout.window =
             Rect { left: self.at[0] - self.layout.one.left, top: self.at[1] - self.layout.one.top, ..now };
         if let Some(key) = key {
@@ -423,8 +438,9 @@ impl Floating {
         cx.defer(sync);
     }
 
-    /// Where it stands and what it shows, on the display the window is on: the window grows for what
-    /// it shows and shrinks back, the assistant staying where it is.
+    /// Where it stands and what it shows, on the display the window is on. The window keeps room for
+    /// the biggest of what it shows ([`room`]) whether it shows it or not, so a card opening or
+    /// closing is drawn in the same window and nothing moves on screen.
     fn lay_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(display) = window.display(cx) else { return };
         let visible = rect(display.visible_bounds());
@@ -437,7 +453,8 @@ impl Floating {
             self.display = key;
         }
         self.at = desk::spot(Some(desk::kept(self.at, visible)), visible, STANDS, 0.);
-        let layout = desk::lay_out(self.at, STANDS, self.card_size(visible, cx), visible, space::SPACE_1);
+        let room = desk::lay_out(self.at, STANDS, Some(room(cx)), visible, space::SPACE_1);
+        let layout = room.holding(self.card_size(cx));
         let now = rect(window.bounds());
         let off = |a: f32, b: f32| (a - b).abs() >= 0.5;
         let differs = off(now.left, layout.window.left)
@@ -452,9 +469,9 @@ impl Floating {
         }
     }
 
-    /// How big what it shows is: its menu, its chat or its card.
-    fn card_size(&self, visible: Rect, cx: &App) -> Option<[f32; 2]> {
-        let width = super::on_screen::chat_width(cx).unwrap_or(CHAT[0]);
+    /// How big what it shows is: its menu, its chat or its card, inside its room.
+    fn card_size(&self, cx: &App) -> Option<[f32; 2]> {
+        let [width, height] = room(cx);
         if self.chat.is_some() {
             return Some([width, CHAT[1]]);
         }
@@ -463,7 +480,7 @@ impl Floating {
         }
         let card = self.card.as_ref()?;
         let words = card.words(cx)?;
-        Some(chat::measure(&words, card.steps(), [width, visible.height / 2.], cx))
+        Some(chat::measure(&words, card.steps(), [width, height], cx))
     }
 
     /// Keeps the card up to date with what the assistant has for you, and shows one for what it
@@ -560,24 +577,36 @@ impl Floating {
         cx.notify();
     }
 
-    /// The pointer moved with the button down past a click: the system drags the window, on any
-    /// display, and [`Self::follow_drag`] hears where it's let go.
+    /// The pointer moved with the button down past a click: the window follows it from now on
+    /// ([`Self::follow_drag`]), on any display, until the button comes up.
     fn moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_some() {
+            self.follow_drag(window, cx);
+            return;
+        }
         let Some(press) = &mut self.press else { return };
         let (dx, dy) = (f32::from(event.position.x - press.from.x), f32::from(event.position.y - press.from.y));
         if press.dragged.is_some() || dx.hypot(dy) < CARRY_AFTER {
             return;
         }
         press.dragged = Some(Instant::now());
+        // From where the press was, so the assistant stays under the pointer as it was picked up.
+        let (pointer, origin) = (window.pointer_on_desktop(), window.origin_on_desktop());
+        let from = point(pointer.x - (event.position.x - press.from.x), pointer.y + (event.position.y - press.from.y));
+        self.drag = Some(Drag { pointer: from, origin, sent: origin });
         self.menu = None;
         self.carry(Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
-        window.start_window_move();
+        self.follow_drag(window, cx);
     }
 
     /// The button came up: a click, unless the assistant is being dragged. A click shows what's
     /// unread, opens its chat, or closes it.
     fn released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dragged() {
+        if self.drag.is_some() {
+            self.let_go(window, cx);
+            return;
+        }
+        if self.setting_down {
             return;
         }
         if self.press.take().is_none() {

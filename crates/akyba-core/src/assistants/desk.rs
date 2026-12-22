@@ -1,6 +1,7 @@
 //! Where an assistant stands when it stands on your Mac, over every app, rather than in Akyba's
-//! windows: in a window of its own that's as big as it and what it shows beside it, its reply card,
-//! its chat or its menu, and lets the pointer through everywhere else. It's dragged anywhere on any
+//! windows: in a window of its own that keeps room beside it for what it shows, its reply card, its
+//! chat or its menu (the biggest of them, so the window stays as they open and close), and lets the
+//! pointer through everywhere else. It's dragged anywhere on any
 //! display, and stays where it was put down on each one: kept from the top left of the part of the
 //! display windows may use (`visible`), so it's found again when the Dock or the displays' places
 //! change. What it shows opens over it, or under it when there's no room above, along the side of
@@ -26,6 +27,21 @@ impl Layout {
     pub fn catches(&self, [x, y]: [f32; 2]) -> bool {
         let inside = |rect: &Rect| x >= rect.left && x <= rect.right() && y >= rect.top && y <= rect.bottom();
         inside(&self.one) || self.card.as_ref().is_some_and(inside)
+    }
+
+    /// The same window, its card's room holding one of `size` (width, height), or nothing: the window
+    /// never changes for what it shows, so nothing moves on screen as a card opens or closes. The card
+    /// stands in its room by the assistant: at its bottom over it, at its top under it, and on the
+    /// side the room lines up with the assistant.
+    #[must_use]
+    pub fn holding(&self, size: Option<[f32; 2]>) -> Self {
+        let card = self.card.zip(size).map(|(room, [width, height])| {
+            let (width, height) = (width.min(room.width), height.min(room.height));
+            let top = if room.bottom() <= self.one.top { room.bottom() - height } else { room.top };
+            let left = if (room.left - self.one.left).abs() < 0.5 { room.left } else { room.right() - width };
+            Rect { left, top, width, height }
+        });
+        Self { card, ..*self }
     }
 
     /// Where the assistant is on the display, once the window is at `window` (its top left).
@@ -164,5 +180,22 @@ mod tests {
         let layout = lay_out([40., 500.], SIDE, Some([520., 200.]), Rect::at([0., 30.], [500., 700.]), GAP);
         assert_eq!(layout.window.left, 0.);
         assert_eq!(layout.card.map(|card| card.width), Some(500.));
+    }
+
+    #[test]
+    fn a_card_smaller_than_its_room_stands_by_the_assistant_and_the_window_stays() {
+        // On the right half, room above: the card at the room's bottom right.
+        let room = lay_out([800., 500.], SIDE, Some([300., 200.]), visible(), GAP);
+        let held = room.holding(Some([120., 50.]));
+        assert_eq!(held.window, room.window);
+        assert_eq!(held.one, room.one);
+        let card = held.card.expect("a card");
+        assert_eq!((card.right(), card.bottom()), (room.one.right(), room.one.top - GAP));
+        assert_eq!((card.width, card.height), (120., 50.));
+        // On the left half, no room above: under it, at the room's top left.
+        let room = lay_out([100., 40.], SIDE, Some([300., 200.]), visible(), GAP);
+        let card = room.holding(Some([120., 50.])).card.expect("a card");
+        assert_eq!((card.left, card.top), (room.one.left, room.one.bottom() + GAP));
+        assert_eq!(room.holding(None).card, None);
     }
 }
