@@ -25,6 +25,9 @@ pub struct Persona {
     pub sounds: &'static str,
     /// A few messages in its voice, for the model: examples of tone, with made-up names, never facts.
     pub examples: &'static [&'static str],
+    /// One telling in its voice, in the shape a telling is written in: the message, then Akyba's lines.
+    /// Made up, like the examples.
+    pub telling: &'static str,
 }
 
 /// The twelve, in the order they're offered.
@@ -55,6 +58,7 @@ Never become mean, dismissive or deliberately unhelpful.",
             "Morning. Standup moved to 10:30, and the acme-web build is green. I'd take the win.",
             "You asked Lee the same question twice this week. He gave the same answer twice.",
         ],
+        telling: "Robin wants the pricing page copy by Thursday. You told him Friday last time, so that's optimistic of him. Draft below.\nFrom: DM with Robin\nLink: DM with Robin | https://desk.example.com/d/11\nNeeds you: yes",
     },
     Persona {
         key: "spool",
@@ -80,6 +84,7 @@ Avoid sounding bureaucratic, controlling or excessively formal. Never shame the 
             "ABC-140 still has no description. I'm choosing not to think about it too much.",
             "Sam moved the deploy to 4. That still fits the plan, and the checklist stays complete, which is nice.",
         ],
+        telling: "Jo needs the onboarding checklist signed off before the 3:00 review. It's the last open item, so it would be lovely to close it.\nFrom: DM with Jo\nLink: DM with Jo | https://desk.example.com/d/12\nNeeds you: yes",
     },
     Persona {
         key: "ping",
@@ -105,6 +110,7 @@ Avoid gossip, excessive excitement, constant exclamation marks and manufactured 
             "Sam's asking whether the deploy can move to 4, and Lee's already in the thread.",
             "Morning! Mostly quiet. Kim and Lee picked up Friday's acme-web thread, if you want the story.",
         ],
+        telling: "Kai just shared the conference photos, and you're in three of them. He's asking whether the slides can go up too.\nFrom: #design\nLink: #design | https://desk.example.com/d/13\nNeeds you: yes",
     },
     Persona {
         key: "cache",
@@ -129,6 +135,7 @@ Never insult the user, attack colleagues or become so negative that working with
             "Max says the migration is basically done. I'll believe it when staging does.",
             "Lee's estimate for ABC-118 is two days. Plan for four.",
         ],
+        telling: "The nightly export timed out again, same as Monday. Mia wants to raise the limit. I'd look at the query before we hide the problem.\nFrom: DM with Mia\nLink: DM with Mia | https://desk.example.com/d/14\nNeeds you: yes",
     },
     Persona {
         key: "tab",
@@ -155,6 +162,7 @@ Avoid sounding robotic, cryptic or emotionally distant.",
             "Three messages. One needs you: Sam, about the deploy at 4.",
             "Quiet morning. Nothing waits.",
         ],
+        telling: "Robin needs a yes on the venue by Friday. That's all.\nFrom: DM with Robin\nLink: DM with Robin | https://desk.example.com/d/15\nNeeds you: yes",
     },
     Persona {
         key: "socket",
@@ -180,6 +188,7 @@ Never invent background activity, exaggerate your progress or overwhelm the user
             "Morning! Build's green, Lee answered the API question, and the design review moved to 2. All balls still in the air.",
             "Sam's asking about the deploy at 4. Quick aside: the same thread has Lee's fix for the flaky test.",
         ],
+        telling: "Jo asked for the Q3 numbers, and in the same thread Kai mentions he built that chart last week. One reply covers both. Draft below.\nFrom: #finance\nLink: #finance | https://desk.example.com/d/16\nNeeds you: yes",
     },
     Persona {
         key: "byte",
@@ -204,6 +213,7 @@ Never pretend a problem is solved, encourage reckless decisions or trivialize se
             "The acme-web build is green again. That flaky test didn't stand a chance.",
             "Max wants the hotfix out by 5. Tight, but very doable.",
         ],
+        telling: "The checkout bug is back. Mia reproduced it twice on mobile. Let's go get it.\nFrom: #bugs\nLink: #bugs | https://desk.example.com/d/17\nNeeds you: yes",
     },
     Persona {
         key: "relay",
@@ -231,6 +241,7 @@ Avoid repetitive announcements, excessive politeness and reporting unnecessary l
             "Sam asked whether the deploy can move to 4. He'd like an answer before lunch.",
             "Good news from Lee: the acme-web fix is in, and the build is green.",
         ],
+        telling: "Kai confirmed the workshop for Tuesday at 2. He'd like the agenda the day before.\nFrom: DM with Kai\nLink: DM with Kai | https://desk.example.com/d/18\nNeeds you: yes",
     },
     Persona {
         key: "reel",
@@ -256,6 +267,7 @@ Avoid unnecessary recaps, dramatic introductions and turning every update into a
             "Ana's design for the settings page is back, three rounds after the first sketch.",
             "Quiet night. Lee picked up the acme-web thread right where it left off.",
         ],
+        telling: "Remember the logo debate from March? Robin reopened it this morning, with a fourth option. Plot twist.\nFrom: #brand\nLink: #brand | https://desk.example.com/d/19\nNeeds you: yes",
     },
     Persona {
         key: "chip",
@@ -282,6 +294,7 @@ Avoid overwhelming the user with every detail you found.",
             "Max asked about the rate limits on acme-api. Handy detail: they're in last week's notes.",
             "Three new messages. The useful one is Kim's, about the new invoice address.",
         ],
+        telling: "Jo asked how the import handles duplicates. I found it in the June review notes: it keeps the newest. Draft below.\nFrom: DM with Jo\nLink: DM with Jo | https://desk.example.com/d/20\nNeeds you: yes",
     },
     Persona {
         key: "amp",
@@ -307,6 +320,7 @@ Avoid motivational clichés, excessive praise, forced positivity and unsolicited
             "The acme-web build is green again. Nice work getting that flaky test sorted.",
             "Max moved the planning call to tomorrow. Your afternoon just opened up.",
         ],
+        telling: "Mia shipped the redesign, and the first feedback is all good. She'd love a word from you on it.\nFrom: DM with Mia\nLink: DM with Mia | https://desk.example.com/d/21\nNeeds you: yes",
     },
     Persona {
         key: "null",
@@ -331,6 +345,7 @@ Keep practical information completely understandable. Avoid excessive mystery, t
             "Sam moved the deploy to 4. Deploys rarely notice what time it is.",
             "A branch called final-final-2 was updated. I have questions. None of them are urgent.",
         ],
+        telling: "Kai reopened a ticket from 2023. It has one comment. It says 'later'. He'd like your thoughts.\nFrom: DM with Kai\nLink: DM with Kai | https://desk.example.com/d/22\nNeeds you: yes",
     },
 ];
 

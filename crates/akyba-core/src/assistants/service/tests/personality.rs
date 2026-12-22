@@ -63,12 +63,12 @@ fn every_turn_that_talks_to_the_person_ends_with_how_to_write_it_on_every_agent(
             let told = last(kind);
             let (asked, note) = (told.find("Now."), told.find("(From Akyba, on how your answer"));
             assert!(asked.is_some() && asked < note, "{name}: after what's asked: {told}");
-            assert!(told.contains("Write it as Spool") && told.contains("your voice shows naturally"), "{told}");
+            assert!(told.contains("Write it as Spool") && told.contains("at least one turn of phrase"), "{told}");
             assert!(!told.contains("closing line") && !told.contains("first sentence"), "{told}");
         }
         world.service.set_personality(&id, &chosen(Level::Subtle, ""), 30).expect("chosen");
         let told = last(RunKind::Task);
-        assert!(told.contains("your voice shows lightly") && !told.contains("closing line"), "{told}");
+        assert!(told.contains("word choice and rhythm") && !told.contains("closing line"), "{told}");
         world.service.set_personality(&id, &chosen(Level::Own, LOG), 40).expect("chosen");
         assert!(last(RunKind::Task).contains("the way the person asked you to talk"), "{name}");
         let sorting = "Sort these.";

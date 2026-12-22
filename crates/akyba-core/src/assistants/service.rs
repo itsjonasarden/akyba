@@ -2155,12 +2155,14 @@ impl Service {
             return;
         }
         self.held_back.lock().expect("not poisoned").insert(assistant.id.clone(), Vec::new());
-        let (told, voice) = self.with_files(&assistant.id, |home| {
+        let (told, (voice, decide)) = self.with_files(&assistant.id, |home| {
             let chosen = Personality::load(&home.personality());
-            let voice = personality::telling_voice(&assistant.name, &chosen);
-            (told_before(&Thread::at(&home.thread()).messages(), items), voice)
+            let persona = persona::find(&assistant.persona);
+            let voice = personality::telling_voice(persona, &assistant.name, &chosen);
+            let decide = personality::decide_first(&assistant.name, &chosen);
+            (told_before(&Thread::at(&home.thread()).messages(), items), (voice, decide))
         });
-        let prompt = frame::tell_prompt(&job.what, &job.why, &voice, items, &told);
+        let prompt = frame::tell_prompt(&job.what, &job.why, &voice, items, &told) + &decide;
         let mut result = self.turn(assistant, RunKind::Telling, &prompt, None, now);
         super::job_runs::honest(&mut result);
         let came = Came::of(&result);

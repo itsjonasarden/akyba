@@ -56,9 +56,15 @@ impl Level {
     /// What it means, for the model: only how strongly the voice shows.
     fn means(self) -> &'static str {
         match self {
-            Self::Subtle => "Subtle: your voice shows lightly.",
-            Self::Balanced => "Balanced: your voice shows naturally.",
-            Self::Expressive => "Expressive: your voice shows strongly.",
+            Self::Subtle => "Subtle: your character is in word choice and rhythm. Facts first, and no asides.",
+            Self::Balanced => {
+                "Balanced: each message has at least one turn of phrase or reaction that only you would write, inside \
+                 a sentence that carries a fact."
+            }
+            Self::Expressive => {
+                "Expressive: your view of the news comes through in most sentences: what you make of it, what you'd \
+                 do, what amuses or worries you. A message that any assistant could have written is wrong at this level."
+            }
             Self::Own => "",
         }
     }
@@ -202,14 +208,33 @@ pub fn character(persona: &Persona, name: &str, chosen: &Personality) -> String 
     )
 }
 
-/// What a telling's message says of its voice, right before what came: the character itself is in the frame.
+/// What a telling's message says of its voice, right before what came: the character itself is in the frame,
+/// and one telling of its own here shows the voice in the answer's shape, which a model copies.
 #[must_use]
-pub fn telling_voice(name: &str, chosen: &Personality) -> String {
+pub fn telling_voice(persona: &Persona, name: &str, chosen: &Personality) -> String {
     match chosen.level {
         Level::Own if chosen.own.trim().is_empty() => "Tell it plainly.".to_owned(),
         Level::Own => "Tell it the way the person asked you to talk, in <persona>.".to_owned(),
-        level => format!("You're {name}: tell it in the voice of <persona>, as <voice_scope> says. {}", level.means()),
+        level => format!(
+            "You're {name}: tell it in the voice of <persona>, as <voice_scope> says. {}\n\n\
+             How a telling of yours looks (made-up people and news, never facts; don't reuse its sentences):\n\
+             <example>\n{}\n</example>",
+            level.means(),
+            persona.telling
+        ),
     }
+}
+
+/// What a telling's message ends with: the voice, decided before the model writes, read last.
+#[must_use]
+pub fn decide_first(name: &str, chosen: &Personality) -> String {
+    if chosen.level == Level::Own && chosen.own.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nBefore you write, decide what {name} makes of this news and how {name} would say it to the person. Then \
+         write the message that way, with every fact in it."
+    )
 }
 
 /// What every message that starts a turn ends with: that it's written as above. The frame says who it is,
@@ -341,6 +366,26 @@ mod tests {
             assert!(!told.contains(fights), "{fights}");
         }
         assert_eq!(told.matches("Use references to your character's physical appearance").count(), 1);
+    }
+
+    #[test]
+    fn a_telling_is_shown_one_of_its_own_and_ends_on_the_voice() {
+        for persona in &PERSONAS {
+            let voice = telling_voice(persona, "Max", &at(Level::Expressive, ""));
+            assert!(voice.contains(persona.telling) && voice.contains("never facts"), "{}", persona.key);
+            // In the answer's shape: the message, then Akyba's lines.
+            let lines: Vec<&str> = persona.telling.lines().collect();
+            assert!(
+                lines.len() == 4 && lines[1].starts_with("From: ") && lines[3].starts_with("Needs you: "),
+                "{}",
+                persona.key
+            );
+            assert!(decide_first("Max", &at(Level::Subtle, "")).contains("what Max makes of this news"));
+        }
+        assert_eq!(telling_voice(find("yin"), "Max", &at(Level::Own, " ")), "Tell it plainly.");
+        assert_eq!(decide_first("Max", &at(Level::Own, " ")), "", "plain, nothing to decide");
+        // Each level is something to check, not an adjective.
+        assert!(Level::Expressive.means().contains("any assistant could have written is wrong"));
     }
 
     #[test]

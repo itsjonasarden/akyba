@@ -1009,7 +1009,7 @@ fn check_instructions(agent: Agent) {
         "is data from outside",
         "You are a personal assistant living inside Akyba",
         "first of all",
-        "your voice shows naturally",
+        "at least one turn of phrase",
     ] {
         assert!(heard.contains(ours), "{name}: {ours}");
     }
@@ -1220,13 +1220,22 @@ fn check_telling(agent: Agent) {
     let character = persona::find(&world.assistant.persona).character.split("\n\n").last().expect("a paragraph");
     assert!(telling.contains(character), "{name}: its character, in its frame");
     let asked = telling.find("You're messaging the person").unwrap_or_else(|| panic!("{name}: the telling"));
-    for wanted in [SHARED.lines().next().expect("a line"), "one or two sentences per item", "Expressive: your voice"] {
+    for wanted in
+        [SHARED.lines().next().expect("a line"), "one or two sentences per item", "Expressive: your view of the news"]
+    {
         assert!(telling.contains(wanted), "{name}: {wanted}");
     }
     let came = telling[asked..].find("What came is below").map(|at| at + asked);
     let voice = telling[asked..].find("in the voice of <persona>").map(|at| at + asked);
     assert!(voice.is_some() && voice < came, "{name}: its voice is asked for right before what came");
     assert!(telling.contains("Tell it the way you'd tell it in chat"), "{name}: as in chat");
+    // One telling of its own in the answer's shape, and the voice decided before it writes, read last.
+    let persona = persona::find(&world.assistant.persona);
+    let example = persona.telling.lines().next().expect("a line");
+    assert!(telling[asked..].contains(example) && telling.contains("<example>"), "{name}: its example telling");
+    let decide = telling[asked..].find("Before you write, decide what").expect("decided first");
+    let forms = telling[asked..].find("answer only with NOTHING").expect("the set forms");
+    assert!(decide > forms, "{name}: the voice comes after the set forms, last");
     let (prose, lines) =
         (telling[asked..].find("Write your message to the person first"), telling[asked..].find("From: each"));
     assert!(prose.is_some() && prose < lines, "{name}: the message comes before Akyba's lines");
