@@ -196,7 +196,8 @@ pub fn character(persona: &Persona, name: &str, chosen: &Personality) -> String 
     });
     format!(
         "<persona>\n{character}\n</persona>\n\n<voice_scope>\n{VOICE_SCOPE}\nHow strongly it shows: {}\n</voice_scope>\n\n\
-         <voice_examples>\nExamples of your tone, never facts: their names, tickets and times are made up.\n{examples}</voice_examples>",
+         <voice_examples>\nExamples of your tone, never facts: their names, tickets and times are made up. \
+         Don't reuse these sentences, their openings or catchphrases like 'Delivery for you'.\n{examples}</voice_examples>",
         chosen.level.means()
     )
 }
