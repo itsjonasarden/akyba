@@ -10,6 +10,7 @@ pub mod chat;
 pub mod connections;
 pub mod conversation;
 pub mod corner;
+pub mod drag_debug;
 pub mod floating;
 pub mod http;
 pub mod jobs;

@@ -70,6 +70,7 @@ pub fn start(cx: &mut App) {
         return;
     }
     cx.set_global(Floats::default());
+    super::drag_debug::watch_mouse();
     cx.observe_global::<super::Shown>(sync).detach();
     cx.observe_global::<super::on_screen::Choices>(sync).detach();
 }
@@ -341,12 +342,9 @@ struct Press {
     lifted: bool,
 }
 
-/// For the person to send when something's wrong (`AKYBA_DEBUG=1`, Akyba started from a terminal):
-/// what the assistant's windows do, on stderr.
+/// For the person to send when something's wrong: see [`super::drag_debug`].
 fn debug(what: impl std::fmt::Display) {
-    if std::env::var_os("AKYBA_DEBUG").is_some() {
-        eprintln!("Assistants on the Mac: {what}");
-    }
+    super::drag_debug::note(what);
 }
 
 /// What's asked to show beside it that needs its window to be made in: a card, or its chat.
@@ -508,7 +506,7 @@ impl Floating {
     /// displays, its card's window with it; let go where it was, it's a click. The drag's own loop
     /// takes the button's release and returns then, which is the drop. Only that, or the release
     /// reaching its window, ends the press; nothing else moves the window.
-    fn pressed(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn pressed(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.prevent_default();
         cx.stop_propagation();
         if self.press.take().is_some() {
@@ -517,13 +515,28 @@ impl Floating {
             self.lands(window, cx);
         }
         self.press = Some(Press { origin: window.origin_on_desktop(), lifted: false });
-        debug("pressed");
+        let origin = window.origin_on_desktop();
+        debug(format_args!(
+            "pressed at {:.0},{:.0} (first mouse {}, clicks {}), the window at {:.0},{:.0}, the button {}; {}",
+            f32::from(event.position.x),
+            f32::from(event.position.y),
+            event.first_mouse,
+            event.click_count,
+            f32::from(origin.x),
+            f32::from(origin.y),
+            if window.left_button_down() { "down" } else { "up" },
+            super::drag_debug::panel(window),
+        ));
         let returned = window.drag_from_press();
         self.drag_watch = Some(cx.spawn_in(window, async move |this, cx| {
             // Cancelled when no drag could start: then the release reaches its window.
             if returned.await.is_err() {
+                debug("no drag started: the button was up before it could");
                 return;
             }
+            let _ = this.update_in(cx, |_, window, _| {
+                debug(format_args!("the drag returned; {}", super::drag_debug::panel(window)));
+            });
             // Its window may be busy a moment: asked again while the press is there.
             while this.update_in(cx, |this, window, cx| this.let_go("the drag returned", window, cx)).is_err() {
                 if !this.read_with(cx, |this, _| this.press.is_some()).unwrap_or(false) {
@@ -550,6 +563,7 @@ impl Floating {
         let Some(press) = &mut self.press else { return true };
         if !press.lifted && Self::moved_since(press.origin, window) {
             press.lifted = true;
+            debug(format_args!("carried: its window moved; {}", super::drag_debug::panel(window)));
             self.menu = None;
             self.carry(Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
             super::sounds::play(&self.id, Sound::Pickup, cx);
@@ -557,7 +571,7 @@ impl Floating {
         if window.left_button_down() {
             return false;
         }
-        debug("the button is up");
+        debug(format_args!("the button is up; {}", super::drag_debug::panel(window)));
         self.lands(window, cx);
         true
     }
@@ -573,7 +587,11 @@ impl Floating {
     /// The press is over, as `seen`: set down where the window server dragged the window, a
     /// click, or, picked up and brought back, only no longer carried.
     fn let_go(&mut self, seen: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(press) = self.press.take() else { return };
+        debug(format_args!("let go: {seen}; {}", super::drag_debug::panel(window)));
+        let Some(press) = self.press.take() else {
+            debug("no press was held");
+            return;
+        };
         match desk::release(press.lifted, Self::moved_since(press.origin, window)) {
             Release::SetDown => {
                 let now = rect(window.bounds());
