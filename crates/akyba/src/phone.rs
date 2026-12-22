@@ -2596,7 +2596,7 @@ fn ask(
 pub fn tell_of_move(pane: String, title: String, body: String, cx: &mut App) {
     let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
     let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
-    phones.push_alert(&push::Alert { pane, kind: "failed", title, body, answerable: false }, cx);
+    phones.push_alert(&push::Alert { pane, kind: "failed", title, body, answerable: false, sound: None }, cx);
 }
 
 /// Tells the phones and linked Macs that follow the assistants what happened. An assistant whose

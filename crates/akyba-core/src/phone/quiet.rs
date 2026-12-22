@@ -103,7 +103,14 @@ mod tests {
     use super::*;
 
     fn alert(pane: &str, kind: &'static str) -> Alert {
-        Alert { pane: pane.into(), kind, title: format!("ABC-{pane}"), body: String::new(), answerable: false }
+        Alert {
+            pane: pane.into(),
+            kind,
+            title: format!("ABC-{pane}"),
+            body: String::new(),
+            answerable: false,
+            sound: None,
+        }
     }
 
     fn panes(alerts: &[Alert]) -> Vec<(&str, &str)> {

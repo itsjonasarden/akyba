@@ -47,6 +47,9 @@ pub struct Settings {
     /// Each group's panes stay in order of their agents' states: what needs you first, then
     /// finished turns, then work going on, then the rest. Off, nothing moves by itself.
     pub sort_panes_by_state: bool,
+    /// Assistants make their characters' sounds: petted, picked up, set down, and in what they tell you.
+    /// Each assistant's own switch, when it has one, wins.
+    pub assistant_sounds: bool,
     /// The macOS sound played when an agent needs you (`Tink`); none when missing.
     pub needs_you_sound: Option<String>,
     /// Akyba's Dock icon says how many agents need you.
@@ -362,6 +365,7 @@ impl Default for Settings {
             keep_awake: false,
             sort_panes_by_state: false,
             needs_you_sound: None,
+            assistant_sounds: true,
             dock_badge: true,
             show_hints: true,
             hints_seen: Vec::new(),

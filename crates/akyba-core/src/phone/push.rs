@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agents::state::AgentState;
+use crate::assistants::sounds::Sound;
 
 /// Where a phone's pushes go, as it registered them: the relay's handles and its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +108,10 @@ pub struct Alert {
     /// the category instead.
     #[serde(skip)]
     pub answerable: bool,
+    /// An assistant's own sound (`akyba-<persona>-<event>.caf`), sealed with the rest: the relay and Apple
+    /// hear only the default one. None when its sounds are off, and for a pane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
 }
 
 impl Alert {
@@ -131,15 +136,17 @@ pub fn assistant_key(assistant: &str) -> String {
     format!("assistant:{assistant}")
 }
 
-/// A notification from an assistant: something urgent, its digest, or an action waiting.
+/// A notification from an assistant: something urgent, its digest, or an action waiting. `sound` is its
+/// persona's key and what the notification is, when its sounds are on.
 #[must_use]
-pub fn assistant_alert(assistant: &str, title: &str, body: &str) -> Alert {
+pub fn assistant_alert(assistant: &str, title: &str, body: &str, sound: Option<(&str, Sound)>) -> Alert {
     Alert {
         pane: assistant_key(assistant),
         kind: ASSISTANT,
         title: title.to_owned(),
         body: body.to_owned(),
         answerable: false,
+        sound: sound.map(|(persona, sound)| sound.file(persona)),
     }
 }
 
@@ -173,7 +180,7 @@ pub fn alerts<S: std::hash::BuildHasher>(before: &HashMap<String, AgentState, S>
                 AgentState::Shell | AgentState::Idle | AgentState::Working => return None,
             };
             let answerable = pane.state == AgentState::NeedsYou && pane.answerable;
-            Some(Alert { pane: pane.id.clone(), kind, title, body, answerable })
+            Some(Alert { pane: pane.id.clone(), kind, title, body, answerable, sound: None })
         })
         .collect()
 }
@@ -381,6 +388,7 @@ mod tests {
                     title: "ABC-1 needs you".into(),
                     body: "Bash: pnpm db:migrate".into(),
                     answerable: true,
+                    sound: None,
                 },
                 Alert {
                     pane: "2".into(),
@@ -388,6 +396,7 @@ mod tests {
                     title: "ABC-2 is done".into(),
                     body: "It's your turn.".into(),
                     answerable: false,
+                    sound: None,
                 },
             ],
             "a pane that already needed you, or is new, says nothing"
@@ -418,6 +427,7 @@ mod tests {
             title: "ABC-1 needs you".into(),
             body: "Bash: rm -rf build".into(),
             answerable: true,
+            sound: None,
         };
         let payload = alert_payload(KEY, &alert, "Studio").expect("a payload");
         let text = payload.to_string();
@@ -444,6 +454,7 @@ mod tests {
             title: "ABC-1 is done".into(),
             body: String::new(),
             answerable: false,
+            sound: None,
         };
         assert_eq!(collapse_id(&alert("4294967297-12")), Some("4294967297-12"), "the pane's id");
         assert_eq!(collapse_id(&alert("")), None);
@@ -497,7 +508,8 @@ mod tests {
 
     #[test]
     fn an_assistant_notifies_once_until_its_thread_is_read_under_its_own_key() {
-        let alert = assistant_alert("asst-1797000000", "Spool: ABC-123 is down", "sam@example.com wrote at 09:00.");
+        let alert =
+            assistant_alert("asst-1797000000", "Spool: ABC-123 is down", "sam@example.com wrote at 09:00.", None);
         assert_eq!(collapse_id(&alert), Some("assistant:asst-1797000000"));
         let mut unseen = super::super::quiet::Unseen::default();
         assert_eq!(unseen.pass(vec![alert.clone()]).len(), 1);
@@ -513,5 +525,17 @@ mod tests {
         assert!(!targets.wants(ASSISTANT), "an older phone's needs-you switch is the one it has");
         targets.choose(None, None, Some(true));
         assert!(targets.wants(ASSISTANT) && !targets.wants("needs_you"), "then one of its own");
+    }
+
+    #[test]
+    fn an_assistants_sound_is_sealed_and_apple_hears_the_default() {
+        let sounding = assistant_alert("asst-1", "Spool: ABC-123 is down", "It is.", Some(("spool", Sound::NeedsYou)));
+        assert_eq!(serde_json::to_value(&sounding).expect("JSON")["sound"], "akyba-spool-needs-you.caf");
+        let quiet = assistant_alert("asst-1", "Spool: ABC-123 is down", "It is.", None);
+        assert!(serde_json::to_value(&quiet).expect("JSON").get("sound").is_none(), "its sounds are off");
+        let key = STANDARD.encode([7u8; 32]);
+        let payload = alert_payload(&key, &sounding, "Studio").expect("sealed");
+        assert_eq!(payload["aps"]["sound"], "default", "the character stays sealed");
+        assert!(!payload.to_string().contains("spool"), "{payload}");
     }
 }

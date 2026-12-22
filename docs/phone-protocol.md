@@ -169,9 +169,14 @@ While the app isn't open, the Mac reaches the phone through Akyba's relay (`rela
 - A handle comes from the relay's `POST /register` `{token, environment, kind}` (`kind`: `device`,
   `activity` or `activity-start`); it's the push token sealed with the relay's secret.
 - `key`: 32 random bytes, base64, the same for every Mac. Notifications carry `sealed`: the
-  words (`{pane, kind, title, body}`) sealed with it, AES-256-GCM, nonce + ciphertext + tag in
+  words (`{pane, kind, title, body, sound?}`) sealed with it, AES-256-GCM, nonce + ciphertext + tag in
   base64 (CryptoKit's `SealedBox(combined:)`). What Apple shows otherwise is only "An agent needs
   you." (or is done, or failed). `pane` and `kind` are in the clear.
+- `sound`, only in an assistant's: its character's sound, `akyba-<persona>-<event>.caf`, with
+  `needs-you` for something that can't wait or an action held for the person, `brief-ready` for a
+  digest and `notification` for the rest; left out when the Mac's assistant sounds are off (for
+  everyone, or for that assistant) or it's in quiet hours. `aps.sound` stays `default`, so the relay
+  and Apple never learn the character.
 - A notification goes once per pane until the pane is seen (`attach`, `chat` with `follow`,
   `paste`, `answer` or `choose` for it, or shown on the Mac), and once more when a finished pane then
   needs you or fails; none while the person is at the Mac. The Mac sends the relay `collapse`, the

@@ -39,6 +39,7 @@ use akyba_core::assistants::personality::Personality;
 use akyba_core::assistants::reach::{Look, Places, Reach};
 use akyba_core::assistants::runner::{self, LoginPath};
 use akyba_core::assistants::service::{Act, Connection as Connected, Event, Listed, Row, Service, Setup};
+use akyba_core::assistants::sounds;
 use akyba_core::assistants::thread::Message;
 use akyba_core::assistants::{Assistant, Engine};
 use gpui_kit::{App, AppContext as _, Global, Task};
@@ -247,7 +248,8 @@ fn me() -> String {
 
 /// Tells the person what needs them: a Mac notification, and a push when they're away.
 fn tell(events: &[Event], cx: &mut App) {
-    let wanted = crate::settings::load().notify_needs_you;
+    let settings = crate::settings::load();
+    let wanted = settings.notify_needs_you;
     for event in events {
         let (title, body) = match event {
             Event::Urgent { name, title, body, .. } => (format!("{name}: {title}"), body),
@@ -260,7 +262,13 @@ fn tell(events: &[Event], cx: &mut App) {
             let key = akyba_core::phone::push::assistant_key(assistant);
             crate::shell::notify::post_opening(&key, &title, body, true, Some(&opens));
         }
-        crate::phone::push_assistant(&akyba_core::phone::push::assistant_alert(assistant, &title, body), cx);
+        let sound = cx.try_global::<Shown>().and_then(|shown| {
+            let whose = shown.list.iter().find(|each| each.id == assistant)?;
+            let quiet = quiet_now(&whose.notify);
+            sounds::of_assistant(whose, settings.assistant_sounds, sounds::of_event(event)?, quiet)
+        });
+        let alert = akyba_core::phone::push::assistant_alert(assistant, &title, body, sound);
+        crate::phone::push_assistant(&alert, cx);
     }
     if !events.is_empty() {
         crate::phone::assistants_changed(events, cx);
