@@ -7,8 +7,9 @@
 //! its own; its card or chat, and its menu, are windows of their own shown only while open and
 //! attached to it as child windows, so macOS moves them with it and keeps them in front of it
 //! together. All are panels with no frame or shadow that never bring Akyba forward; only a click into
-//! a message box gives its window the keyboard. A press on the assistant has the window server drag
-//! it, smoothly and across displays; let go where it was, it's a click. It stays where it was put
+//! a message box gives its window the keyboard. A press on the assistant is followed by Akyba
+//! itself until the button comes up: past three points its window follows the pointer, across displays;
+//! less is a click. It stays where it was put
 //! down on each display, across launches. Where it and its card go is decided in
 //! `akyba_core::assistants::desk`.
 
@@ -26,7 +27,7 @@ use akyba_design::{size, space};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, Global,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, PlatformDisplay,
-    Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, div, point, px,
 };
 
@@ -38,12 +39,8 @@ use super::sprites::{self, Picture};
 use crate::chrome;
 use crate::theme::len;
 
-/// How often a press is asked whether it was let go: the window server takes the release of a drag.
-const PRESS_POLL: Duration = Duration::from_millis(16);
 /// How often a card's time is counted.
 const TICK: Duration = Duration::from_millis(250);
-/// How far the window must have moved under a press for it to be a drag, not a click, in points.
-const MOVED_AFTER: f32 = 3.;
 /// How long being picked up and set down take when their pictures aren't read yet.
 const PICKUP: Duration = Duration::from_millis(420);
 const LAND: Duration = Duration::from_millis(600);
@@ -255,7 +252,7 @@ fn open(row: Row, cx: &mut App) {
 }
 
 /// Makes `child` a child window of `parent` (AppKit's `addChildWindow:ordered:`, above it): macOS
-/// moves it with its parent, also while the window server drags that, and orders them together.
+/// moves it with its parent, also while it's carried, and orders them together.
 #[expect(
     unsafe_code,
     reason = "GPUI has no child windows: AppKit's own call, on the main thread, with both windows open"
@@ -335,11 +332,93 @@ impl Drop for Outside {
     }
 }
 
-/// A press on the assistant: where the window was when it went down, and whether the window has
-/// moved since, the window server dragging it.
+/// A press on the assistant, followed by Akyba: AppKit's mouse events for it go to [`Follow`] until the
+/// button comes up, and what they come to to the task that hears them.
 struct Press {
-    origin: Point<Pixels>,
-    lifted: bool,
+    _follow: Follow,
+    _heard: Task<()>,
+}
+
+/// What following a press hears.
+#[derive(Debug, Clone, Copy)]
+enum Heard {
+    /// The pointer went past `desk::LIFT`: it's carried from now on.
+    Lifted,
+    /// The button came up.
+    Up(Release),
+}
+
+/// Follows a press on the assistant the standard AppKit way: a local monitor takes the button's drags
+/// and its release, wherever the pointer goes, before anything else sees them. Past `desk::LIFT` the
+/// panel's own origin follows the pointer (its card's and menu's windows are its children, and follow by
+/// themselves); nothing else of Akyba's runs while it does. Removed when dropped.
+struct Follow {
+    monitor: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
+}
+
+impl Follow {
+    #[expect(
+        unsafe_code,
+        reason = "an AppKit event monitor and the panel's frame, on the main thread, while GPUI keeps the panel open"
+    )]
+    fn start(panel: *mut objc2::runtime::AnyObject, told: async_channel::Sender<Heard>) -> Self {
+        use block2::RcBlock;
+        use objc2_app_kit::{NSEvent, NSEventMask, NSEventType};
+        use objc2_foundation::{NSPoint, NSRect};
+        // SAFETY: the panel is open, read on the main thread.
+        let frame: NSRect = unsafe { objc2::msg_send![panel, frame] };
+        let pointer = NSEvent::mouseLocation();
+        #[expect(clippy::cast_possible_truncation, reason = "points on a desktop, well within an f32")]
+        let carry = std::cell::RefCell::new(desk::Carry::new(
+            [pointer.x as f32, pointer.y as f32],
+            [frame.origin.x as f32, frame.origin.y as f32],
+        ));
+        let done = std::cell::Cell::new(false);
+        let panel = panel as usize;
+        let block = RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit hands over a live event for the length of this call.
+            let event = unsafe { event.as_ref() };
+            let pass = std::ptr::from_ref(event).cast_mut();
+            if done.get() {
+                return pass;
+            }
+            if event.r#type() == NSEventType::LeftMouseUp {
+                done.set(true);
+                let _ = told.try_send(Heard::Up(carry.borrow().release()));
+                return pass;
+            }
+            let pointer = NSEvent::mouseLocation();
+            let mut carry = carry.borrow_mut();
+            let was = carry.lifted();
+            #[expect(clippy::cast_possible_truncation, reason = "points on a desktop, well within an f32")]
+            if let Some([x, y]) = carry.follow([pointer.x as f32, pointer.y as f32]) {
+                let to = NSPoint::new(f64::from(x), f64::from(y));
+                // SAFETY: the panel stays open while it's pressed: its view holds this monitor.
+                unsafe {
+                    let _: () = objc2::msg_send![panel as *mut objc2::runtime::AnyObject, setFrameOrigin: to];
+                }
+                if !was {
+                    let _ = told.try_send(Heard::Lifted);
+                }
+            }
+            // Taken here: nothing else follows the press.
+            std::ptr::null_mut()
+        });
+        let mask = NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
+        // SAFETY: the block passes events on unchanged or takes them; the monitor is removed on drop.
+        let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
+        Self { monitor }
+    }
+}
+
+impl Drop for Follow {
+    #[expect(unsafe_code, reason = "removing the monitor `start` added, on the main thread")]
+    fn drop(&mut self) {
+        if let Some(monitor) = self.monitor.take() {
+            // SAFETY: returned by AppKit when it was added, and removed once.
+            unsafe { objc2_app_kit::NSEvent::removeMonitor(&monitor) };
+        }
+    }
 }
 
 /// For the person to send when something's wrong: see [`super::drag_debug`].
@@ -385,8 +464,6 @@ pub struct Floating {
     /// The windows beside it, by what they show; one being opened has no window yet.
     beside: HashMap<Part, Beside>,
     press: Option<Press>,
-    press_watch: Option<Task<()>>,
-    drag_watch: Option<Task<()>>,
     /// While its menu's window is open: clicks anywhere else close it.
     outside: Option<(Outside, Task<()>)>,
     /// The carrying picture showing, and since when.
@@ -433,8 +510,6 @@ impl Floating {
             typed: None,
             beside: HashMap::new(),
             press: None,
-            press_watch: None,
-            drag_watch: None,
             outside: None,
             carrying: None,
             carried_task: None,
@@ -497,114 +572,56 @@ impl Floating {
         }
     }
 
-    fn moved_since(origin: Point<Pixels>, window: &Window) -> bool {
-        let now = window.origin_on_desktop();
-        f32::from(now.x - origin.x).hypot(f32::from(now.y - origin.y)) >= MOVED_AFTER
-    }
-
-    /// A press on the assistant: the window server drags its window from it, smoothly and across
-    /// displays, its card's window with it; let go where it was, it's a click. The drag's own loop
-    /// takes the button's release and returns then, which is the drop. Only that, or the release
-    /// reaching its window, ends the press; nothing else moves the window.
+    /// A press on the assistant: followed by Akyba until the button comes up, wherever the pointer goes.
+    /// Past three points it's carried, its window with the pointer; less is a click.
     fn pressed(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.prevent_default();
         cx.stop_propagation();
         if self.press.take().is_some() {
-            // The last press's end was never heard: a new one means it was let go.
+            // The last press's release was never heard: a new one means it was let go.
             debug("a press that never ended is dropped");
-            self.lands(window, cx);
         }
-        self.press = Some(Press { origin: window.origin_on_desktop(), lifted: false });
-        let origin = window.origin_on_desktop();
         debug(format_args!(
-            "pressed at {:.0},{:.0} (first mouse {}, clicks {}), the window at {:.0},{:.0}, the button {}; {}",
+            "pressed at {:.0},{:.0} (first mouse {}, clicks {}); {}",
             f32::from(event.position.x),
             f32::from(event.position.y),
             event.first_mouse,
             event.click_count,
-            f32::from(origin.x),
-            f32::from(origin.y),
-            if window.left_button_down() { "down" } else { "up" },
             super::drag_debug::panel(window),
         ));
-        let returned = window.drag_from_press();
-        self.drag_watch = Some(cx.spawn_in(window, async move |this, cx| {
-            // Cancelled when no drag could start: then the release reaches its window.
-            if returned.await.is_err() {
-                debug("no drag started: the button was up before it could");
-                return;
-            }
-            let _ = this.update_in(cx, |_, window, _| {
-                debug(format_args!("the drag returned; {}", super::drag_debug::panel(window)));
-            });
-            // Its window may be busy a moment: asked again while the press is there.
-            while this.update_in(cx, |this, window, cx| this.let_go("the drag returned", window, cx)).is_err() {
-                if !this.read_with(cx, |this, _| this.press.is_some()).unwrap_or(false) {
-                    break;
-                }
-                cx.background_executor().timer(PRESS_POLL).await;
-            }
-        }));
-        self.press_watch = Some(cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(PRESS_POLL).await;
-                let over = this.update_in(cx, Self::follow_press);
-                if !matches!(over, Ok(false)) {
+        let Some(panel) = super::drag_debug::ns_window(window) else { return };
+        let (told, heard) = async_channel::unbounded();
+        let follow = Follow::start(panel, told);
+        let heard = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(heard) = heard.recv().await {
+                let up = matches!(heard, Heard::Up(_));
+                let _ = this.update_in(cx, |this, window, cx| this.heard(heard, window, cx));
+                if up {
                     break;
                 }
             }
-        }));
+        });
+        self.press = Some(Press { _follow: follow, _heard: heard });
         cx.notify();
     }
 
-    /// Shows it carried once its window moves, and stops showing that once the button is up. It
-    /// only changes the picture: the press ends when the drag returns. True once that's done.
-    fn follow_press(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(press) = &mut self.press else { return true };
-        if !press.lifted && Self::moved_since(press.origin, window) {
-            press.lifted = true;
-            debug(format_args!("carried: its window moved; {}", super::drag_debug::panel(window)));
-            self.menu = None;
-            self.carry(Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
-            super::sounds::play(&self.id, Sound::Pickup, cx);
-        }
-        if window.left_button_down() {
-            return false;
-        }
-        debug(format_args!("the button is up; {}", super::drag_debug::panel(window)));
-        self.lands(window, cx);
-        true
-    }
-
-    /// Stops it looking carried, if it does.
-    fn lands(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if matches!(self.carrying, Some((Picture::Pickup | Picture::Drag, _))) {
-            self.carry(Picture::Land, None, LAND, window, cx);
-            super::sounds::play(&self.id, Sound::Land, cx);
-        }
-    }
-
-    /// The press is over, as `seen`: set down where the window server dragged the window, a
-    /// click, or, picked up and brought back, only no longer carried.
-    fn let_go(&mut self, seen: &str, window: &mut Window, cx: &mut Context<Self>) {
-        debug(format_args!("let go: {seen}; {}", super::drag_debug::panel(window)));
-        let Some(press) = self.press.take() else {
-            debug("no press was held");
-            return;
-        };
-        match desk::release(press.lifted, Self::moved_since(press.origin, window)) {
-            Release::SetDown => {
-                let now = rect(window.bounds());
-                debug(format_args!("dragged to {:.0},{:.0}; {seen}", now.left, now.top));
-                self.put_down(now, window, cx);
+    /// What following a press heard: carried from now on, or the button up.
+    fn heard(&mut self, heard: Heard, window: &mut Window, cx: &mut Context<Self>) {
+        match heard {
+            Heard::Lifted => {
+                debug(format_args!("carried; {}", super::drag_debug::panel(window)));
+                self.menu = None;
+                self.carry(Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
+                super::sounds::play(&self.id, Sound::Pickup, cx);
             }
-            Release::Click => {
-                debug(format_args!("clicked; {seen}"));
-                self.clicked(cx);
-            }
-            Release::Lands => {
-                debug(format_args!("brought back; {seen}"));
-                self.lands(window, cx);
+            Heard::Up(release) => {
+                debug(format_args!("let go: {release:?}; {}", super::drag_debug::panel(window)));
+                // Ends following it.
+                self.press = None;
+                match release {
+                    Release::SetDown => self.put_down(rect(window.bounds()), window, cx),
+                    Release::Click => self.clicked(cx),
+                }
             }
         }
         cx.notify();
@@ -910,10 +927,6 @@ impl Floating {
                 }
             })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::pressed))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.let_go("the release reached it", window, cx)),
-            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1096,7 +1109,7 @@ impl Render for Floating {
             return div().into_any_element();
         };
         self.sync_card(cx);
-        // While it's pressed the window server may be dragging the window: nothing moves it.
+        // While it's pressed the pointer may be carrying the window: nothing else moves it.
         if self.press.is_none() {
             self.place(window, cx);
         }

@@ -42,19 +42,15 @@ fn buttons() -> usize {
 
 /// The panel's state, for a line: its frame, level, whether it takes the mouse and moves by its
 /// background, whether it's key or main, and the buttons down.
+/// Nothing while debugging is off.
 #[expect(unsafe_code, reason = "reading an NSWindow's properties on the main thread, while GPUI keeps it open")]
 pub fn panel(window: &Window) -> String {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let view = match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
-        Ok(RawWindowHandle::AppKit(appkit)) => appkit.ns_view.as_ptr().cast::<AnyObject>(),
-        _ => return "no panel".to_owned(),
-    };
-    // SAFETY: the view GPUI draws in, alive while its window is; each call only reads.
+    if !on() {
+        return String::new();
+    }
+    let Some(panel) = ns_window(window) else { return "no panel".to_owned() };
+    // SAFETY: the window GPUI draws in, open while it is; each call only reads.
     unsafe {
-        let panel: *mut AnyObject = objc2::msg_send![view, window];
-        if panel.is_null() {
-            return "no panel".to_owned();
-        }
         let frame: NSRect = objc2::msg_send![panel, frame];
         let level: isize = objc2::msg_send![panel, level];
         let ignores: Bool = objc2::msg_send![panel, ignoresMouseEvents];
@@ -78,6 +74,19 @@ pub fn panel(window: &Window) -> String {
             buttons(),
         )
     }
+}
+
+/// The `NSWindow` a GPUI window draws in.
+#[expect(unsafe_code, reason = "a view's `window`, on the main thread, of a view GPUI keeps open")]
+pub fn ns_window(window: &Window) -> Option<*mut AnyObject> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let view = match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::AppKit(appkit)) => appkit.ns_view.as_ptr().cast::<AnyObject>(),
+        _ => return None,
+    };
+    // SAFETY: the view GPUI draws in, alive while its window is.
+    let panel: *mut AnyObject = unsafe { objc2::msg_send![view, window] };
+    (!panel.is_null()).then_some(panel)
 }
 
 /// Notes every left press, drag start and release AppKit hands Akyba, before anything handles it: the

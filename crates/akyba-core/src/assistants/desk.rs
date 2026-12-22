@@ -7,25 +7,56 @@
 
 use super::places::Rect;
 
-/// What a press on the assistant comes to once the window server's drag returns, the button up.
+/// How far the pointer goes with the button down before a press carries the assistant, in points: less
+/// is a click.
+pub const LIFT: f32 = 3.;
+
+/// What a press on the assistant comes to when the button comes up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
-    /// Its window was dragged: it's set down where it is now.
+    /// It was carried: it's set down where it is now.
     SetDown,
-    /// It was let go where it was pressed: a click.
+    /// The pointer stayed within `LIFT` of where it went down: a click.
     Click,
-    /// It was picked up and brought back to where it was: it only stops looking carried.
-    Lands,
 }
 
-/// What a press comes to: `lifted` when it was seen carried while held, `moved` when its window is
-/// somewhere else now. Only a drag the window server did sets it down somewhere new.
-#[must_use]
-pub fn release(lifted: bool, moved: bool) -> Release {
-    match (lifted, moved) {
-        (_, true) => Release::SetDown,
-        (true, false) => Release::Lands,
-        (false, false) => Release::Click,
+/// A press on the assistant, followed by Akyba itself: where the pointer went down and where its window
+/// was then, both on the desktop in the same coordinates, and whether it has been carried. The window
+/// keeps the pointer's offset from it, so it moves with the pointer as if held there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Carry {
+    from: [f32; 2],
+    origin: [f32; 2],
+    lifted: bool,
+}
+
+impl Carry {
+    #[must_use]
+    pub fn new(pointer: [f32; 2], origin: [f32; 2]) -> Self {
+        Self { from: pointer, origin, lifted: false }
+    }
+
+    /// Where its window goes with the pointer at `pointer`: none while it's still a click. Once past
+    /// `LIFT` it's carried until the button comes up, also when the pointer comes back.
+    pub fn follow(&mut self, pointer: [f32; 2]) -> Option<[f32; 2]> {
+        let (dx, dy) = (pointer[0] - self.from[0], pointer[1] - self.from[1]);
+        if !self.lifted && dx.hypot(dy) < LIFT {
+            return None;
+        }
+        self.lifted = true;
+        Some([self.origin[0] + dx, self.origin[1] + dy])
+    }
+
+    /// Whether it's being carried.
+    #[must_use]
+    pub fn lifted(&self) -> bool {
+        self.lifted
+    }
+
+    /// What the press comes to when the button comes up.
+    #[must_use]
+    pub fn release(&self) -> Release {
+        if self.lifted { Release::SetDown } else { Release::Click }
     }
 }
 
@@ -98,11 +129,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_drag_sets_it_down_and_a_lift_brought_back_only_lands() {
-        assert_eq!(release(true, true), Release::SetDown);
-        assert_eq!(release(false, true), Release::SetDown, "moved before it was seen lifted");
-        assert_eq!(release(false, false), Release::Click);
-        assert_eq!(release(true, false), Release::Lands, "no click, nothing opens");
+    fn a_press_that_stays_within_three_points_is_a_click() {
+        let mut press = Carry::new([500., 300.], [440., 240.]);
+        assert_eq!(press.follow([501., 302.]), None, "a hand's tremble");
+        assert!(!press.lifted());
+        assert_eq!(press.release(), Release::Click);
+    }
+
+    #[test]
+    fn a_carried_window_keeps_the_pointers_offset_and_is_set_down_where_it_is() {
+        let mut press = Carry::new([500., 300.], [440., 240.]);
+        assert_eq!(press.follow([503., 300.]), Some([443., 240.]), "at three points it's carried");
+        assert_eq!(press.follow([300., 700.5]), Some([240., 640.5]));
+        assert_eq!(press.follow([-200., 1500.]), Some([-260., 1440.]), "onto another display");
+        // Brought back to where it was pressed, it's still carried: set down there, not a click.
+        assert_eq!(press.follow([500., 300.]), Some([440., 240.]));
+        assert_eq!(press.release(), Release::SetDown);
     }
 
     #[test]
