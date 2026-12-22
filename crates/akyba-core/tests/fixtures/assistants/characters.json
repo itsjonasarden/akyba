@@ -110,6 +110,42 @@
       "level": "balanced",
       "length": "normal",
       "does": "telling"
+    },
+    {
+      "name": "voice-yin-expressive-news",
+      "persona": "yin",
+      "level": "expressive",
+      "length": "normal",
+      "does": "telling",
+      "news_model": "gpt-6-luna"
+    },
+    {
+      "name": "voice-yin-expressive-main",
+      "persona": "yin",
+      "level": "expressive",
+      "length": "normal",
+      "does": "telling"
+    },
+    {
+      "name": "voice-null-balanced",
+      "persona": "null",
+      "level": "balanced",
+      "length": "normal",
+      "does": "telling"
+    },
+    {
+      "name": "voice-cache-balanced",
+      "persona": "cache",
+      "level": "balanced",
+      "length": "normal",
+      "does": "chat"
+    },
+    {
+      "name": "voice-socket-expressive",
+      "persona": "socket",
+      "level": "expressive",
+      "length": "normal",
+      "does": "telling"
     }
   ],
   "never_said": ["nothing for you", "needs nothing", "nothing needed", "m2", "m3", "d412"],

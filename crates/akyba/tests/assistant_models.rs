@@ -161,6 +161,8 @@ struct Case {
     persona: String,
     talks: Personality,
     length: Length,
+    /// The model its tellings run on; none for the one that sorts, the agent's default here.
+    news_model: Option<String>,
     /// The made-up servers there are, and whether each is on.
     servers: Vec<(String, bool)>,
     does: Does,
@@ -200,6 +202,7 @@ fn cases() -> Vec<Case> {
             persona,
             talks,
             length: Length::default(),
+            news_model: None,
             servers,
             does: Does::Asks(request),
         });
@@ -212,6 +215,7 @@ fn cases() -> Vec<Case> {
             persona: persona.to_owned(),
             talks,
             length: Length::default(),
+            news_model: None,
             servers: vec![(text(&failure["needs"]), true)],
             does: Does::Failure(text(&failure["job"]), strings(&failure["facts"])),
         });
@@ -233,6 +237,7 @@ fn cases() -> Vec<Case> {
         persona: persona.key.to_owned(),
         talks: Personality::default(),
         length: Length::default(),
+        news_model: None,
         servers: Vec::new(),
         does: Does::Digest(strings(&about["digest"]["facts"])),
     }));
@@ -251,6 +256,7 @@ fn cases() -> Vec<Case> {
                 level: serde_json::from_value(one["length"].clone()).expect("a length"),
                 own: String::new(),
             },
+            news_model: one["news_model"].as_str().map(str::to_owned),
             servers,
             does,
         });
@@ -450,6 +456,9 @@ impl World {
             left = names.map(|name| known.join(name)).filter(|folder| !folder.exists()).collect();
         }
         service.set_length(&assistant.id, &case.length, now.timestamp()).expect("its length");
+        let mut assistant = assistant;
+        assistant.engine.news_model.clone_from(&case.news_model);
+        service.save(&assistant).expect("its model for news");
         let world = Self { agent, dir, service, assistant, now, _bridge: bridge, left };
         world.switch_on(case);
         world
