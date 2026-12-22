@@ -43,6 +43,7 @@ pub mod schedule;
 pub mod servers;
 pub mod service;
 pub mod shape;
+pub mod sounds;
 pub mod talk;
 pub mod telling;
 pub mod thread;
@@ -211,6 +212,9 @@ pub struct NotifyPolicy {
     /// In quiet hours, urgent news waits too.
     #[serde(default)]
     pub quiet_means_silent: bool,
+    /// Its sounds, on or off; none follows the setting for every assistant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sounds: Option<bool>,
 }
 
 impl Default for NotifyPolicy {
@@ -226,6 +230,7 @@ impl Default for NotifyPolicy {
             status: Some(Schedule { days: Day::ALL[..5].to_vec(), at: "09:00".to_owned(), every: None, until: None }),
             quiet_hours: None,
             quiet_means_silent: false,
+            sounds: None,
         }
     }
 }
