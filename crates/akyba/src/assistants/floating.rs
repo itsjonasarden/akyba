@@ -1,31 +1,35 @@
-//! The assistants you put on your Mac (Where: On my Mac): each stands in a window of its own over
-//! every app, on every Space, also while Akyba has no window open, and does there what it does in
-//! Akyba's corner: what it has for you shows in its reply card, a click opens its chat, a right click
-//! its menu. The window keeps room for the biggest of those beside the assistant, has no frame, is
-//! transparent around them, and lets the pointer through everywhere else. It never brings Akyba forward or takes the
-//! keyboard: only a click into its message box does. The assistant is dragged anywhere on any
-//! display, the window with it, and stays where it was put down on each display, across launches.
-//! Where it goes and what it catches is decided in `akyba_core::assistants::desk`.
+//! The assistants you put on your Mac (Where: On my Mac): each stands over every app, on every
+//! Space, also while Akyba has no window open, and does there what it does in Akyba's corner: what it
+//! has for you shows in its reply card, a click opens its chat, a right click its menu.
+//!
+//! As desktop companions and overlays on the Mac are made: each window is exactly the size of what
+//! it shows, so nothing needs to let the pointer through. The assistant stands in a small window of
+//! its own; its card or chat, and its menu, are windows of their own shown only while open and
+//! attached to it as child windows, so macOS moves them with it and keeps them in front of it
+//! together. All are panels with no frame or shadow that never bring Akyba forward; only a click into
+//! a message box gives its window the keyboard. A press on the assistant has the window server drag
+//! it, smoothly and across displays; let go where it was, it's a click. It stays where it was put
+//! down on each display, across launches. Where it and its card go is decided in
+//! `akyba_core::assistants::desk`.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use akyba_core::agents::state::AgentState;
-use akyba_core::assistants::desk::{self, Layout};
+use akyba_core::assistants::desk;
 use akyba_core::assistants::on_screen::{self as rules, Stack, Stage};
 use akyba_core::assistants::places::Rect;
 use akyba_core::assistants::service::Row;
 use akyba_design::{size, space};
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, Global,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, Global,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, PlatformDisplay,
     Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, div, point, px,
 };
 
-use super::chat::{self, CHAT, ChatActions, MENU_WIDTH};
+use super::chat::{self, CHAT, ChatActions};
 use super::conversation::Conversation;
 use super::corner::{ReplyCard, STANDS};
 use super::pictures::{Pictures, Shows};
@@ -33,11 +37,10 @@ use super::sprites::{self, Picture};
 use crate::chrome;
 use crate::theme::len;
 
-/// How often the pointer's place is asked, to let it through or catch it, and the window's, to hear
-/// that it was dragged.
-const POLL: Duration = Duration::from_millis(40);
-/// How many polls a card's time is counted in.
-const TICK_POLLS: u32 = 6;
+/// How often a press is asked whether it was let go: the window server takes the release of a drag.
+const PRESS_POLL: Duration = Duration::from_millis(16);
+/// How often a card's time is counted.
+const TICK: Duration = Duration::from_millis(250);
 /// How far the window must have moved under a press for it to be a drag, not a click, in points.
 const MOVED_AFTER: f32 = 3.;
 /// How long being picked up and set down take when their pictures aren't read yet.
@@ -45,8 +48,6 @@ const PICKUP: Duration = Duration::from_millis(420);
 const LAND: Duration = Duration::from_millis(600);
 /// How far from the display's edges one first stands.
 const MARGIN: f32 = space::SPACE_5;
-/// The room a menu opened on the assistant gets: its width, and about its height.
-const MENU: [f32; 2] = [MENU_WIDTH, 360.]; // off-scale: a menu of about ten lines
 
 /// The windows open, by their assistants' ids, and what's asked of those not open yet.
 #[derive(Default)]
@@ -55,6 +56,8 @@ struct Floats {
     opening: HashSet<String>,
     /// Whose chat a notification's click asked for before its window was open.
     chat_for: HashSet<String>,
+    /// The windows of what they show beside them, which are no windows of Akyba's either.
+    beside: HashSet<WindowId>,
 }
 
 impl Global for Floats {}
@@ -70,10 +73,12 @@ pub fn start(cx: &mut App) {
     cx.observe_global::<super::on_screen::Choices>(sync).detach();
 }
 
-/// Whether `window` is one of the assistants' on the Mac, not one of Akyba's own.
+/// Whether `window` is one of the assistants' on the Mac (one standing, or what one shows beside
+/// it), not one of Akyba's own.
 pub fn is_floating(window: WindowId, cx: &App) -> bool {
-    cx.try_global::<Floats>()
-        .is_some_and(|floats| floats.windows.values().any(|(handle, _)| handle.window_id() == window))
+    cx.try_global::<Floats>().is_some_and(|floats| {
+        floats.beside.contains(&window) || floats.windows.values().any(|(handle, _)| handle.window_id() == window)
+    })
 }
 
 /// Opens the chat of an assistant that's on the Mac, for a click on its notification; false for one
@@ -83,10 +88,8 @@ pub fn open_chat(id: &str, cx: &mut App) -> bool {
         return false;
     }
     let open = cx.global::<Floats>().windows.get(id).cloned();
-    if let Some((window, view)) = open {
-        let _ = window.update(cx, |_, window, cx| {
-            let _ = view.update(cx, |view, cx| view.open_chat(window, cx));
-        });
+    if let Some((_, view)) = open {
+        let _ = view.update(cx, Floating::open_chat);
     } else {
         cx.global_mut::<Floats>().chat_for.insert(id.to_owned());
         sync(cx);
@@ -171,6 +174,7 @@ fn sync(cx: &mut App) {
         .filter(|row| !floats.windows.contains_key(&row.id) && !floats.opening.contains(&row.id))
         .collect();
     for window in gone {
+        // Its card's and menu's windows are its children, and close with it.
         let _ = window.update(cx, |_, window, _| window.remove_window());
     }
     for row in new {
@@ -193,7 +197,24 @@ fn display_id(display: &Rc<dyn PlatformDisplay>) -> Option<String> {
     display.uuid().ok().map(|uuid| uuid.to_string())
 }
 
-/// Opens an assistant's window on the display it was last on, where it was put down there.
+/// A panel over every app with no frame, the size of `at` on `display`.
+fn panel(at: Rect, display: &Rc<dyn PlatformDisplay>) -> WindowOptions {
+    WindowOptions {
+        titlebar: None,
+        kind: WindowKind::Overlay,
+        focus: false,
+        show: true,
+        is_movable: true,
+        is_resizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        display_id: Some(display.id()),
+        window_bounds: Some(WindowBounds::Windowed(bounds(at))),
+        ..WindowOptions::default()
+    }
+}
+
+/// Opens an assistant's window, exactly its size, on the display it was last on, where it was put
+/// down there.
 fn open(row: Row, cx: &mut App) {
     let on_mac = super::on_screen::of(&row.id, cx).on_mac;
     let displays = cx.displays();
@@ -205,25 +226,13 @@ fn open(row: Row, cx: &mut App) {
     let key = display_id(&display);
     let visible = rect(display.visible_bounds());
     let at = desk::spot(key.as_ref().and_then(|key| on_mac.spots.get(key).copied()), visible, STANDS, MARGIN);
-    let layout = desk::lay_out(at, STANDS, Some(room(cx)), visible, space::SPACE_1).holding(None);
-    let options = WindowOptions {
-        titlebar: None,
-        kind: WindowKind::Overlay,
-        focus: false,
-        show: true,
-        is_movable: true,
-        is_resizable: false,
-        window_background: WindowBackgroundAppearance::Transparent,
-        display_id: Some(display.id()),
-        window_bounds: Some(WindowBounds::Windowed(bounds(layout.window))),
-        ..WindowOptions::default()
-    };
+    let options = panel(Rect::at(at, [STANDS, STANDS]), &display);
     let id = row.id.clone();
     let floats = cx.global_mut::<Floats>();
     floats.opening.insert(id.clone());
     let chat = floats.chat_for.remove(&id);
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-        cx.new(|cx| Floating::new(row.id, at, key, layout, chat, window, cx))
+        cx.new(|cx| Floating::new(row.id, at, key, visible, chat, window, cx))
     });
     cx.spawn(async move |cx| {
         let opened = opened.await;
@@ -243,52 +252,100 @@ fn open(row: Row, cx: &mut App) {
     .detach();
 }
 
+/// Makes `child` a child window of `parent` (AppKit's `addChildWindow:ordered:`, above it): macOS
+/// moves it with its parent, also while the window server drags that, and orders them together.
+#[expect(
+    unsafe_code,
+    reason = "GPUI has no child windows: AppKit's own call, on the main thread, with both windows open"
+)]
+fn attach(parent: AnyWindowHandle, child: AnyWindowHandle, cx: &mut App) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    let view = |handle: AnyWindowHandle, cx: &mut App| {
+        handle
+            .update(cx, |_, window, _| match window.window_handle().map(|handle| handle.as_raw()) {
+                Ok(RawWindowHandle::AppKit(appkit)) => Some(appkit.ns_view.as_ptr().cast::<AnyObject>()),
+                _ => None,
+            })
+            .ok()
+            .flatten()
+    };
+    let (Some(parent), Some(child)) = (view(parent, cx), view(child, cx)) else { return };
+    // SAFETY: both views belong to windows GPUI keeps open, read just now on the main thread; a view's
+    // `window` is its NSWindow, and NSWindowAbove is 1.
+    unsafe {
+        let parent: *mut AnyObject = msg_send![parent, window];
+        let child: *mut AnyObject = msg_send![child, window];
+        if !parent.is_null() && !child.is_null() {
+            let _: () = msg_send![parent, addChildWindow: child, ordered: 1_isize];
+            debug("a window beside it is attached to it");
+        }
+    }
+}
+
 /// A press on the assistant: where the window was when it went down, and whether the window has
-/// moved since, the system dragging it.
+/// moved since, the window server dragging it.
 struct Press {
     origin: Point<Pixels>,
     lifted: bool,
 }
 
-/// For the person to send when something's wrong (`AKYBA_DEBUG=1`): what the window does with the
-/// pointer, on stderr.
+/// For the person to send when something's wrong (`AKYBA_DEBUG=1`, Akyba started from a terminal):
+/// what the assistant's windows do, on stderr.
 fn debug(what: impl std::fmt::Display) {
     if std::env::var_os("AKYBA_DEBUG").is_some() {
         eprintln!("Assistants on the Mac: {what}");
     }
 }
 
-/// The room an assistant's window keeps for what it shows, whether it shows it or not: the biggest
-/// of its chat, its menu and its card, so the window never changes as they open and close.
-fn room(cx: &App) -> [f32; 2] {
-    let width = super::on_screen::chat_width(cx).unwrap_or(CHAT[0]);
-    [width, CHAT[1].max(MENU[1])]
+/// What's asked to show beside it that needs its window to be made in: a card, or its chat.
+enum Pending {
+    Card(Stack),
+    Chat,
+}
+
+/// What shows in a window beside the assistant: its card or chat, or its menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    Card,
+    Menu,
+}
+
+/// A window beside the assistant, and where it is on the display.
+#[derive(Clone, Copy)]
+struct Beside {
+    window: Option<AnyWindowHandle>,
+    at: Rect,
 }
 
 pub struct Floating {
     id: String,
-    /// Where it stands on the display it's on (its top left), and that display's id.
+    /// Where it stands on the display it's on (its top left), that display's id, and the part of it
+    /// windows may use.
     at: [f32; 2],
     display: Option<String>,
-    layout: Layout,
+    visible: Rect,
     card: Option<ReplyCard>,
     chat: Option<Entity<Conversation>>,
-    /// Its menu, and whether it was opened from the chat.
+    pending: Option<Pending>,
+    /// Its menu, and whether it was opened from its card or chat (hung from their ⋯) or by a right
+    /// click on it.
     menu: Option<bool>,
     /// What was typed in its card or chat, since closed, not sent.
     typed: Option<String>,
-    /// Whether the window lets the pointer through, as last set.
-    through: Option<bool>,
+    /// The windows beside it, by what they show; one being opened has no window yet.
+    beside: HashMap<Part, Beside>,
     press: Option<Press>,
+    press_watch: Option<Task<()>>,
     /// The carrying picture showing, and since when.
     carrying: Option<(Picture, Instant)>,
     carried_task: Option<Task<()>>,
-    /// The message box was clicked and the window asked for the keyboard.
+    /// The message box was clicked and its window asked for the keyboard.
     keyboard: bool,
-    polls: u32,
     pictures: Entity<Pictures>,
-    _changed: [Subscription; 3],
-    _poll: Task<()>,
+    _changed: [Subscription; 2],
+    tasks: Vec<Task<()>>,
 }
 
 impl Floating {
@@ -296,7 +353,7 @@ impl Floating {
         id: String,
         at: [f32; 2],
         display: Option<String>,
-        layout: Layout,
+        visible: Rect,
         chat: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -304,17 +361,11 @@ impl Floating {
         let changed = [
             cx.observe_global_in::<super::Shown>(window, |_, _, cx| cx.notify()),
             cx.observe_global_in::<super::on_screen::Choices>(window, |_, _, cx| cx.notify()),
-            // Clicked away, the keyboard goes back: the next click into the message box asks again.
-            cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-                if !window.is_window_active() && std::mem::take(&mut this.keyboard) {
-                    window.blur(cx);
-                }
-            }),
         ];
-        let poll = cx.spawn_in(window, async move |this, cx| {
+        let tick = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(POLL).await;
-                if this.update_in(cx, Self::poll).is_err() {
+                cx.background_executor().timer(TICK).await;
+                if this.update(cx, Self::tick).is_err() {
                     break;
                 }
             }
@@ -323,125 +374,57 @@ impl Floating {
             id,
             at,
             display,
-            layout,
+            visible,
             card: None,
             chat: None,
+            pending: None,
             menu: None,
             typed: None,
-            through: None,
+            beside: HashMap::new(),
             press: None,
+            press_watch: None,
             carrying: None,
             carried_task: None,
             keyboard: false,
-            polls: 0,
             pictures: cx.new(|cx| Pictures::over_apps(window, cx)),
             _changed: changed,
-            _poll: poll,
+            tasks: vec![tick],
         };
         let spiked = std::env::var("AKYBA_FLOAT_OPEN").ok().filter(|_| crate::spike::is_automated());
         if chat || spiked.as_deref() == Some("chat") {
-            floating.open_chat(window, cx);
+            floating.open_chat(cx);
         }
         if spiked.as_deref() == Some("menu") {
             floating.menu = Some(false);
+        }
+        if let Some(shot) = spike_shot(&floating.id, window, cx) {
+            floating.tasks.push(shot);
         }
         floating
     }
 
     /// Whether something of it is open, which keeps it standing whatever was chosen.
     fn holds_open(&self) -> bool {
-        self.chat.is_some() || self.card.is_some() || self.menu.is_some() || self.press.is_some()
+        self.chat.is_some()
+            || self.card.is_some()
+            || self.pending.is_some()
+            || self.menu.is_some()
+            || self.press.is_some()
     }
 
-    /// Whether a press is going on: the system may be dragging the window, so nothing lays it out
-    /// meanwhile.
-    fn dragged(&self) -> bool {
-        self.press.is_some()
-    }
-
-    /// Asks the system where the pointer is, to let it through or catch it, and whether a press
-    /// was let go during a drag the system took the release of; counts the card's time.
-    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.polls += 1;
-        let pointer = window.pointer_now();
-        let through = self.press.is_none() && !self.layout.catches([f32::from(pointer.x), f32::from(pointer.y)]);
-        if self.through != Some(through) {
-            debug(format_args!(
-                "{} at {:.0},{:.0}",
-                if through { "lets the pointer through" } else { "catches the pointer" },
-                f32::from(pointer.x),
-                f32::from(pointer.y)
-            ));
-            self.through = Some(through);
+    /// Counts its card's time, which goes by while it's let be.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let Some(card) = &mut self.card else { return };
+        let window = self.beside.get(&Part::Card).and_then(|beside| beside.window);
+        let passed =
+            window.and_then(|window| window.update(cx, |_, window, cx| card.passes(TICK, true, window, cx)).ok());
+        if passed == Some(true) {
+            self.close_card(false, cx);
         }
-        // Every time: macOS may set it otherwise as Spaces or displays change, and a window that
-        // lets everything through can't be clicked to set it back.
-        window.set_mouse_passthrough(through);
-        if let Some(press) = &mut self.press {
-            if !press.lifted && Self::moved_since(press.origin, window) {
-                press.lifted = true;
-                self.menu = None;
-                self.carry(Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
-            }
-            if !window.left_button_down() {
-                self.let_go(window, cx);
-            }
-        }
-        if self.polls.is_multiple_of(TICK_POLLS)
-            && let Some(card) = &mut self.card
-            && card.passes(POLL * TICK_POLLS, true, window, cx)
-        {
-            self.close_card(false, window, cx);
-        }
-        self.spike_shot(window, cx);
     }
 
-    fn moved_since(origin: Point<Pixels>, window: &Window) -> bool {
-        let now = window.origin_on_desktop();
-        f32::from(now.x - origin.x).hypot(f32::from(now.y - origin.y)) >= MOVED_AFTER
-    }
-
-    /// The press is over: set down where the system dragged the window, or a click.
-    fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(press) = self.press.take() else { return };
-        if Self::moved_since(press.origin, window) {
-            let now = rect(window.bounds());
-            debug(format_args!("dragged to {:.0},{:.0}", now.left, now.top));
-            self.put_down(now, window, cx);
-        } else {
-            debug("clicked");
-            self.clicked(window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Sets it down where the window was dragged, on the display that's on, and keeps that.
-    fn put_down(&mut self, now: Rect, window: &mut Window, cx: &mut Context<Self>) {
-        let display = window.display(cx);
-        let visible = display.as_ref().map_or(now, |display| rect(display.visible_bounds()));
-        let key = display.as_ref().and_then(display_id);
-        let at = self.layout.stands_at([now.left, now.top]);
-        // Whole on the display, if it was let go half off it.
-        self.at = desk::spot(Some(desk::kept(at, visible)), visible, STANDS, 0.);
-        self.display.clone_from(&key);
-        self.layout.window =
-            Rect { left: self.at[0] - self.layout.one.left, top: self.at[1] - self.layout.one.top, ..now };
-        if let Some(key) = key {
-            let spot = desk::kept(self.at, visible);
-            super::on_screen::change(&self.id, |kept| kept.on_mac.put_down(&key, spot), cx);
-        }
-        self.land(window, cx);
-    }
-
-    fn land(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.carry(Picture::Land, None, LAND, window, cx);
-        cx.defer(sync);
-    }
-
-    /// Where it stands and what it shows, on the display the window is on. The window keeps room for
-    /// the biggest of what it shows ([`room`]) whether it shows it or not, so a card opening or
-    /// closing is drawn in the same window and nothing moves on screen.
-    fn lay_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Where it stands, on the display its window is on, its window exactly there.
+    fn place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(display) = window.display(cx) else { return };
         let visible = rect(display.visible_bounds());
         let key = display_id(&display);
@@ -453,80 +436,150 @@ impl Floating {
             self.at = desk::spot(spot, visible, STANDS, MARGIN);
             self.display = key;
         }
+        self.visible = visible;
         self.at = desk::spot(Some(desk::kept(self.at, visible)), visible, STANDS, 0.);
-        let room = desk::lay_out(self.at, STANDS, Some(room(cx)), visible, space::SPACE_1);
-        let layout = room.holding(self.card_size(cx));
-        let now = rect(window.bounds());
-        let off = |a: f32, b: f32| (a - b).abs() >= 0.5;
-        let differs = off(now.left, layout.window.left)
-            || off(now.top, layout.window.top)
-            || off(now.width, layout.window.width)
-            || off(now.height, layout.window.height);
-        self.layout = layout;
-        if differs {
-            // Outside this frame: moving the window draws it again.
-            let to = bounds(layout.window);
-            window.defer(cx, move |window, _| window.set_bounds(to));
+        let want = Rect::at(self.at, [STANDS, STANDS]);
+        if differs(rect(window.bounds()), want) {
+            window.defer(cx, move |window, _| window.set_bounds(bounds(want)));
         }
     }
 
-    /// How big what it shows is: its menu, its chat or its card, inside its room.
-    fn card_size(&self, cx: &App) -> Option<[f32; 2]> {
-        let [width, height] = room(cx);
+    fn moved_since(origin: Point<Pixels>, window: &Window) -> bool {
+        let now = window.origin_on_desktop();
+        f32::from(now.x - origin.x).hypot(f32::from(now.y - origin.y)) >= MOVED_AFTER
+    }
+
+    /// A press on the assistant: the window server drags its window from it, smoothly and across
+    /// displays, its card's window with it; let go where it was, it's a click. The drag takes the
+    /// button's release, so the press is asked about until it's over.
+    fn pressed(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.prevent_default();
+        cx.stop_propagation();
+        if self.press.is_some() {
+            return;
+        }
+        self.press = Some(Press { origin: window.origin_on_desktop(), lifted: false });
+        debug("pressed");
+        window.drag_from_press();
+        self.press_watch = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PRESS_POLL).await;
+                let over = this.update_in(cx, Self::follow_press);
+                if !matches!(over, Ok(false)) {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    /// True once the press is over.
+    fn follow_press(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(press) = &mut self.press else { return true };
+        if !press.lifted && Self::moved_since(press.origin, window) {
+            press.lifted = true;
+            self.menu = None;
+            self.carry(Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
+        }
+        if window.left_button_down() {
+            return false;
+        }
+        self.let_go(window, cx);
+        true
+    }
+
+    /// The press is over: set down where the window server dragged the window, or a click.
+    fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(press) = self.press.take() else { return };
+        if Self::moved_since(press.origin, window) {
+            let now = rect(window.bounds());
+            debug(format_args!("dragged to {:.0},{:.0}", now.left, now.top));
+            self.put_down(now, window, cx);
+        } else {
+            debug("clicked");
+            self.clicked(cx);
+        }
+        cx.notify();
+    }
+
+    /// Sets it down where its window was dragged, on the display that's on, and keeps that.
+    fn put_down(&mut self, now: Rect, window: &mut Window, cx: &mut Context<Self>) {
+        let display = window.display(cx);
+        let visible = display.as_ref().map_or(now, |display| rect(display.visible_bounds()));
+        let key = display.as_ref().and_then(display_id);
+        // Whole on the display, if it was let go half off it.
+        self.at = desk::spot(Some(desk::kept([now.left, now.top], visible)), visible, STANDS, 0.);
+        self.display.clone_from(&key);
+        self.visible = visible;
+        if let Some(key) = key {
+            let spot = desk::kept(self.at, visible);
+            super::on_screen::change(&self.id, |kept| kept.on_mac.put_down(&key, spot), cx);
+        }
+        self.carry(Picture::Land, None, LAND, window, cx);
+        cx.defer(sync);
+    }
+
+    /// A click shows what's unread, opens its chat, or closes it.
+    fn clicked(&mut self, cx: &mut Context<Self>) {
+        let unread = super::has_said(&self.id, cx).unread_card();
+        self.menu = None;
         if self.chat.is_some() {
-            return Some([width, CHAT[1]]);
+            self.close_chat(cx);
+        } else if self.card.is_some() || unread.is_empty() {
+            self.open_chat(cx);
+        } else {
+            self.open_card(Stack::new(unread, true), cx);
+            super::read(&self.id, cx);
         }
-        if self.menu.is_some() {
-            return Some(MENU);
-        }
-        let card = self.card.as_ref()?;
-        let words = card.words(cx)?;
-        Some(chat::measure(&words, card.steps(), [width, height], cx))
     }
 
     /// Keeps the card up to date with what the assistant has for you, and shows one for what it
     /// says now.
-    fn sync_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.chat.is_some() || self.dragged() {
+    fn sync_card(&mut self, cx: &mut Context<Self>) {
+        if self.chat.is_some() || self.press.is_some() || self.pending.is_some() {
             return;
         }
         let (kept, said) = (super::on_screen::of(&self.id, cx), super::has_said(&self.id, cx));
         if let Some(card) = &mut self.card {
             if !card.sync(&kept, &said, cx) {
-                self.close_card(false, window, cx);
+                self.close_card(false, cx);
             }
         } else if said.bubble(kept.put_away).is_some() {
-            self.open_card(Stack::new(said.card(kept.put_away), false), window, cx);
+            self.open_card(Stack::new(said.card(kept.put_away), false), cx);
         }
     }
 
-    fn open_card(&mut self, stack: Stack, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.typed.take();
-        self.card = ReplyCard::new(&self.id, stack, typed, window, cx, |this: &mut Self, window, cx| {
-            this.open_chat(window, cx);
-        });
+    /// Asks for a card: it's made in its own window, once that's open.
+    fn open_card(&mut self, stack: Stack, cx: &mut Context<Self>) {
+        self.pending = Some(Pending::Card(stack));
         cx.notify();
-    }
-
-    /// Puts the card away; `read` when you did (its ✕), not when its time ran out.
-    fn close_card(&mut self, read: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.card.take() else { return };
-        debug("its card closed");
-        self.keep_typed(&card.conversation, window, cx);
-        if read {
-            super::read(&self.id, cx);
-        }
-        self.put_away(cx);
     }
 
     /// Opens its chat, its card becoming it where there's one. It doesn't take the keyboard: a click
     /// into its message box does.
-    fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_chat(&mut self, cx: &mut Context<Self>) {
         if self.chat.is_none() {
-            let conversation = if let Some(card) = self.card.take() {
+            if let Some(card) = self.card.take() {
                 card.conversation.update(cx, Conversation::open_up);
-                card.conversation
+                self.chat = Some(card.conversation);
             } else {
+                self.pending = Some(Pending::Chat);
+            }
+        }
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// Makes what's asked for in its own window, `window`, where its message box takes the keyboard.
+    fn realize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.pending.take() {
+            Some(Pending::Card(stack)) => {
+                let typed = self.typed.take();
+                self.card = ReplyCard::new(&self.id, stack, typed, window, cx, |this: &mut Self, _, cx| {
+                    this.open_chat(cx);
+                });
+            }
+            Some(Pending::Chat) => {
                 let Some(name) = super::shown(cx).0.iter().find(|row| row.id == self.id).map(|row| row.name.clone())
                 else {
                     return;
@@ -535,33 +588,42 @@ impl Floating {
                 if let Some(typed) = self.typed.take() {
                     conversation.update(cx, |conversation, cx| conversation.put_back(typed, window, cx));
                 }
-                conversation
-            };
-            self.chat = Some(conversation);
+                self.chat = Some(conversation);
+            }
+            None => {}
         }
-        self.menu = None;
-        cx.notify();
     }
 
-    fn close_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Puts the card away; `read` when you did (its ✕), not when its time ran out.
+    fn close_card(&mut self, read: bool, cx: &mut Context<Self>) {
+        let Some(card) = self.card.take() else { return };
+        debug("its card closed");
+        self.keep_typed(&card.conversation, cx);
+        if self.menu == Some(true) {
+            self.menu = None;
+        }
+        if read {
+            super::read(&self.id, cx);
+        }
+        self.put_away(cx);
+    }
+
+    fn close_chat(&mut self, cx: &mut Context<Self>) {
         let Some(chat) = self.chat.take() else { return };
-        self.keep_typed(&chat, window, cx);
+        self.keep_typed(&chat, cx);
         if self.menu == Some(true) {
             self.menu = None;
         }
         self.put_away(cx);
     }
 
-    /// Keeps what was typed in a card or chat that closes, and lets go of the keyboard it had.
-    fn keep_typed(&mut self, conversation: &Entity<Conversation>, window: &mut Window, cx: &mut Context<Self>) {
-        let conversation = conversation.read(cx);
-        let typed = conversation.typed(cx);
+    /// Keeps what was typed in a card or chat that closes.
+    fn keep_typed(&mut self, conversation: &Entity<Conversation>, cx: &mut Context<Self>) {
+        let typed = conversation.read(cx).typed(cx);
         if !typed.trim().is_empty() {
             self.typed = Some(typed);
         }
-        if conversation.holds_focus(window, cx) {
-            window.blur(cx);
-        }
+        self.keyboard = false;
     }
 
     /// Puts away what it shows by itself, up to its newest message.
@@ -572,27 +634,15 @@ impl Floating {
         cx.notify();
     }
 
-    /// A press on the assistant: the system drags the window from it, smoothly and across displays,
-    /// as a title bar does; let go without moving, it's a click ([`Self::let_go`]).
-    fn pressed(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.prevent_default();
-        cx.stop_propagation();
-        self.press = Some(Press { origin: window.origin_on_desktop(), lifted: false });
-        debug("pressed");
-        window.drag_from_press();
-        cx.notify();
-    }
-
-    /// A click shows what's unread, opens its chat, or closes it.
-    fn clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let unread = super::has_said(&self.id, cx).unread_card();
-        if self.chat.is_some() {
-            self.close_chat(window, cx);
-        } else if self.card.is_some() || unread.is_empty() {
-            self.open_chat(window, cx);
-        } else {
-            self.open_card(Stack::new(unread, true), window, cx);
-            super::read(&self.id, cx);
+    /// Asks for the keyboard once its message box, in `window`, was clicked, as a click into a text
+    /// field anywhere does; nothing else ever does.
+    fn ask_for_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let conversation = self.chat.as_ref().or(self.card.as_ref().map(|card| &card.conversation));
+        let typing = conversation.is_some_and(|conversation| conversation.read(cx).holds_focus(window, cx));
+        if typing && !self.keyboard {
+            self.keyboard = true;
+            debug("its message box takes the keyboard");
+            window.defer(cx, |window, _| window.take_keyboard());
         }
     }
 
@@ -622,37 +672,99 @@ impl Floating {
         cx.notify();
     }
 
-    /// Asks for the keyboard once its message box was clicked, as a click into a text field anywhere
-    /// does; nothing else in it ever does.
-    fn ask_for_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let conversation = self.chat.as_ref().or(self.card.as_ref().map(|card| &card.conversation));
-        let typing = conversation.is_some_and(|conversation| conversation.read(cx).holds_focus(window, cx));
-        if typing && !self.keyboard {
-            self.keyboard = true;
-            window.defer(cx, |window, _| window.take_keyboard());
+    /// What shows beside it now, and how big each is: its card or chat, and its menu.
+    fn wanted(&self, row: &Row, cx: &App) -> Vec<(Part, [f32; 2])> {
+        let width = super::on_screen::chat_width(cx).unwrap_or(CHAT[0]);
+        let mut wanted = Vec::new();
+        if self.chat.is_some() || matches!(self.pending, Some(Pending::Chat)) {
+            wanted.push((Part::Card, [width, CHAT[1]]));
+        } else if let Some(size) = self.card_size(width, cx) {
+            wanted.push((Part::Card, size));
         }
+        if self.menu.is_some() {
+            wanted.push((Part::Menu, chat::menu_size(row, false, cx)));
+        }
+        wanted
     }
 
-    /// For a spike (`AKYBA_FLOAT_SHOT=<prefix>`): the window as drawn, after
-    /// `AKYBA_FLOAT_SHOT_AFTER` seconds (4 unless said), in `<prefix>-<assistant>.png`.
-    fn spike_shot(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(prefix) = std::env::var("AKYBA_FLOAT_SHOT").ok().filter(|_| crate::spike::is_automated()) else {
-            return;
+    /// How big its card is, or the one asked for: as tall as what it shows, up to a chat's height.
+    fn card_size(&self, width: f32, cx: &App) -> Option<[f32; 2]> {
+        let (words, steps) = match (&self.card, &self.pending) {
+            (Some(card), _) => (card.words(cx)?, card.steps()),
+            (None, Some(Pending::Card(stack))) => {
+                let shown = if stack.oldest_first { stack.messages.first() } else { stack.messages.last() }?;
+                let words = super::has_said(&self.id, cx).words.into_iter().find(|words| words.message == *shown)?;
+                (words, stack.messages.len() > 1)
+            }
+            _ => return None,
         };
-        let after: u32 = std::env::var("AKYBA_FLOAT_SHOT_AFTER").ok().and_then(|after| after.parse().ok()).unwrap_or(4);
-        if self.polls != after * 25 {
-            return;
-        }
-        let (path, handle) = (format!("{prefix}-{}.png", self.id), window.window_handle());
-        // Drawn outside this view's update, which drawing the window updates again.
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| crate::spike::step_shot(&path, window, cx));
-        });
+        Some(chat::measure(&words, steps, [width, CHAT[1]], cx))
     }
 
-    /// The assistant's own square: dragged by a press, its card or chat by a click, its menu by a
-    /// right click. Its picture is drawn over it ([`Pictures`]).
-    fn render_one(&self, row: &Row, one: Rect, cx: &mut Context<Self>) -> AnyElement {
+    /// Where each window beside it goes on the display: its card over it, or under it when there's no
+    /// room above, along the display's nearer side; a menu hung from the card's ⋯, or where a card
+    /// would go when it was opened on the assistant.
+    fn places(&self, wanted: &[(Part, [f32; 2])]) -> Vec<(Part, Rect)> {
+        let on_display = |size: [f32; 2]| {
+            let layout = desk::lay_out(self.at, STANDS, Some(size), self.visible, space::SPACE_1);
+            let card = layout.card.unwrap_or(layout.one);
+            Rect { left: layout.window.left + card.left, top: layout.window.top + card.top, ..card }
+        };
+        let card = wanted.iter().find(|(part, _)| *part == Part::Card).map(|(_, size)| on_display(*size));
+        wanted
+            .iter()
+            .map(|&(part, size)| match (part, card) {
+                (Part::Card, _) | (Part::Menu, None) => (part, on_display(size)),
+                (Part::Menu, Some(card)) => {
+                    // Under the card's ⋯, kept on the display.
+                    let left = (card.right() - space::SPACE_1 - size[0])
+                        .clamp(self.visible.left, self.visible.right() - size[0]);
+                    let top = (card.top + size::BAR).clamp(self.visible.top, self.visible.bottom() - size[1]);
+                    (part, Rect { left, top, width: size[0], height: size[1] })
+                }
+            })
+            .collect()
+    }
+
+    /// Opens, moves and closes the windows beside it to match what it shows. Outside this update,
+    /// since each of them draws through it.
+    fn sync_beside(&mut self, row: &Row, window: &Window, cx: &mut Context<Self>) {
+        if self.press.is_some() {
+            return;
+        }
+        let places = self.places(&self.wanted(row, cx));
+        let parent = window.window_handle();
+        let view = cx.weak_entity();
+        for part in [Part::Card, Part::Menu] {
+            let place = places.iter().find(|(shown, _)| *shown == part).map(|(_, at)| *at);
+            match (self.beside.get(&part).copied(), place) {
+                (Some(Beside { window: Some(open), .. }), None) => {
+                    self.beside.remove(&part);
+                    debug(format_args!("its {part:?} window closes"));
+                    cx.defer(move |cx| {
+                        let _ = open.update(cx, |_, window, _| window.remove_window());
+                    });
+                }
+                (Some(Beside { window: Some(open), at }), Some(place)) if differs(at, place) => {
+                    self.beside.insert(part, Beside { window: Some(open), at: place });
+                    cx.defer(move |cx| {
+                        let _ = open.update(cx, |_, window, _| window.set_bounds(bounds(place)));
+                    });
+                }
+                (None, Some(place)) => {
+                    self.beside.insert(part, Beside { window: None, at: place });
+                    debug(format_args!("its {part:?} window opens"));
+                    let view = view.clone();
+                    cx.defer(move |cx| open_beside(part, place, parent, view, cx));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The assistant's own square, its window's whole: dragged by a press, its card or chat by a
+    /// click, its menu by a right click. Its picture is drawn over it ([`Pictures`]).
+    fn render_one(&self, row: &Row, cx: &mut Context<Self>) -> AnyElement {
         let persona = row.persona.clone();
         let open = self.chat.is_some() || self.card.is_some();
         let said = super::has_said(&row.id, cx);
@@ -670,8 +782,8 @@ impl Floating {
         div()
             .id("floating-assistant")
             .absolute()
-            .left(px(one.left))
-            .top(px(one.top))
+            .left_0()
+            .top_0()
             .size(px(STANDS))
             .occlude()
             .children(dot)
@@ -690,94 +802,60 @@ impl Floating {
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.menu = if this.menu.is_some() { None } else { Some(false) };
-                    if let Some(card) = &mut this.card {
-                        card.time = super::corner::Time::Stays;
-                    }
-                    cx.notify();
+                    this.toggle_menu(false, cx);
                 }),
             )
             .into_any_element()
     }
 
-    /// What it shows beside it, at `at`: its chat, its menu or its card.
-    fn render_beside(&self, row: &Row, at: Rect, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut shown = Vec::new();
+    fn toggle_menu(&mut self, from_card: bool, cx: &mut Context<Self>) {
+        self.menu = if self.menu.is_some() { None } else { Some(from_card) };
+        if let Some(card) = &mut self.card {
+            card.time = super::corner::Time::Stays;
+        }
+        cx.notify();
+    }
+
+    /// What a window beside it draws, the whole of `window`: its card or chat, or its menu.
+    fn render_part(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = super::shown(cx).0.iter().find(|row| row.id == self.id).cloned() else {
+            return div().into_any_element();
+        };
+        let size = window.bounds().size;
+        let at = Rect::at([0., 0.], [f32::from(size.width), f32::from(size.height)]);
+        if part == Part::Menu {
+            return chat::menu_card(&row, false, &Self::closes_menu(cx), cx).into_any_element();
+        }
+        self.realize(window, cx);
+        self.ask_for_keyboard(window, cx);
         if let Some(chat) = &self.chat {
             let view = cx.weak_entity();
             let actions = ChatActions {
                 menu_open: self.menu == Some(true),
-                menu: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.menu = if this.menu.is_some() { None } else { Some(true) };
-                    if let Some(card) = &mut this.card {
-                        card.time = super::corner::Time::Stays;
-                    }
-                    cx.notify();
-                })),
-                close: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| this.close_chat(window, cx))),
-                escape: Box::new(move |window, cx| {
-                    let _ = view.update(cx, |this, cx| this.close_chat(window, cx));
+                menu: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(true, cx))),
+                close: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.close_chat(cx))),
+                escape: Box::new(move |_, cx| {
+                    let _ = view.update(cx, Floating::close_chat);
                 }),
                 pressed: Box::new(|_, _, _| {}),
             };
-            shown.push(chat::chat_card(row, chat.clone(), at, actions).into_any_element());
-            if self.menu == Some(true) {
-                shown.push(Self::hung_menu(row, at, cx));
-            }
-        } else if self.menu == Some(false) || (self.menu.is_some() && self.card.is_none()) {
-            // Over the assistant, or under it, on its side of the room.
-            let over = at.bottom() <= self.layout.one.top;
-            let right = at.right() <= self.layout.one.right() + 0.5 && at.left < self.layout.one.left;
-            let menu = chat::menu_card(row, false, &Self::closes_menu(cx), cx);
-            shown.push(
-                div()
-                    .absolute()
-                    .left(px(at.left))
-                    .top(px(at.top))
-                    .w(px(at.width))
-                    .h(px(at.height))
-                    .flex()
-                    .flex_col()
-                    .when(over, gpui_kit::Styled::justify_end)
-                    .when(right, gpui_kit::Styled::items_end)
-                    .child(menu)
-                    .into_any_element(),
-            );
-        } else if let Some(card) = &self.card
-            && let Some(words) = card.words(cx)
-        {
-            let actions = chat::BubbleActions {
-                menu_open: self.menu == Some(true),
-                menu: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.menu = if this.menu.is_some() { None } else { Some(true) };
-                    if let Some(card) = &mut this.card {
-                        card.time = super::corner::Time::Stays;
-                    }
-                    cx.notify();
-                })),
-                dismiss: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| this.close_card(true, window, cx))),
-                pointed: Box::new(cx.listener(|this, over: &bool, _, cx| {
-                    if let Some(card) = &mut this.card
-                        && card.pointed(*over)
-                    {
-                        super::read(&this.id, cx);
-                    }
-                })),
-            };
-            shown.push(chat::bubble(row, &words, card.conversation.clone(), at, actions).into_any_element());
-            if self.menu == Some(true) {
-                shown.push(Self::hung_menu(row, at, cx));
-            }
+            return chat::chat_card(&row, chat.clone(), at, actions).into_any_element();
         }
-        shown
-    }
-
-    /// The menu its card's or chat's ⋯ opens, hung under the ⋯.
-    fn hung_menu(row: &Row, at: Rect, cx: &mut Context<Self>) -> AnyElement {
-        let hangs = point(px(at.right() - space::SPACE_1), px(at.top + size::BAR));
-        let menu = chat::menu_card(row, false, &Self::closes_menu(cx), cx);
-        let hung = anchored().position(hangs).anchor(Anchor::TopRight).snap_to_window_with_margin(len(space::SPACE_1));
-        deferred(hung.child(menu)).into_any_element()
+        let Some(card) = &self.card else { return div().into_any_element() };
+        let Some(words) = card.words(cx) else { return div().into_any_element() };
+        let actions = chat::BubbleActions {
+            menu_open: self.menu == Some(true),
+            menu: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(true, cx))),
+            dismiss: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.close_card(true, cx))),
+            pointed: Box::new(cx.listener(|this, over: &bool, _, cx| {
+                if let Some(card) = &mut this.card
+                    && card.pointed(*over)
+                {
+                    super::read(&this.id, cx);
+                }
+            })),
+        };
+        chat::bubble(&row, &words, card.conversation.clone(), at, actions).into_any_element()
     }
 
     fn closes_menu(cx: &mut Context<Self>) -> crate::shell::menu::Close {
@@ -794,9 +872,77 @@ impl Floating {
         let mood = super::has_said(&row.id, cx).picture(row.mood);
         let (picture, since) =
             self.carrying.map_or((Picture::Mood(mood), None), |(picture, since)| (picture, Some(since)));
-        let at = [self.layout.one.left, self.layout.one.top];
-        let shows = vec![Shows { persona: row.persona.clone(), picture, at, since }];
+        let shows = vec![Shows { persona: row.persona.clone(), picture, at: [0., 0.], since }];
         self.pictures.update(cx, |pictures, cx| pictures.show(shows, cx));
+    }
+}
+
+/// Whether two places differ by half a point or more.
+fn differs(a: Rect, b: Rect) -> bool {
+    let off = |a: f32, b: f32| (a - b).abs() >= 0.5;
+    off(a.left, b.left) || off(a.top, b.top) || off(a.width, b.width) || off(a.height, b.height)
+}
+
+/// Opens a window beside an assistant, `part` of what it shows at `place`, as a child of its window.
+fn open_beside(part: Part, place: Rect, parent: AnyWindowHandle, floating: WeakEntity<Floating>, cx: &mut App) {
+    let display = parent.update(cx, |_, window, cx| window.display(cx)).ok().flatten();
+    let Some(display) = display.or_else(|| cx.primary_display()) else { return };
+    let shown = floating.clone();
+    let opened = gpui_kit::open_window(panel(place, &display), cx, move |window, cx| {
+        cx.new(|cx| Part::view(part, shown, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| match opened {
+            Ok((window, _)) => {
+                if cx.has_global::<Floats>() {
+                    cx.global_mut::<Floats>().beside.insert(window.window_id());
+                }
+                attach(parent, window, cx);
+                let kept = floating.update(cx, |floating, cx| {
+                    let Some(beside) = floating.beside.get_mut(&part).filter(|beside| beside.window.is_none()) else {
+                        return false;
+                    };
+                    beside.window = Some(window);
+                    cx.notify();
+                    true
+                });
+                // Closed again while it opened.
+                if !matches!(kept, Ok(true)) {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+            Err(error) => eprintln!("Assistants: a window beside one on the Mac couldn't open: {error}"),
+        });
+    })
+    .detach();
+}
+
+/// The view of a window beside an assistant: what its assistant shows there, drawn by it.
+struct PartView {
+    part: Part,
+    floating: WeakEntity<Floating>,
+    _changed: Option<Subscription>,
+    _shot: Option<Task<()>>,
+}
+
+impl Part {
+    fn view(part: Part, floating: WeakEntity<Floating>, window: &mut Window, cx: &mut Context<PartView>) -> PartView {
+        let changed = floating.upgrade().map(|floating| cx.observe(&floating, |_, _, cx| cx.notify()));
+        let name = format!(
+            "{}-{}",
+            floating.upgrade().map(|floating| floating.read(cx).id.clone()).unwrap_or_default(),
+            if part == Part::Menu { "menu" } else { "card" }
+        );
+        PartView { part, floating, _changed: changed, _shot: spike_shot(&name, window, cx) }
+    }
+}
+
+impl Render for PartView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let part = self.part;
+        let shown = self.floating.update(cx, |floating, cx| floating.render_part(part, window, cx));
+        div().size_full().children(shown.ok())
     }
 }
 
@@ -805,24 +951,27 @@ impl Render for Floating {
         let Some(row) = super::shown(cx).0.iter().find(|row| row.id == self.id).cloned() else {
             return div().into_any_element();
         };
-        self.sync_card(window, cx);
-        // While it's dragged the system moves the window: nothing in it moves.
-        if !self.dragged() {
-            self.lay_out(window, cx);
+        self.sync_card(cx);
+        // While it's pressed the window server may be dragging the window: nothing moves it.
+        if self.press.is_none() {
+            self.place(window, cx);
         }
-        self.ask_for_keyboard(window, cx);
+        self.sync_beside(&row, window, cx);
         self.show_picture(&row, cx);
-        let one = self.render_one(&row, self.layout.one, cx);
-        let beside = self.layout.card.map(|at| self.render_beside(&row, at, cx)).unwrap_or_default();
-        div()
-            .id("floating")
-            .size_full()
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.let_go(window, cx)))
-            .child(one)
-            .children(beside)
-            .child(self.pictures.clone())
-            .into_any_element()
+        div().size_full().child(self.render_one(&row, cx)).child(self.pictures.clone()).into_any_element()
     }
+}
+
+/// For a spike (`AKYBA_FLOAT_SHOT=<prefix>`): a window as drawn, `AKYBA_FLOAT_SHOT_AFTER` seconds
+/// after it opened (4 unless said), in `<prefix>-<name>.png`.
+fn spike_shot<T: 'static>(name: &str, window: &Window, cx: &mut Context<T>) -> Option<Task<()>> {
+    let prefix = std::env::var("AKYBA_FLOAT_SHOT").ok().filter(|_| crate::spike::is_automated())?;
+    let after: u64 = std::env::var("AKYBA_FLOAT_SHOT_AFTER").ok().and_then(|after| after.parse().ok()).unwrap_or(4);
+    let (path, handle) = (format!("{prefix}-{name}.png"), window.window_handle());
+    Some(cx.spawn(async move |_, cx| {
+        cx.background_executor().timer(Duration::from_secs(after)).await;
+        let _ = cx.update(|cx| handle.update(cx, |_, window, cx| crate::spike::step_shot(&path, window, cx)));
+    }))
 }
 
 #[cfg(test)]

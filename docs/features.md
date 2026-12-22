@@ -282,9 +282,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Assistants on your Mac**: Where, beside When on the On screen page, in an assistant's Settings and in its
   menu, puts it In Akyba or On my Mac. On the Mac it stands over every app, on every Space, under the menu
   bar and not over an app in full screen, and does there what it does in the window: its reply card, its
-  chat on a click, its menu on a right click. Clicks go through everywhere but the assistant and what it
-  shows, and nothing there brings Akyba forward or takes the keyboard until you click into its message
-  box. Drag it anywhere, on any display: it stays where you put it down on each display. With every
+  chat on a click, its menu on a right click, each only as big as it is, so the apps around them stay
+  clickable. Nothing there brings Akyba forward or takes the keyboard until you click into its message
+  box. Drag it anywhere, on any display, what it shows coming along: it stays where you put it down on
+  each display. With every
   window of Akyba's closed it goes on working, Akyba leaves the Dock and keeps its menu bar item, which
   opens a window again; Quit ends all of it.
 - **Several repositories**: with more than one in the window, New agent's repository chip (in its

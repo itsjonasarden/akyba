@@ -39,16 +39,17 @@ Every change is marked "Akyba's patch":
   `std::mem::DropGuard`, which isn't stable in the Rust that `rust-toolchain.toml` pins.
 - `gpui/src/platform.rs`, `gpui/src/window.rs`, `gpui_platform_macos/src/window.rs`: `WindowKind::Overlay`,
   the window an assistant stands in over other apps: a panel that never brings Akyba forward, at
-  the floating level (over other apps' windows, under the menu bar), on every Space but not over
-  an app in full screen (no `FullScreenAuxiliary`, which `PopUp` has, at a level over the menu
-  bar), out of the window cycle, still shown while another app is in front, and key only when
-  asked. With it, `Window::set_mouse_passthrough` lets clicks through where nothing is drawn,
-  `Window::pointer_now` asks where the pointer is (a window that lets it through hears no moves),
-  `Window::set_bounds` moves and sizes the window at once, and `Window::take_keyboard` makes it
-  the key window without activating the app, for a click into its text field. It has no frame
-  (borderless, no shadow); `Window::drag_from_press` has AppKit drag it from the press going on
-  (`performWindowDragWithEvent:` with that press's mouse-down event, once GPUI has handled it),
-  and `origin_on_desktop` and `left_button_down` tell a drag from a click once it's over.
+  the floating level (a floating panel over other apps' windows, under the menu bar), on every
+  Space but not over an app in full screen (no `FullScreenAuxiliary`, which `PopUp` has, at a
+  level over the menu bar), out of the window cycle, still shown while another app is in front,
+  with no frame or shadow, and key only when asked. With it, `Window::set_bounds` moves and sizes
+  the window at once, `Window::take_keyboard` makes it the key window without activating the app,
+  for a click into its text field, `Window::drag_from_press` has AppKit drag it from the press
+  going on (`performWindowDragWithEvent:` with that press's mouse-down event, once GPUI has handled
+  it, since the drag runs AppKit's own loop and moving the window calls back into GPUI), and
+  `origin_on_desktop` and `left_button_down` tell a drag from a click once it's over. The card
+  beside an assistant is a child window of its window, attached by Akyba itself through the
+  window's AppKit handle.
 - `gpui-macros/src/derive_inspector_reflection.rs`, `gpui-pre-macros/src/derive_inspector_reflection.rs`:
   `strip_prefix` in place of `str::trim_prefix`, for the same reason. Both of these go when the
   toolchain moves to a Rust that has them.

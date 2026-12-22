@@ -3697,18 +3697,6 @@ impl Window {
         self.platform_window.start_window_move()
     }
 
-    /// Akyba's patch: the pointer's place in the window now, asked of the system, which a window
-    /// that lets the mouse through hears no events of.
-    pub fn pointer_now(&self) -> Point<Pixels> {
-        self.platform_window.mouse_position()
-    }
-
-    /// Akyba's patch: lets mouse events through the window to whatever is under it, or catches
-    /// them again.
-    pub fn set_mouse_passthrough(&self, through: bool) {
-        self.platform_window.set_mouse_passthrough(through)
-    }
-
     /// Akyba's patch: moves and sizes the window at once, in the coordinates [`Self::bounds`]
     /// reports, on the display it's on.
     pub fn set_bounds(&self, bounds: Bounds<Pixels>) {

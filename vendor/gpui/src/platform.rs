@@ -1470,9 +1470,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn request_decorations(&self, _decorations: WindowDecorations) {}
     fn show_window_menu(&self, _position: Point<Pixels>) {}
     fn start_window_move(&self) {}
-    /// Akyba's patch: lets mouse events through the window to whatever is under it, for a window
-    /// that's mostly transparent and catches the pointer only where it draws.
-    fn set_mouse_passthrough(&self, _through: bool) {}
     /// Akyba's patch: moves and sizes the window at once, in the coordinates `bounds` reports, on
     /// the display it's on.
     fn set_bounds(&self, _bounds: Bounds<Pixels>) {}

@@ -1345,6 +1345,7 @@ impl MacWindow {
                     let _: () = msg_send![native_window, setHidesOnDeactivate: Bool::NO];
                     let _: () = msg_send![native_window, setBecomesKeyOnlyIfNeeded: Bool::YES];
                     let _: () = msg_send![native_window, setHasShadow: Bool::NO];
+                    let _: () = msg_send![native_window, setFloatingPanel: Bool::YES];
                 }
                 WindowKind::Dialog => {
                     if !main_window.is_null() {
@@ -2486,14 +2487,6 @@ impl PlatformWindow for MacWindow {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let event: *mut AnyObject = msg_send![app, currentEvent];
             let _: () = msg_send![window, performWindowDragWithEvent: event];
-        }
-    }
-
-    // Akyba's patch: a mostly transparent window lets clicks through where it draws nothing.
-    fn set_mouse_passthrough(&self, through: bool) {
-        let window = self.0.lock().native_window;
-        unsafe {
-            let _: () = msg_send![window, setIgnoresMouseEvents: through.to_objc()];
         }
     }
 

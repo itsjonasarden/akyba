@@ -195,6 +195,17 @@ pub(super) fn chat_card(
         .child(div().flex_1().min_h_0().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(conversation))
 }
 
+/// How big an assistant's menu ([`menu_card`]) is, for a window of its own: its lines, its two
+/// separators, and its edges.
+pub(super) fn menu_size(row: &Row, home: bool, cx: &App) -> [f32; 2] {
+    let kept = super::on_screen::of(&row.id, cx);
+    let back = usize::from(home && kept.spot.is_some() && kept.stage == Stage::InAkyba);
+    let lines = 1 + back + 2 + When::ALL.len() + Stage::ALL.len();
+    #[expect(clippy::cast_precision_loss, reason = "a dozen lines")]
+    let height = lines as f32 * chrome::CONTROL_HEIGHT + 2. + 2. + 2.;
+    [MENU_WIDTH, height]
+}
+
 /// An assistant's menu: its settings in Assistants (whose tabs reach its conversation), when and
 /// where it stands on screen, and, `home`, its corner. Each line closes it first (`close`); its
 /// settings open in Akyba's window.
