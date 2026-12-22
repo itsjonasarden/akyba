@@ -449,9 +449,11 @@ impl Kept {
     /// Whether there's a digest because it was asked for: set as a job, or, from before jobs, at other
     /// times than the hourly one every assistant had then by default, which made digests nobody wanted.
     fn asked_for_digest(&self, assistant: &Assistant) -> bool {
-        match self.notes.get(DIGEST) {
-            Some(note) => !note.none,
-            None => assistant.notify.digest != NotifyPolicy::default().digest,
+        if let Some(note) = self.notes.get(DIGEST) {
+            !note.none
+        } else {
+            let digest = &assistant.notify.digest;
+            !digest.days.is_empty() && *digest != NotifyPolicy::default().digest
         }
     }
 
