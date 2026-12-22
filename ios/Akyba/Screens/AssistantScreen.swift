@@ -509,15 +509,23 @@ private struct Telling: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.between) {
-            HStack(spacing: Spacing.row) {
-                ((needsYou ? Text("Needs your answer").foregroundStyle(theme.palette.orange.color) + Text(verbatim: place.isEmpty ? "" : " · ") : Text(verbatim: ""))
-                    + Text(verbatim: place))
-                    .closeLines()
-                    .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkMuted.color)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // One link sits on that line.
-                if links.count == 1, let link = links.first { open(link) }
+            // One link sits on that line when both fit on it; else it has a line of its own under it, as
+            // several links have.
+            if links.count == 1, let link = links.first {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Spacing.row) {
+                        head.lineLimit(1).fixedSize()
+                        Spacer(minLength: 0)
+                        open(link)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        head.frame(maxWidth: .infinity, alignment: .leading)
+                        // Its words on the message's edge.
+                        open(link).padding(.leading, -Spacing.row)
+                    }
+                }
+            } else {
+                head.frame(maxWidth: .infinity, alignment: .leading)
             }
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 MarkdownText(text: AssistantShape.plain(text), opensFiles: false)
@@ -530,8 +538,19 @@ private struct Telling: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(links.enumerated()), id: \.offset) { _, link in open(link) }
                 }
+                // Their words on the message's edge.
+                .padding(.leading, -Spacing.row)
             }
         }
+    }
+
+    /// Where it came from, and whether something waits for you.
+    private var head: some View {
+        ((needsYou ? Text("Needs your answer").foregroundStyle(theme.palette.orange.color) + Text(verbatim: place.isEmpty ? "" : " · ") : Text(verbatim: ""))
+            + Text(verbatim: place))
+            .closeLines()
+            .textStyle(.secondary)
+            .foregroundStyle(theme.palette.inkMuted.color)
     }
 
     private func open(_ link: AssistantCard.Link) -> some View {
