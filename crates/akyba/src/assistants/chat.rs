@@ -208,8 +208,8 @@ pub(super) fn menu_size(row: &Row, home: bool, cx: &App) -> [f32; 2] {
 
 /// An assistant's menu: its settings in Assistants (whose tabs reach its conversation), when and
 /// where it stands on screen, and, `home`, its corner. Each line closes it first (`close`); its
-/// settings open in Akyba's window.
-pub(super) fn menu_card(row: &Row, home: bool, close: &Close, cx: &App) -> Stateful<Div> {
+/// settings open in Akyba's window and put its card away (`puts_away`).
+pub(super) fn menu_card(row: &Row, home: bool, close: &Close, puts_away: &Close, cx: &App) -> Stateful<Div> {
     let line = |id: &'static str, icon_name: &'static str, words: &'static str| {
         chrome::menu_row(id, false)
             .text_color(theme::color(color::INK))
@@ -222,10 +222,12 @@ pub(super) fn menu_card(row: &Row, home: bool, close: &Close, cx: &App) -> State
     };
     let kept = super::on_screen::of(&row.id, cx);
     let (set_up, home_id) = (row.id.clone(), row.id.clone());
-    let (closes_set_up, closes_home) = (closes(close), closes(close));
+    let (closes_set_up, closes_home, away) = (closes(close), closes(close), closes(puts_away));
     let mut list = chrome::menu_list().child(line("assistant-menu-settings", "settings-2", "Settings").on_click(
         move |_, window, cx| {
             closes_set_up(window, cx);
+            // Its card has done its part: you went to its settings.
+            away(window, cx);
             let set_up = set_up.clone();
             super::floating::in_akyba(cx, move |window, cx| {
                 super::window::open_on(Some(set_up), super::window::Page::Settings, window, cx);
@@ -373,7 +375,13 @@ impl Corner {
                 let _ = view.update(cx, Self::close_menu);
             })
         };
-        let card = menu_card(row, true, &close, cx);
+        let puts_away: Close = {
+            let (view, id) = (cx.weak_entity(), row.id.clone());
+            std::rc::Rc::new(move |window, cx| {
+                let _ = view.update(cx, |this, cx| this.close_card(&id, true, window, cx));
+            })
+        };
+        let card = menu_card(row, true, &close, &puts_away, cx);
         let anchor = if menu.from_chat { Anchor::TopRight } else { Anchor::TopLeft };
         deferred(
             anchored().position(menu.at).anchor(anchor).snap_to_window_with_margin(len(space::SPACE_3)).child(card),

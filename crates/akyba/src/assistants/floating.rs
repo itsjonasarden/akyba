@@ -824,7 +824,13 @@ impl Floating {
         let size = window.bounds().size;
         let at = Rect::at([0., 0.], [f32::from(size.width), f32::from(size.height)]);
         if part == Part::Menu {
-            return chat::menu_card(&row, false, &Self::closes_menu(cx), cx).into_any_element();
+            let puts_away: crate::shell::menu::Close = {
+                let view = cx.weak_entity();
+                Rc::new(move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_card(true, cx));
+                })
+            };
+            return chat::menu_card(&row, false, &Self::closes_menu(cx), &puts_away, cx).into_any_element();
         }
         self.realize(window, cx);
         self.ask_for_keyboard(window, cx);
