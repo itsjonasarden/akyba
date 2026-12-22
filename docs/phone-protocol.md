@@ -653,11 +653,14 @@ presses the buttons, and the Mac does the rest.
 - A `card` is what can be done about it, by its `kind`: `brief` `{sections: [{source, items}],
 muted}`, `urgent` `{source, title, why}`, `draft` `{action, to, text}`, `approval` `{action,
 server, tool, arguments, read_only}`, `learned` `{rule, text, memory}`, `reminder` `{reminder,
-text}`, `job` `{change, text}` and `connect` `{server, name}`. A `reminder` was set, in `akyba`'s
+text}`, `job` `{change, text}`, `connect` `{server, name}` and `telling` `{source, from, links:
+[{name, url}], needs_you, also}`. A `reminder` was set, in `akyba`'s
   words, with `undo` until it's `sent` or `undone`. A `job` was set, changed or stopped, in `akyba`'s
   words, with `undo` until it's `undone`, or `dropped` once the job changed again. `connect` asks to
   switch on the server `name` a job needs: `allow` switches it on, with reading allowed and changes asking first,
-  and `deny` leaves it off. `personality` `{before, after, text}` says that it changed its level, with
+  and `deny` leaves it off. A `telling` is what a job tells in the assistant's own words, the message's
+  `text`: `source` is what it watched, `from` who it's from, `links` where to open it, `needs_you`
+  whether it asks something of the person, and `also` what else came with it. `personality` `{before, after, text}` says that it changed its level, with
   `undo`. `noticed` `{noticed: [{id, text, why, answer?}]}` asks what to remember: `remember` and
   `refuse` answer the line whose `id` is in `text`, or without `text` every line that waits; `answer` is
   then `kept` or `refused`. A line whose `keeps` is `job` is set as a job, so its yes reads "Do it", and the one
@@ -1001,13 +1004,13 @@ A linked Mac reads this Mac's assistants as the phone does, and gets `assistant_
 `action` for a call or a draft held for you), to notify with. It also edits them, and can have
 one move to it.
 
-| Sends                                                                  | Akyba answers                                                                                        |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `assistant_book`                                                       | `assistant_book` `{items: [{assistant, instructions, personality}], servers}`                        |
-| `save_assistant` `{assistant, instructions?, by_words?, personality?}` | saves it, or makes it when it has no `id`; then `assistant_book`                                     |
-| `delete_assistant` `{id}`                                              | deletes it and everything it has; then `assistant_book`                                              |
-| `fetch_assistant` `{id}`                                               | the assistant, in `assistant_part`s                                                                  |
-| `assistant_part` `{transfer, part, parts, data}`                       | once the last is here, `assistant_arrived` `{transfer}` or `assistant_refused` `{transfer, message}` |
+| Sends                                                                           | Akyba answers                                                                                        |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `assistant_book`                                                                | `assistant_book` `{items: [{assistant, instructions, personality, length}], servers}`                |
+| `save_assistant` `{assistant, instructions?, by_words?, personality?, length?}` | saves it, or makes it when it has no `id`; then `assistant_book`                                     |
+| `delete_assistant` `{id}`                                                       | deletes it and everything it has; then `assistant_book`                                              |
+| `fetch_assistant` `{id}`                                                        | the assistant, in `assistant_part`s                                                                  |
+| `assistant_part` `{transfer, part, parts, data}`                                | once the last is here, `assistant_arrived` `{transfer}` or `assistant_refused` `{transfer, message}` |
 
 `by_words` says that `instructions` are the person's words for the assistant to take in now, once, when they
 press Save or Create, never as they type: it sets its jobs up from them and answers in its thread, and
@@ -1021,6 +1024,9 @@ the same way.
 
 `personality` is `{level, own?}`: `subtle`, `balanced`, `expressive` or `own`, and the person's text for
 `own`, which stays when they go back to a level. Without it, how the assistant talks stays as it is.
+`length` is `{level, own?}` the same way: `normal`, `short`, `shortest` or `own`, and the person's
+words on length for `own`. Without it, how long its messages are stays as it is; a Mac from before
+it sends none, which is `normal`.
 
 An assistant moves whole: its thread, rules, memory, jobs, reminders, held actions and logs, but not its sessions,
 which stay with the agent on the Mac it leaves (the new one is told the thread so far). It goes as

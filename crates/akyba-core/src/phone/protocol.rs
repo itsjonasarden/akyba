@@ -388,6 +388,9 @@ pub enum FromPhone {
         /// How it talks; without it that stays as it is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         personality: Option<crate::assistants::personality::Personality>,
+        /// How long its messages are; without it that stays as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<crate::assistants::length::Length>,
     },
     /// Deletes an assistant and everything it has, by its id.
     DeleteAssistant { id: String },
@@ -768,6 +771,10 @@ pub struct KeptAssistant {
     /// The level and the person's own text. A Mac from before it says none.
     #[serde(default)]
     pub personality: crate::assistants::personality::Personality,
+    /// How long its messages are, and the person's own words. A Mac from before it says none: as it
+    /// writes by itself.
+    #[serde(default)]
+    pub length: crate::assistants::length::Length,
 }
 
 /// A repo open on the Mac.
@@ -1272,6 +1279,49 @@ pub fn unframe(frame: &[u8]) -> Option<(&str, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_assistants_length_travels_as_its_personality_does() {
+        use crate::assistants::length::{Length, Level};
+        let assistant = serde_json::to_value(crate::assistants::Assistant::new(
+            "a1".into(),
+            "Ping",
+            crate::agents::Agent::default(),
+            0,
+        ))
+        .expect("an assistant");
+        // A book from a Mac before it: as it writes by itself.
+        let older =
+            serde_json::json!({"assistant": assistant, "instructions": "", "personality": {"level": "balanced"}});
+        let kept: KeptAssistant = serde_json::from_value(older).expect("an older book");
+        assert_eq!(kept.length, Length::default());
+        let own = Length { level: Level::Own, own: "Bullet points only.".into() };
+        let sent = serde_json::to_value(KeptAssistant { length: own.clone(), ..kept.clone() }).expect("a book");
+        assert_eq!(sent["length"], serde_json::json!({"level": "own", "own": "Bullet points only."}));
+        let shortest = serde_json::to_value(KeptAssistant {
+            length: Length { level: Level::Shortest, own: String::new() },
+            ..kept
+        })
+        .expect("a book");
+        assert_eq!(shortest["length"], serde_json::json!({"level": "shortest"}));
+        // Saved without it, it stays as it is; with it, it's changed.
+        let save = |length: serde_json::Value| {
+            let mut message = serde_json::json!({"type": "save_assistant", "assistant": assistant});
+            if !length.is_null() {
+                message["length"] = length;
+            }
+            match serde_json::from_value::<FromPhone>(message).expect("a save") {
+                FromPhone::SaveAssistant { length, .. } => length,
+                other => panic!("not a save: {other:?}"),
+            }
+        };
+        assert_eq!(save(serde_json::Value::Null), None);
+        assert_eq!(
+            save(serde_json::json!({"level": "short"})),
+            Some(Length { level: Level::Short, own: String::new() })
+        );
+        assert_eq!(save(serde_json::json!({"level": "own", "own": "Bullet points only."})), Some(own));
+    }
 
     #[test]
     fn a_picker_opened_after_a_turn_ended_is_a_question_for_every_agent() {
