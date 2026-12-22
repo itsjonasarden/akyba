@@ -302,6 +302,6 @@ impl Render for AppView {
             .child(content)
             .children(pictures)
             // The tour, over everything while it shows; never with setup, and no hint either.
-            .when(setup.is_none(), |root| root.children(crate::shell::tour::overlay(window)))
+            .when(setup.is_none(), |root| root.children(crate::shell::tour::overlay(window, cx)))
     }
 }

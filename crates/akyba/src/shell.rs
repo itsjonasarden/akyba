@@ -2,6 +2,7 @@
 
 pub mod app_view;
 pub mod dock;
+pub mod guide;
 pub mod help;
 pub mod login;
 pub mod menu;

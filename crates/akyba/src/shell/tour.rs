@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use crate::chrome;
+use crate::shell::guide::{self, Beside, Pose};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 
@@ -26,7 +27,7 @@ struct Stop {
     body: &'static str,
 }
 
-const STOPS: [Stop; 11] = [
+const STOPS: [Stop; 13] = [
     Stop {
         target: Some("tabs"),
         title: "Your repositories",
@@ -57,6 +58,16 @@ const STOPS: [Stop; 11] = [
         target: Some("automations"),
         title: "Automations",
         body: "Agents that run on a schedule: every morning, on weekdays, every few hours.",
+    },
+    Stop {
+        target: Some("assistants"),
+        title: "Your assistants",
+        body: "We keep an eye on what you ask us to, in your own words, and tell you what matters. Click here to meet us.",
+    },
+    Stop {
+        target: None,
+        title: "We each have a sound",
+        body: "You'll hear which of us has news, even with the window closed. Settings turns our sounds off.",
     },
     Stop {
         target: Some("issues"),
@@ -330,13 +341,13 @@ pub fn workspace_drawn(window: &Window) {
 
 /// The tour's layer over the whole window while it shows there; else a hint, if one is due, with
 /// nothing dimmed. The tour owns the screen: a hint never shows with it.
-pub fn overlay(window: &mut Window) -> Option<AnyElement> {
+pub fn overlay(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = window.window_handle().window_id();
     // The parts were noted as the workspace was last drawn, before this frame.
     let now = frame(id) + 1;
     let view = window.viewport_size();
     let Some(showing) = showing_in(window) else {
-        return hint(id, now, view);
+        return hint(id, now, view, window, cx);
     };
     HINT_SHOWN.set(None);
     let on = available(id, now);
@@ -376,12 +387,19 @@ pub fn overlay(window: &mut Window) -> Option<AnyElement> {
         }
         None => None,
     };
-    let card = callout(stop.title, stop.body, Some((number, on.len(), showing)));
-    Some(lit_layer(card, lit, view))
+    let pose = match stop.target {
+        _ if number == on.len() => Pose::Last,
+        None => Pose::Sounds,
+        Some(_) => Pose::Explaining,
+    };
+    let card = |beside| callout(stop.title, stop.body, Some((number, on.len(), showing)), beside, pose, window, cx);
+    // A stop about no one part stands over the panes, where Yin covers the least.
+    let room = drawn(id, GRID, now).map(|(grid, _)| grid);
+    Some(lit_layer(card, lit, room, view))
 }
 
 /// The first hint due in this window: its part on screen, not seen, hints on.
-fn hint(id: WindowId, now: u64, view: gpui_kit::Size<Pixels>) -> Option<AnyElement> {
+fn hint(id: WindowId, now: u64, view: gpui_kit::Size<Pixels>, window: &Window, cx: &mut App) -> Option<AnyElement> {
     let forced = spike_hint();
     let (key, title, body) = *HINTS.iter().find(|(key, _, _)| {
         forced.map_or_else(|| !is_seen(key), |forced| forced == *key) && drawn(id, key, now).is_some()
@@ -392,11 +410,17 @@ fn hint(id: WindowId, now: u64, view: gpui_kit::Size<Pixels>) -> Option<AnyEleme
     }
     let (part, _) = drawn(id, key, now)?;
     HINT_SHOWN.set(Some(key));
-    Some(placed(callout(title, body, None), Some(part), view).into_any_element())
+    let card = |beside| callout(title, body, None, beside, Pose::Explaining, window, cx);
+    Some(placed(card, Ok(part), view).into_any_element())
 }
 
 /// The dim round the lit part, its outline, and the card beside it.
-fn lit_layer(card: AnyElement, lit: Option<(Bounds<Pixels>, Fit)>, view: gpui_kit::Size<Pixels>) -> AnyElement {
+fn lit_layer(
+    card: impl FnOnce(Beside) -> AnyElement,
+    lit: Option<(Bounds<Pixels>, Fit)>,
+    room: Option<Bounds<Pixels>>,
+    view: gpui_kit::Size<Pixels>,
+) -> AnyElement {
     let scrim = theme::color(color::SCRIM);
     let mut layer = div().id("tour").absolute().top_0().left_0().size_full().occlude();
     let lit = lit.map(|(part, fit)| {
@@ -430,7 +454,7 @@ fn lit_layer(card: AnyElement, lit: Option<(Bounds<Pixels>, Fit)>, view: gpui_ki
     if lit.is_none() {
         layer = layer.child(div().absolute().top_0().left_0().size_full().bg(scrim));
     }
-    layer.child(placed(card, lit, view)).into_any_element()
+    layer.child(placed(card, lit.ok_or(room), view)).into_any_element()
 }
 
 /// Stop 4 when no pane has an agent yet.
@@ -440,11 +464,9 @@ const PLAIN_PANE: Stop = Stop {
     body: "A terminal. With an agent in it, its square says what the agent is doing: blue working, orange needs you, green your turn.",
 };
 
-/// How wide a card is, and how tall the longest is, for placing it; its arrow's length and half its
-/// width.
+/// How wide a card is, and how tall the longest is, for placing it.
 const CARD_WIDTH: f32 = 352.;
 const CARD_HEIGHT: f32 = 180.;
-const ARROW: f32 = 8.;
 
 /// Which side of the part the card is on.
 #[derive(Clone, Copy, PartialEq)]
@@ -455,16 +477,27 @@ enum Side {
     Left,
 }
 
-/// The card beside the part, in the dim, with its arrow at the part: under or over a short part
+/// Yin and her card beside the part, in the dim, she on the side toward it: under or over a short part
 /// (the title bar's, the status bar), to the side of a tall one, flipping where there's no room;
-/// the last stop's in the window's middle.
-fn placed(card: AnyElement, lit: Option<Bounds<Pixels>>, view: gpui_kit::Size<Pixels>) -> gpui_kit::Div {
+/// a stop about no one part in the middle of `room` (the panes), else of the window, she at the
+/// card's right.
+fn placed(
+    card: impl FnOnce(Beside) -> AnyElement,
+    lit: Result<Bounds<Pixels>, Option<Bounds<Pixels>>>,
+    view: gpui_kit::Size<Pixels>,
+) -> gpui_kit::Div {
     let gap = px(space::SPACE_4);
-    let (width, height) = (px(CARD_WIDTH), px(CARD_HEIGHT));
+    let (width, height) = (px(CARD_WIDTH + guide::BESIDE), px(CARD_HEIGHT));
     let clamp_x = |x: Pixels| x.max(gap).min(view.width - width - gap);
     let clamp_y = |y: Pixels| y.max(gap).min(view.height - height - gap);
-    let Some(part) = lit else {
-        return div().absolute().left((view.width - width) / 2.).top((view.height - height) / 2.).child(card);
+    let part = match lit {
+        Ok(part) => part,
+        Err(room) => {
+            let room = room.unwrap_or_else(|| Bounds::new(gpui_kit::point(px(0.), px(0.)), view));
+            let centre = room.center();
+            let card = card(Beside::Right);
+            return div().absolute().left(centre.x - width / 2.).top(centre.y - height / 2.).child(card);
+        }
     };
     let centre = part.center();
     let tall = part.size.height > view.height / 3.;
@@ -502,66 +535,17 @@ fn placed(card: AnyElement, lit: Option<Bounds<Pixels>>, view: gpui_kit::Size<Pi
         f32::from(part.right()),
         f32::from(part.bottom())
     );
+    // She stands toward the part: on the card's left when it's to the part's right, and over or
+    // under it, on the side of the part's middle.
+    let beside = match side {
+        Side::Right => Beside::Left,
+        Side::Below | Side::Above if centre.x < left + width / 2. => Beside::Left,
+        Side::Left | Side::Below | Side::Above => Beside::Right,
+    };
     let place = div().absolute().left(left);
     // Over a part it stands on its own foot, however tall its words make it.
     let place = if side == Side::Above { place.bottom(view.height - part.top() + gap) } else { place.top(top) };
-    place.child(div().relative().child(card).child(arrow(side, centre)))
-}
-
-/// The card's arrow, on its edge facing the part, pointing at the part's middle (or as near as the
-/// card's edge reaches): the card's fill, edged in its ink.
-fn arrow(side: Side, at: gpui_kit::Point<Pixels>) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |card: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            let (half, length, margin) = (px(ARROW), px(ARROW), px(space::SPACE_5));
-            let along_x = at.x.max(card.left() + margin).min(card.right() - margin);
-            let along_y = at.y.max(card.top() + margin).min(card.bottom() - margin);
-            // The base sits a pixel inside the card, over its edge, so the edge breaks for it.
-            let inside = px(1.);
-            let (one, tip, two) = match side {
-                Side::Below => (
-                    gpui_kit::point(along_x - half, card.top() + inside),
-                    gpui_kit::point(along_x, card.top() - length),
-                    gpui_kit::point(along_x + half, card.top() + inside),
-                ),
-                Side::Above => (
-                    gpui_kit::point(along_x - half, card.bottom() - inside),
-                    gpui_kit::point(along_x, card.bottom() + length),
-                    gpui_kit::point(along_x + half, card.bottom() - inside),
-                ),
-                Side::Right => (
-                    gpui_kit::point(card.left() + inside, along_y - half),
-                    gpui_kit::point(card.left() - length, along_y),
-                    gpui_kit::point(card.left() + inside, along_y + half),
-                ),
-                Side::Left => (
-                    gpui_kit::point(card.right() - inside, along_y - half),
-                    gpui_kit::point(card.right() + length, along_y),
-                    gpui_kit::point(card.right() - inside, along_y + half),
-                ),
-            };
-            let mut fill = gpui_kit::PathBuilder::fill();
-            fill.move_to(one);
-            fill.line_to(tip);
-            fill.line_to(two);
-            fill.close();
-            if let Ok(path) = fill.build() {
-                window.paint_path(path, chrome::floating_surface());
-            }
-            let mut edge = gpui_kit::PathBuilder::stroke(px(1.));
-            edge.move_to(one);
-            edge.line_to(tip);
-            edge.line_to(two);
-            if let Ok(path) = edge.build() {
-                window.paint_path(path, theme::color(color::INK));
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    place.child(card(beside))
 }
 
 /// Text that wraps only between words. GPUI may break a line before any symbol, which splits a
@@ -638,18 +622,22 @@ fn shortcut_in(word: &str) -> Option<(&str, &str, &str)> {
 
 /// The card: what the part is, and the way on: where the tour is (its stop among those on screen)
 /// and its buttons, or a hint's "Got it" (`at` none).
-fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Showing)>) -> AnyElement {
-    div()
-        .id("tour-card")
-        .w(px(CARD_WIDTH))
-        .relative()
+fn callout(
+    title: &'static str,
+    body: &'static str,
+    at: Option<(usize, usize, Showing)>,
+    beside: Beside,
+    pose: Pose,
+    window: &Window,
+    cx: &mut App,
+) -> AnyElement {
+    let card = div()
         // Clicks on the card stay on it.
         .occlude()
         .flex()
         .flex_col()
         .gap(len(space::SPACE_3))
         .p(len(space::SPACE_5))
-        .child(chrome::surface(theme::color(color::INK), chrome::floating_surface(), 1.))
         .child(
             // As setup's steps are: the title, where the tour is at the end of its line, and the ways
             // on at the foot. Esc ends it too.
@@ -697,8 +685,8 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                     )
                 }
             },
-        ))
-        .into_any_element()
+        ));
+    guide::says(card, px(CARD_WIDTH), beside, pose, window, cx).id("tour-card").into_any_element()
 }
 
 #[cfg(test)]

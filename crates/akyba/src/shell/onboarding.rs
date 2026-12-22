@@ -29,6 +29,7 @@ use crate::agents::conversation_view::ConversationView;
 use crate::chrome;
 use crate::git::clone_view::{CloneView, Cloned};
 use crate::git::github_sign_in::{GitHubSignIn, SignedIn};
+use crate::shell::guide::{self, Beside, Pose};
 use crate::shell::quiet_job::Line;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
@@ -330,7 +331,7 @@ impl Setup {
     }
 
     /// Akyba Test's question: what the copy brings, and what stays in the released app.
-    fn render_offer(&self, offer: &Offer, cx: &mut Context<Self>) -> AnyElement {
+    fn render_offer(&self, offer: &Offer, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let repositories = match offer.repositories {
             0 => "Your look, shortcuts and commands".to_owned(),
             1 => "1 repository, your look, shortcuts and commands".to_owned(),
@@ -359,7 +360,8 @@ impl Setup {
             .on_click(cx.listener(|this, _, _, cx| this.copy_settings(cx)));
         let lead = "Akyba Test works on a copy. Akyba itself isn't changed.";
         let footer = chrome::step_footer(None, Some(chrome::row_action(fresh)), copy);
-        self.page("Start from Akyba's settings?", None, lead, rows.into_any_element(), footer, cx)
+        let said = (lead, Pose::Explaining);
+        self.page("Start from Akyba's settings?", None, said, rows.into_any_element(), footer, window, cx)
     }
 
     fn forward(&mut self, cx: &mut Context<Self>) {
@@ -669,7 +671,7 @@ fn repository_row(project: &Path) -> gpui_kit::Div {
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(offer) = self.offer.clone() {
-            return self.render_offer(&offer, cx);
+            return self.render_offer(&offer, window, cx);
         }
         // The short setup waits a moment to know what's missing; with nothing, straight to the tour.
         if self.steps.is_none() {
@@ -721,57 +723,61 @@ impl Render for Setup {
                 .when(waits, |button| button.opacity(0.4).cursor_default()) // off-scale: not yet, until a view is picked
                 .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
         );
-        self.page(title, Some((number, shown)), lead, body, footer, cx)
+        let pose = if last { Pose::Last } else { Pose::Explaining };
+        self.page(title, Some((number, shown)), (lead, pose), body, footer, window, cx)
     }
 }
 
 impl Setup {
-    /// A page of setup: its title, where it is among the steps, the line under it, what it shows and
-    /// its foot.
+    /// A page of setup: its title, where it is among the steps, and the line under it, said by Yin
+    /// (`said`: the line, and how she looks), then what it shows and its foot.
+    #[expect(clippy::too_many_arguments, reason = "a page's parts, each its own")]
     fn page(
         &self,
         title: &'static str,
         count: Option<(usize, usize)>,
-        lead: &'static str,
+        (lead, pose): (&'static str, Pose),
         body: AnyElement,
         footer: gpui_kit::Div,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // A step whose title says it all has no line under it.
         let lead = (!lead.is_empty())
             .then(|| div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead));
-        let content = div()
-            .w(px(COLUMN))
-            .flex()
-            .flex_col()
-            .gap(len(space::SPACE_6))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(len(space::SPACE_2))
-                    .child(
-                        // The title, and on its line at the column's right edge where the
-                        // steps are.
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .h(px(text::TITLE.line_height))
-                            .child(
-                                div()
-                                    .text_scale(text::TITLE)
-                                    .line_height(px(text::TITLE.line_height))
-                                    .font_weight(theme::name_weight())
-                                    .text_color(theme::color(color::INK))
-                                    .child(title),
-                            )
-                            .children(count.map(|(number, of)| chrome::step_count(number, of))),
-                    )
-                    .children(lead),
-            )
-            .child(body)
-            .child(footer);
+        let said = guide::says(
+            div()
+                .flex()
+                .flex_col()
+                .gap(len(space::SPACE_2))
+                .p(len(space::SPACE_5))
+                .child(
+                    // The title, and on its line at the column's right edge where the
+                    // steps are.
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(text::TITLE.line_height))
+                        .child(
+                            div()
+                                .text_scale(text::TITLE)
+                                .line_height(px(text::TITLE.line_height))
+                                .font_weight(theme::name_weight())
+                                .text_color(theme::color(color::INK))
+                                .child(title),
+                        )
+                        .children(count.map(|(number, of)| chrome::step_count(number, of))),
+                )
+                .children(lead),
+            px(COLUMN - guide::BESIDE),
+            Beside::Right,
+            pose,
+            window,
+            cx,
+        );
+        let content =
+            div().w(px(COLUMN)).flex().flex_col().gap(len(space::SPACE_6)).child(said).child(body).child(footer);
         // In the middle of the window, and scrolling where it's taller than that (a job's details open
         // in the smallest one).
         let middle = div()
@@ -793,10 +799,12 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> (&'static str, &'static str, AnyElement) {
         match name {
-            "agents" => ("Your agents", "One ready agent is enough to begin.", self.render_agents(cx)),
-            "view" => ("How agents show", "You can switch any time.", self.render_view(window, cx)),
-            "repo" => ("Pick a repository", "", self.render_repository(cx)),
-            "issues" => ("Connect your issues", "", self.render_issues(cx)),
+            "agents" => ("Your agents", "One that's ready is enough to begin.", self.render_agents(cx)),
+            "view" => ("How agents show", "Pick one. You can switch any time.", self.render_view(window, cx)),
+            "repo" => {
+                ("Pick a repository", "Your agents work in it. You can add more later.", self.render_repository(cx))
+            }
+            "issues" => ("Connect your issues", "Then an agent starts on one with a click.", self.render_issues(cx)),
             _ => ("Permissions", "Neither is needed to start.", permission_rows(cx)),
         }
     }
@@ -854,23 +862,37 @@ impl Setup {
                     .child(gpui_kit::StyledText::new("Run many").with_highlights([(0.."Run ".len(), light)])),
             )
             .child(div().ml(-starts('c', theme::name_weight())).child("coding agents."));
-        let lead = px(text::LEAD.line_height);
-        let under = lead
-            - chrome::baseline_and_caps(text::LEAD, lead, cx).0
-            - chrome::letter_edges('y', px(text::LEAD.size), theme::text_weight(), cx).1;
         let rest = div()
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(WELCOME_BUTTON_GAP) - under)
-            .child(
+            .gap(px(WELCOME_BUTTON_GAP))
+            .child(guide::says(
                 div()
-                    .max_w(px(akyba_design::size::DIALOG_SMALL))
-                    .text_scale(text::LEAD)
-                    .line_height(lead)
-                    .text_color(theme::color(color::INK_BODY))
-                    .child("Akyba shows them side by side, and tells you when one needs you."),
-            )
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_2))
+                    .p(len(space::SPACE_5))
+                    .child(
+                        div()
+                            .text_scale(text::TITLE)
+                            .line_height(px(text::TITLE.line_height))
+                            .font_weight(theme::name_weight())
+                            .text_color(theme::color(color::INK))
+                            .child("Hi, I'm Yin"),
+                    )
+                    .child(
+                        div()
+                            .text_scale(text::BODY)
+                            .text_color(theme::color(color::INK_MUTED))
+                            .child("I'm one of your assistants. Let me show you around."),
+                    ),
+                px(akyba_design::size::DIALOG_SMALL),
+                Beside::Right,
+                Pose::Hello,
+                window,
+                cx,
+            ))
             .child(
                 chrome::large_button("forward", "Get started").on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
             );

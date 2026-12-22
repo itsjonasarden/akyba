@@ -7,7 +7,7 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
 
 ## First run
 
-- **Setup**, the first time Akyba opens on a Mac; someone who used Akyba before gets it once too, with only the steps they still need (an agent if none is ready, a repository if none was added, a tracker, permissions not yet given), and if nothing is missing, just the tour. On a new Mac it opens on what Akyba is for, in large type over Akyba's mark, with Get started (or Return) to go on; then one centred column of steps, Back and Continue at its foot, with Skip setup to leave it there. Your agents: Claude Code,
+- **Setup**, the first time Akyba opens on a Mac; someone who used Akyba before gets it once too, with only the steps they still need (an agent if none is ready, a repository if none was added, a tracker, permissions not yet given), and if nothing is missing, just the tour. Yin, one of the assistants, is the guide: every step is said by her, in a card beside her. On a new Mac it opens on what Akyba is for, in large type over Akyba's mark, with her hello under it and Get started (or Return) to go on; then one centred column of steps, Back and Continue at its foot, with Skip setup to leave it there. Your agents: Claude Code,
   Codex and Antigravity, each Ready, or Install or Log in, which runs the agent's own installer or
   login out of sight; the row says Installing… or Finish in your browser, and turns green when it's
   done. If it didn't work the row says why, with Try again, and Show log has what it printed, to
@@ -23,9 +23,9 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
   Settings → Integrations does, or later. Permissions: Notifications and Full Disk Access, as
   Settings → Permissions shows them; it has the rest. Done
   opens the repository and starts the tour. Setup left unfinished comes back on the next start.
-- **The tour**: the window dims, and one part at a time stays lit in blue with a card beside it that
-  says what it is: the repositories, the sidebar, groups, New agent, a pane and its state, who needs
-  you, automations, your issues, a simulator for an iPhone app (with Xcode), the status bar, and
+- **The tour**: the window dims, and one part at a time stays lit with Yin and her card beside it,
+  saying what it is: the repositories, the sidebar, groups, New agent, a pane and its state, who needs
+  you, automations, the assistants and their sounds, your issues, a simulator for an iPhone app (with Xcode), the status bar, and
   everything else. Parts not on screen are left out. Next and Back, or → and ←; Skip tour or Esc
   ends it.
   Help → Take the tour shows it again.

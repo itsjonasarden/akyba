@@ -183,7 +183,7 @@ impl Workspace {
                     div().relative().flex_none().child(counts).child(crate::shell::tour::target("counts"))
                 }),
             )
-            .child(div().flex_none().child(Self::render_assistants_button(cx)))
+            .child(Self::render_assistants_button(cx))
             .child(
                 div()
                     .relative()
@@ -238,7 +238,12 @@ impl Workspace {
     /// Assistants, beside Automations: their way in from the window. While one needs you, said
     /// something unread, works or has a source failing, it carries that state's square over the
     /// icon's corner, as Automations' button does, and its tooltip names who.
+    /// The tour lights it as the assistants' stop.
     pub(super) fn render_assistants_button(cx: &mut Context<Self>) -> impl IntoElement {
+        div().relative().flex_none().child(Self::assistants_button(cx)).child(crate::shell::tour::target("assistants"))
+    }
+
+    fn assistants_button(cx: &mut Context<Self>) -> impl IntoElement {
         let rows = crate::assistants::shown(cx).0;
         let order = [AgentState::Error, AgentState::NeedsYou, AgentState::YourTurn, AgentState::Working];
         let most = order.into_iter().find_map(|state| {
