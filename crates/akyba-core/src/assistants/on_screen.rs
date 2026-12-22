@@ -40,6 +40,58 @@ impl When {
     }
 }
 
+/// Where an assistant stands: in Akyba's windows, or on your Mac, over every app, also while Akyba
+/// has no window open (`super::desk`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    #[default]
+    InAkyba,
+    OnMyMac,
+}
+
+impl Stage {
+    /// In the order they're offered.
+    pub const ALL: [Self; 2] = [Self::InAkyba, Self::OnMyMac];
+
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::InAkyba => "In Akyba",
+            Self::OnMyMac => "On my Mac",
+        }
+    }
+
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Where an assistant that stands on your Mac was put down on each display, by the display's id, and
+/// the display it was last on.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnMac {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+    /// From the top left of the part of each display windows may use (`super::desk::kept`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub spots: BTreeMap<String, [f32; 2]>,
+}
+
+impl OnMac {
+    fn is_empty(&self) -> bool {
+        self.display.is_none() && self.spots.is_empty()
+    }
+
+    /// Notes where it was put down on `display`, the one it's on now.
+    pub fn put_down(&mut self, display: &str, spot: [f32; 2]) {
+        self.display = Some(display.to_owned());
+        self.spots.insert(display.to_owned(), spot);
+    }
+}
+
 /// What's kept of one assistant on screen.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,6 +103,10 @@ pub struct Kept {
     pub spot: Option<[f32; 2]>,
     /// The newest message there was when its bubble was put away.
     pub put_away: u64,
+    #[serde(skip_serializing_if = "Stage::is_default")]
+    pub stage: Stage,
+    #[serde(skip_serializing_if = "OnMac::is_empty")]
+    pub on_mac: OnMac,
 }
 
 /// Every assistant's, by its id, as `assistants-on-screen.json` holds them.
@@ -428,7 +484,13 @@ mod tests {
         message(id, From::Assistant, "", Some(Card::Brief { sections, muted: 0 }))
     }
 
-    const COMES: Kept = Kept { when: When::HasSomething, spot: None, put_away: 0 };
+    const COMES: Kept = Kept {
+        when: When::HasSomething,
+        spot: None,
+        put_away: 0,
+        stage: Stage::InAkyba,
+        on_mac: OnMac { display: None, spots: BTreeMap::new() },
+    };
 
     #[test]
     fn it_comes_with_its_bubble_and_leaves_once_put_away() {
@@ -594,7 +656,7 @@ mod tests {
         let mut kept = OnScreen::default();
         assert!(!kept.settle(Some("asst-2"), Some([40., 60.]), &[]), "not read yet");
         assert!(kept.settle(Some("asst-2"), Some([40., 60.]), &ids));
-        assert_eq!(kept.of("asst-2"), Kept { when: When::Always, spot: Some([40., 60.]), put_away: 0 });
+        assert_eq!(kept.of("asst-2"), Kept { when: When::Always, spot: Some([40., 60.]), ..Kept::default() });
         assert_eq!(kept.of("asst-1").when, When::HasSomething);
         // Its choice since is kept, whatever the old settings still say.
         kept.change("asst-2", |kept| kept.when = When::Never);
@@ -609,5 +671,28 @@ mod tests {
         let read: OnScreen =
             serde_json::from_str(r#"{"settled":true,"assistants":{"asst-1":{"when":"never"}}}"#).expect("reads");
         assert_eq!(read.of("asst-1"), Kept { when: When::Never, ..Kept::default() });
+    }
+
+    #[test]
+    fn one_on_the_mac_keeps_where_it_was_put_down_on_each_display() {
+        let read: OnScreen = serde_json::from_str(r#"{"assistants":{"asst-1":{"when":"always"}}}"#).expect("reads");
+        assert_eq!(read.of("asst-1").stage, Stage::InAkyba, "in Akyba until moved");
+        let mut kept = read;
+        kept.change("asst-1", |kept| {
+            kept.stage = Stage::OnMyMac;
+            kept.on_mac.put_down("display-a", [10., 20.]);
+            kept.on_mac.put_down("display-b", [30., 40.]);
+            kept.on_mac.put_down("display-a", [50., 60.]);
+        });
+        let text = serde_json::to_string(&kept).expect("writes");
+        let again: OnScreen = serde_json::from_str(&text).expect("reads what it wrote");
+        let one = again.of("asst-1");
+        assert_eq!(one.stage, Stage::OnMyMac);
+        assert_eq!(one.on_mac.display.as_deref(), Some("display-a"), "the display it was last on");
+        assert_eq!(one.on_mac.spots.get("display-a"), Some(&[50., 60.]));
+        assert_eq!(one.on_mac.spots.get("display-b"), Some(&[30., 40.]));
+        // One that never left Akyba writes nothing new.
+        let plain = serde_json::to_string(&Kept::default()).expect("writes");
+        assert!(!plain.contains("stage") && !plain.contains("on_mac"), "{plain}");
     }
 }

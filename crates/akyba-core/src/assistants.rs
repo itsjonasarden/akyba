@@ -16,6 +16,7 @@
 pub mod bundle;
 pub mod canary;
 pub mod catalogue;
+pub mod desk;
 pub mod engine;
 pub mod examples;
 pub mod frame;
