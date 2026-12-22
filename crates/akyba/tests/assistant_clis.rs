@@ -31,7 +31,6 @@ use akyba_core::assistants::servers::{Origin, State};
 use akyba_core::assistants::service::{Act, Connection, Service, Setup};
 use akyba_core::assistants::thread::{Card, From};
 use akyba_core::assistants::{Assistant, Source};
-use chrono::TimeZone as _;
 use serde_json::{Value, json};
 
 /// The plugin's server: it answers MCP over its input and output, and keeps every call made to it in
@@ -149,8 +148,12 @@ impl Model {
                 .open(path)
                 .and_then(|mut log| writeln!(log, "{body}"));
         }
-        self.heard.lock().expect("heard").push_str(&body.to_string());
-        able.then(|| self.plan.lock().expect("plan").pop_front()).flatten()
+        let text = body.to_string();
+        self.heard.lock().expect("heard").push_str(&text);
+        // A run that sorts what's new, or asks what to remember, runs beside the turns and takes none of
+        // their steps.
+        let beside = text.contains("Sort these") || text.contains("Once a week you may ask");
+        (able && !beside).then(|| self.plan.lock().expect("plan").pop_front()).flatten()
     }
 
     /// What it says when it has nothing more to do.
@@ -1100,9 +1103,9 @@ fn check_telling(agent: Agent) {
     *world.model.says.lock().expect("says") = Some(words.to_owned());
     *world.model.plan.lock().expect("plan") =
         [Step::Desk("read_conversation", json!({"thread": "launch"}))].into_iter().collect();
-    // A look that takes a model comes every half hour.
-    let later = chrono::Local.timestamp_opt(now + 31 * 60, 0).single().expect("a time");
-    service.watch_at(id, &later);
+    // A look that takes a model comes every half hour. Watching and speaking start together, and
+    // speaking asks this week's question meanwhile.
+    service.tick_all(now + 31 * 60);
     let told =
         || service.thread(id, None, 100).0.into_iter().skip(said).find(|message| message.from == From::Assistant);
     while Instant::now() < deadline && told().is_none() {
@@ -1110,6 +1113,13 @@ fn check_telling(agent: Agent) {
     }
     *world.model.says.lock().expect("says") = None;
     let message = told().unwrap_or_else(|| panic!("{name}: told: {:#?}", service.thread(id, None, 100).0));
+    // Speaking ran beside the look that was told (this week's question, or a check of its servers).
+    let beside = |ran: &std::collections::BTreeMap<String, _>| ran.keys().any(|kind| kind != "chat" && kind != "task");
+    while Instant::now() < deadline && !beside(&service.usage(id, 0)) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let ran = service.usage(id, 0);
+    assert!(ran.contains_key("task") && beside(&ran), "{name}: both started together: {:?}", ran.keys());
     assert_eq!(message.text, words, "{name}: in its own words");
     assert!(matches!(message.card, Some(Card::Urgent { .. })), "{name}");
     let heard = world.model.heard.lock().expect("heard").clone();
