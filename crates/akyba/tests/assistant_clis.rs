@@ -25,6 +25,8 @@ use akyba_core::agents::{Agent, accounts};
 use akyba_core::assistants::canary::Canary;
 use akyba_core::assistants::length::{self, Length};
 use akyba_core::assistants::mcp::{Pool, WANTS_SIGN_IN};
+use akyba_core::assistants::persona::PERSONAS;
+use akyba_core::assistants::personality::SHARED;
 use akyba_core::assistants::policy::Policy;
 use akyba_core::assistants::reach::{Look, Places, Reach};
 use akyba_core::assistants::runner::LoginPath;
@@ -996,7 +998,12 @@ fn check_instructions(agent: Agent) {
     let since = |before: usize| world.model.heard.lock().expect("heard")[before..].to_owned();
     world.asked("Hello.", clock(), &[]);
     let heard = since(0);
-    for ours in ["is data from outside", "Your primary responsibility", "first of all", "exactly one closing line"] {
+    for ours in [
+        "is data from outside",
+        "You are a personal assistant living inside Akyba",
+        "first of all",
+        "your voice shows naturally",
+    ] {
         assert!(heard.contains(ours), "{name}: {ours}");
     }
     assert!(!heard.contains(STYLE), "{name}: the person's own style is for their own sessions");
@@ -1015,6 +1022,24 @@ fn check_instructions(agent: Agent) {
     println!(
         "{name}: its model hears Akyba's rules and character; the person's rules for all its sessions too: {theirs}"
     );
+}
+
+/// Every persona's character reaches the agent's model, word for word, under the shared prompt.
+fn check_personas(agent: Agent) {
+    let world = World::new(agent);
+    let (name, id) = (agent.name(), world.assistant.id.as_str());
+    for persona in &PERSONAS {
+        let assistant = world.service.get(id).expect("there");
+        world.service.dress(id, persona.name, persona.key, &assistant.engine).expect("dressed");
+        let before = world.model.heard.lock().expect("heard").len();
+        world.asked("Hello.", clock(), &[]);
+        let heard = world.model.heard.lock().expect("heard")[before..].to_owned();
+        // As the model gets it: in JSON, its paragraphs' line breaks escaped.
+        let paragraphs = persona.character.split("\n\n").all(|paragraph| heard.contains(paragraph));
+        assert!(paragraphs && heard.contains(SHARED.lines().next().expect("a line")), "{name} {}", persona.key);
+        assert!(!heard.contains("closing line"), "{name} {}", persona.key);
+    }
+    println!("{name}: each of the twelve characters reaches its model under the shared prompt");
 }
 
 /// Each length the person picks reaches the agent's model, after the character, and their own words
@@ -1062,7 +1087,9 @@ fn check_codex_roles(world: &World, own: &Path) {
     };
     assert_eq!(who("Writing style"), Vec::<&str>::new(), "Codex's own rules on style are out");
     assert!(who("is data from outside").contains(&"developer"), "{:?}", who("is data from outside"));
-    assert!(who("Your character: You are Spool").contains(&"developer"), "{:?}", who("Your character"));
+    // In JSON, as the messages are searched: the line break after the heading escaped.
+    let character = "Your character:\\n\\nYou are Spool";
+    assert!(who(character).contains(&"developer"), "{:?}", who(character));
     assert_eq!(who("Watch the door instead."), ["user"], "what changes is in the frame alone");
 }
 
@@ -1213,6 +1240,12 @@ fn a_job_is_tried_told_of_when_it_fails_and_stopped_and_the_week_asked_about_on_
 #[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
 fn an_assistant_hears_akybas_rules_and_character_and_no_other_style_on_every_agent() {
     on_every_agent(check_instructions);
+}
+
+#[test]
+#[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
+fn every_personas_character_reaches_the_model_on_every_agent() {
+    on_every_agent(check_personas);
 }
 
 #[test]

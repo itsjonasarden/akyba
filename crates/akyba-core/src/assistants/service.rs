@@ -351,7 +351,7 @@ fn how_to_write(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
         return String::new();
     }
     let chosen = Personality::load(&home.personality());
-    let note = personality::note(persona::find(&assistant.persona), &assistant.name, &chosen);
+    let note = personality::note(&assistant.name, &chosen);
     // After the character, so it wins on length; inside the note's parentheses.
     let length = Length::load(&home.length()).note();
     match note.strip_suffix(')') {

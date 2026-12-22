@@ -63,11 +63,12 @@ fn every_turn_that_talks_to_the_person_ends_with_how_to_write_it_on_every_agent(
             let told = last(kind);
             let (asked, note) = (told.find("Now."), told.find("(From Akyba, on how your answer"));
             assert!(asked.is_some() && asked < note, "{name}: after what's asked: {told}");
-            assert!(told.contains("exactly one closing line") && told.contains("At least it's consistent."), "{told}");
+            assert!(told.contains("Write it as Spool") && told.contains("your voice shows naturally"), "{told}");
+            assert!(!told.contains("closing line") && !told.contains("first sentence"), "{told}");
         }
         world.service.set_personality(&id, &chosen(Level::Subtle, ""), 30).expect("chosen");
         let told = last(RunKind::Task);
-        assert!(told.contains("The first sentence is the plain fact") && !told.contains("closing line"), "{told}");
+        assert!(told.contains("your voice shows lightly") && !told.contains("closing line"), "{told}");
         world.service.set_personality(&id, &chosen(Level::Own, LOG), 40).expect("chosen");
         assert!(last(RunKind::Task).contains("the way the person asked you to talk"), "{name}");
         let sorting = "Sort these.";
@@ -118,7 +119,10 @@ fn the_persons_text_outlives_levels_and_personas_on_every_agent() {
         assert!(own.contains("Like a ship's log.") && !own.contains(cache), "{name}: only the looks change");
         world.service.set_personality(&id, &chosen(Level::Subtle, "Like a ship's log."), 11).expect("chosen");
         let subtle = told(&world, RunKind::Chat);
-        assert!(!subtle.contains("ship's log") && subtle.contains("a senior engineer"), "{name}: {subtle}");
+        assert!(
+            !subtle.contains("ship's log") && subtle.contains("a seasoned, slightly grumpy engineer"),
+            "{name}: {subtle}"
+        );
         assert_eq!(world.service.personality(&id).own, "Like a ship's log.", "{name}: it waits");
 
         // It goes along with a move, and to who it's given.

@@ -190,11 +190,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   version of its own. Which servers are on, what their tools may do and what it learned stay as they are.
   Personality is how much of its persona's character shows: Subtle, Balanced or Expressive, or My own,
   which turns that off and has it talk as you write under How it talks, or plainly when you write
-  nothing. "Be less dramatic" in the conversation changes the level, with Undo. The character is in its words
-  and in their form (one writes a tidy list, another three short sentences), and only there: not in what's urgent, what
-  it may do, what it writes for others, or Akyba's own lines. A message starts with the plain fact. At Balanced it
-  ends with one line in character, at Expressive all that follows is, and neither when someone is upset or came to
-  harm. Length, under it, is how long it writes to you: Normal, Short (one or two sentences for each thing),
+  nothing. "Be less dramatic" in the conversation changes the level, with Undo. Every assistant shares the
+  same rules on how it communicates (short, direct, to you, never a formula of facts with a line in character
+  added), and each persona's character shapes the whole message, which may also be entirely plain; the level only
+  says how strongly the voice shows. The character is in its words and only there: not in what's urgent, what it
+  may do, what it writes for others, or Akyba's own lines. The built-in texts were rewritten in this version; an
+  assistant's own words for how it talks stay as they were. Length, under it, is how long it writes to you: Normal, Short (one or two sentences for each thing),
   Shortest (only what you can act on, a line for each thing), or My own, in your words under How long it writes.
   It holds for its answers, what its jobs tell you, digests and the weekly question, and never drops who, what's
   asked of you, when, links or drafts. A change of it is a version too.

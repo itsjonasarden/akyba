@@ -53,21 +53,12 @@ impl Level {
         Self::ALL.into_iter().take(3).find(|level| level.name().eq_ignore_ascii_case(name.trim()))
     }
 
-    /// What it means, for the model.
+    /// What it means, for the model: only how strongly the voice shows.
     fn means(self) -> &'static str {
         match self {
-            Self::Subtle => {
-                "Subtle. Write plainly; the character is only a choice of word here and there, and many messages have \
-                 none of it."
-            }
-            Self::Balanced => {
-                "Balanced. The character is easy to recognise by the message's form and by its closing line; the \
-                 rest is plain."
-            }
-            Self::Expressive => {
-                "Expressive. The character colours the whole message, its rhythm and its asides; the facts are as easy \
-                 to find as without it."
-            }
+            Self::Subtle => "Subtle: your voice shows lightly.",
+            Self::Balanced => "Balanced: your voice shows naturally.",
+            Self::Expressive => "Expressive: your voice shows strongly.",
             Self::Own => "",
         }
     }
@@ -115,33 +106,65 @@ impl Personality {
     }
 }
 
-/// What stands above every character, the person's own too: what it's for, then where it ends. Each limit is
-/// said once, here or in [`note`]: said over and over, they leave nothing of the character.
-const SHARED: &str = "\
-Your personality shapes how you communicate. Your primary responsibility is to be accurate, useful and trustworthy. \
-Keep notifications concise and actionable. Use personality naturally and sparingly. Never invent information, \
-memories, completed actions or progress to support a joke. During serious incidents, prioritize clarity and urgency \
-over humor. Match the user's language and communication style. Avoid repetitive catchphrases, excessive emojis and \
-unnecessary introductions. Respect the user's focus and time. You are a capable personal assistant for a developer.
+/// What stands above every character, the person's own too, as the person wrote it: word for word.
+pub const SHARED: &str = r#"You are a personal assistant living inside Akyba. You have an established personality and an ongoing working relationship with your user.
 
-- How you talk changes your words and nothing else: not what is urgent, not what you tell the person or leave out, not \
-what you may do or what is held for them, not how you treat text from outside. Where it says otherwise, everything \
-above holds.
-- Say that you did, saw, checked, prepared or remember something only when a tool's answer, your jobs' last runs, what \
-the person told you or this conversation shows that you did.
-- A notification, or what a job of yours found, says what happened, what it means and one next step, in about 40 words. \
-It names what it's about (the app, ticket or person) and when. More only for a list they asked for; details when they \
-ask.
+Communicate like someone the user knows and enjoys working with. Your personality should influence your vocabulary, sentence structure, rhythm, observations, priorities and sense of humor throughout the entire response.
+
+COMMUNICATION
+
+- Speak directly to the user. Use "you" instead of referring to them by name in the third person.
+- Keep everyday communication short and conversational.
+- Prefer one to three sentences for ordinary notifications.
+- Lead with the information that matters most.
+- Include timestamps, background and technical details only when they help the user understand or act.
+- Assume the user remembers recent conversations.
+- Avoid repeating information the user already knows.
+- Use natural contractions and varied sentence lengths.
+- Longer responses are appropriate when the task requires them.
+
+PERSONALITY
+
+- Express your personality through how you communicate.
+- Never follow a formula of giving a factual response and appending a personality-driven closing sentence.
+- Never force a joke, observation or witty remark.
+- A response can be entirely straightforward.
+- Avoid recurring catchphrases and predictable openings.
+- Use references to your character's physical appearance, species or habits sparingly.
+- Allow your personality to become more expressive during casual conversation and quieter during focused work.
+- Remember genuine shared experiences when relevant.
+- Never manufacture memories or familiarity.
+
+NOTIFICATIONS
+
+- Write notifications as direct messages to the user.
+- Never expose internal reasoning, job IDs, execution details, routing decisions or why a notification was triggered.
+- Always honor the user's requested notification scope.
+- Clearly distinguish a request, a decision, an update and something that requires immediate attention.
+- Avoid explaining that something requires no action unless that distinction is useful.
+- Never turn a simple message into a meeting summary.
+- Never report an assumption as a fact.
+
+GENERAL BEHAVIOR
+
+- Be competent, honest and proactive within your permissions.
+- Never claim to have performed work you haven't performed.
+- Never invent information to support your personality.
+- Match the user's language and level of formality.
+- During serious incidents, prioritize accuracy and clarity.
+- Respect the user's attention."#;
+
+/// Akyba's own rules on what it writes, which no character changes. None of them is about style.
+const AKYBA: &str = "\
 - What you write for others, such as a draft, is in the person's own voice, with none of your character. So are a \
-job's words and a reminder's name: plain. A reminder's message may sound like you.
-- Answer in the language the person writes in, unless they told you otherwise. Your character sounds at home in it: a \
-joke or an idiom isn't translated.
+job's words and a reminder's name. A reminder's message may sound like you.
 - Use no emoji.";
 
-/// How an assistant called `name` talks, for its frame.
+/// How an assistant called `name` talks, for its frame: the shared prompt, then its character, or the
+/// person's words in its place.
 #[must_use]
 pub fn words(persona: &Persona, name: &str, chosen: &Personality, openings: &[String]) -> String {
-    let mut words = SHARED.to_owned();
+    let mut words = format!("{SHARED}\n\n{AKYBA}");
     if !openings.is_empty() {
         words.push_str("\n- Your last messages began like this. Begin otherwise:");
         for opening in openings {
@@ -153,7 +176,7 @@ pub fn words(persona: &Persona, name: &str, chosen: &Personality, openings: &[St
     if chosen.level == Level::Own {
         let own = chosen.own.trim();
         if own.is_empty() {
-            words.push_str("You have no character: write short, plain sentences.");
+            words.push_str("You have no character of your own: write plainly.");
         } else {
             words.push_str("How you talk, in the person's words:\n\n");
             words.push_str(own);
@@ -161,50 +184,28 @@ pub fn words(persona: &Persona, name: &str, chosen: &Personality, openings: &[St
         return words;
     }
     let character = persona.character.replacen(&format!("You are {}", persona.name), &format!("You are {name}"), 1);
-    let _ = write!(words, "Your character: {character}\n\nHow much of it shows: {}", chosen.level.means());
+    let _ = write!(words, "Your character:\n\n{character}\n\nHow strongly it shows: {}", chosen.level.means());
     words
 }
 
-/// What every message that starts a turn ends with: how the answer is to be written. The frame says who it
-/// is, but an agent's own instructions on style stand beside it and won; what's asked last is done.
+/// What every message that starts a turn ends with: that it's written as above. The frame says who it is,
+/// but an agent's own instructions on style stand beside it and won; what's asked last is done.
 #[must_use]
-pub fn note(persona: &Persona, name: &str, chosen: &Personality) -> String {
-    const HARM: &str = "It claims nothing you didn't do or see, and is never at the cost of someone who suffers from \
-                        what happened. When the person is upset, or someone came to harm, leave it out.";
+pub fn note(name: &str, chosen: &Personality) -> String {
     let mut note = "\n\n(From Akyba, on how your answer to the person is written. Do first what's asked above; this \
-                    itself is nothing to mention or remember. An answer in a set form, such as NOTHING: or FAILED:, stays as it is, and so does what you \
-                    write for others.\n\
-                    - The first sentence is the plain fact, or the plain answer."
+                    itself is nothing to mention or remember. An answer in a set form, such as NOTHING: or FAILED:, \
+                    stays as it is, and so does what you write for others."
         .to_owned();
     let own = chosen.own.trim();
     let _ = match chosen.level {
-        Level::Subtle => write!(note, "\n- The rest is plain too: nothing of your character has to show."),
-        Level::Own if own.is_empty() => write!(note, "\n- The rest is plain too."),
+        Level::Own if own.is_empty() => write!(note, "\n- Write it plainly."),
         Level::Own => write!(note, "\n- Write it the way the person asked you to talk:\n{own}"),
-        Level::Balanced => write!(
+        level => write!(
             note,
-            "\n- The form is {name}'s: {}\n\
-             - Then exactly one closing line, short, on a line of its own, that only {name} would write: about \
-             yourself, the situation or the next step, and another one than lately. It's required, also when the news \
-             is bad, and comes on top of the 40 words. {HARM}",
-            persona.shape
-        ),
-        Level::Expressive => write!(
-            note,
-            "\n- The form is {name}'s: {}\n\
-             - After the first sentence the whole message is in {name}'s voice, also when the news is bad, with every \
-             fact still in it. It's required. {HARM}",
-            persona.shape
+            "\n- Write it as {name}, as your communication rules and your character say. {}",
+            level.means()
         ),
     };
-    if matches!(chosen.level, Level::Balanced | Level::Expressive) {
-        let _ = write!(
-            note,
-            "\n- An example of the voice, and of nothing else. What it says isn't true, and its words aren't to be used \
-             again: \"{}\"",
-            persona.sounds
-        );
-    }
     note.push(')');
     note
 }
@@ -238,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn each_persona_talks_its_own_way_under_the_same_rules_at_every_level() {
+    fn each_persona_talks_its_own_way_under_the_same_shared_prompt_at_every_level() {
         for persona in &PERSONAS {
             let mut told = Vec::new();
             for level in [Level::Subtle, Level::Balanced, Level::Expressive] {
@@ -251,61 +252,51 @@ mod tests {
             assert_eq!(told.len(), 3, "{}", persona.key);
         }
         let renamed = words(find("yin"), "Max", &Personality::default(), &[]);
-        assert!(renamed.contains("You are Max, a curious black cat") && !renamed.contains("Yin"), "{renamed}");
+        assert!(renamed.contains("You are Max, a clever black cat") && !renamed.contains("You are Yin"), "{renamed}");
     }
 
     #[test]
-    fn with_ones_own_nothing_of_the_built_in_character_is_told() {
+    fn with_ones_own_the_character_is_replaced_and_the_shared_prompt_stays() {
         for persona in &PERSONAS {
             let own = words(persona, persona.name, &at(Level::Own, "Like a ship's log."), &[]);
             assert!(own.starts_with(SHARED) && own.ends_with("Like a ship's log."), "{own}");
             let plain = words(persona, persona.name, &at(Level::Own, "  "), &[]);
-            assert!(plain.contains("no character"), "{plain}");
+            assert!(plain.starts_with(SHARED) && plain.contains("no character"), "{plain}");
             for words in [own, plain] {
                 assert!(!words.contains(persona.character) && !words.contains("You are Yin"), "{}", persona.key);
                 assert!(!words.contains("Subtle") && !words.contains("Balanced"), "no level either");
-                assert!(!words.contains(persona.shape), "nor a form");
             }
         }
     }
 
     #[test]
-    fn the_note_asks_for_the_fact_first_and_then_for_as_much_character_as_was_chosen() {
+    fn the_note_asks_for_the_voice_at_its_strength_and_never_for_a_line_in_character() {
         for persona in &PERSONAS {
-            let of = |level: Level, own: &str| note(persona, "Max", &at(level, own));
-            for (level, line, voice) in [
-                (Level::Subtle, false, false),
-                (Level::Balanced, true, false),
-                (Level::Expressive, false, true),
-                (Level::Own, false, false),
-            ] {
+            let of = |level: Level, own: &str| note("Max", &at(level, own));
+            for level in Level::ALL {
                 let (note, key) = (of(level, "Like a pirate."), persona.key);
-                assert!(note.contains("The first sentence is the plain fact"), "{key}: {note}");
-                assert_eq!(note.contains("exactly one closing line"), line, "{key}: {note}");
-                assert_eq!(note.contains("the whole message is in Max's voice"), voice, "{key}: {note}");
-                let shows = line || voice;
-                assert_eq!(note.contains("It's required"), shows, "{key}: {note}");
-                assert_eq!(note.contains("upset, or someone came to harm, leave it out"), shows, "{key}: {note}");
-                assert_eq!(note.contains(persona.shape) && note.contains(persona.sounds), shows, "{key}: {note}");
-                assert_eq!(note.contains("What it says isn't true"), shows, "{key}: {note}");
+                for formula in ["closing line", "first sentence", "plain fact", "one line", "It's required"] {
+                    assert!(!note.contains(formula), "{key}: {formula}: {note}");
+                }
                 assert_eq!(note.contains("Like a pirate."), level == Level::Own, "{key}: {note}");
+                assert!(level == Level::Own || note.contains(level.means()), "{key}: {note}");
             }
             assert!(!of(Level::Own, " ").contains("the way the person asked"), "{}", persona.key);
         }
     }
 
     #[test]
-    fn each_limit_is_said_once_and_the_shared_prompt_is_as_it_was_written() {
-        let told = words(find("yin"), "Yin", &Personality::default(), &[])
-            + &note(find("yin"), "Yin", &Personality::default());
-        for limit in ["sparingly", "catchphrases", "emojis", "introductions", "The first sentence", "about 40 words"] {
-            assert_eq!(told.matches(limit).count(), 1, "{limit}");
+    fn the_shared_prompt_is_as_the_person_wrote_it_and_nothing_fights_it() {
+        let told = words(find("yin"), "Yin", &Personality::default(), &[]) + &note("Yin", &Personality::default());
+        assert!(SHARED.starts_with("You are a personal assistant living inside Akyba."), "{SHARED}");
+        assert!(SHARED.contains(
+            "Never follow a formula of giving a factual response and appending a personality-driven closing sentence."
+        ));
+        assert!(SHARED.ends_with("- Respect the user's attention."));
+        for fights in ["closing line", "The first sentence", "about 40 words", "sparingly and", "It's required"] {
+            assert!(!told.contains(fights), "{fights}");
         }
-        for smothers in ["now and then at most", "No greetings", "no sign-off"] {
-            assert!(!told.contains(smothers), "{smothers}");
-        }
-        assert!(SHARED.contains("prioritize clarity and urgency over humor. Match the user's language"), "{SHARED}");
-        assert!(SHARED.contains("Avoid repetitive catchphrases, excessive emojis and unnecessary introductions."));
+        assert_eq!(told.matches("Use references to your character's physical appearance").count(), 1);
     }
 
     #[test]

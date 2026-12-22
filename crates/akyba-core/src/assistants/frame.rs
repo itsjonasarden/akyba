@@ -199,7 +199,7 @@ pub fn triage_schema() -> Value {
                     "properties": {
                         "item": {"type": "string", "description": "The item's number."},
                         "verdict": {"type": "string", "enum": ["urgent", "digest", "drop"]},
-                        "why": {"type": "string", "description": "One short sentence."},
+                        "why": {"type": "string", "description": "One short sentence to the person, as a direct message: what happened and why it matters to them. Never a job, an id, a rule or why it was sorted so."},
                         "rule": {"type": ["string", "null"], "description": "The id of the rule that decided it, if one did."},
                     },
                     "required": ["item", "verdict", "why", "rule"],
@@ -331,8 +331,7 @@ pub fn tell_prompt(what: &str, why: &str, items: &[Item]) -> String {
     let wrapped: Vec<String> = items.iter().enumerate().map(|(index, item)| untrusted(item, index + 1)).collect();
     format!(
         "New from what you watch for one of your jobs: {what}.{why}\n\n\
-         Tell the person what came as their assistant would, in one short message in your own words, your \
-         character and their language. Keep to their words: every message they ask for, and when they set a \
+         Tell the person what came, in one message, as your communication rules and your character say. Keep to their words: every message they ask for, and when they set a \
          condition, only what meets it as they said it. What a look gives may be cut short, or a reply that only \
          makes sense with what came before it: read what you need with the read tools of its server first, such as \
          the whole message, the thread or conversation around it and who wrote it. One item may hold several \
@@ -343,9 +342,7 @@ pub fn tell_prompt(what: &str, why: &str, items: &[Item]) -> String {
          Link: its name | its link, the permalink the tools gave for it; a line for each conversation, none \
          when there's no link\n\
          Needs you: yes when something waits for the person (a question to them, a request, a deadline), else no\n\
-         Then the message. The point first, what they need to know (Sam asks whether the release notes are \
-         ready.), then a line or two of what it's about, then what's expected of them. No times unless they \
-         matter, and no replay of who wrote when. Several conversations: a short list, a line each, the one that \
+         Then the message: what they need to know, and what's asked of them, if anything. Several conversations: a short list, a line each, the one that \
          needs them first. When a reply is obvious, draft it with akyba__draft for their yes and say Draft \
          below; the card says the rest. Name in a few words what you couldn't see, such as a picture or a file, \
          without guessing what's in it. Small things, such as a reaction, a thanks or an ok, go together in one \
