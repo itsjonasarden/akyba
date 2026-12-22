@@ -223,8 +223,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   new one is one of twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay, Reel, Chip,
   Amp, Null), which say how it looks and talks and nothing of what it does, and the answer to one
   question, what it should do for you, in words. The examples under it fill the box, and go by what its agent is
-  signed in to; an empty conversation has them too. Press Create and the words start its conversation, a message
-  like any (What it does, in Settings, stays yours to write); it answers with what it set up. It does that
+  signed in to; an empty conversation has them too. Press Create and it answers with what it set up. It does that
   and nothing else. A job that tells you as things come says what it watches ("Slack: direct messages to you
   and mentions of you", with more than one look where one doesn't cover all you asked) and how often it checks;
   its first look comes within the minute and only learns what's there. What a look finds isn't sorted for you:

@@ -260,8 +260,6 @@ pub struct Service {
     me: Mutex<String>,
     /// What wakes its reminders' thread.
     reminding: reminding::Reminding,
-    /// The assistants looked over once since Akyba opened, for what an earlier one kept wrongly.
-    tidied: Mutex<HashSet<String>>,
 }
 
 /// Marks a part of an assistant's tick as running until it's dropped, a panic included.
@@ -416,7 +414,6 @@ impl Service {
             find_account: Mutex::default(),
             listener: Mutex::new(None),
             busy: Mutex::new(HashSet::new()),
-            tidied: Mutex::new(HashSet::new()),
             answering: Mutex::new(HashMap::new()),
             leaving: Mutex::new(HashMap::new()),
             me: Mutex::new(String::new()),
@@ -1713,9 +1710,6 @@ impl Service {
     /// sources are fetched and what's new is triaged.
     pub fn watch_at<Tz: TimeZone>(&self, id: &str, at: &DateTime<Tz>) {
         let now = at.timestamp();
-        if self.tidied.lock().expect("not poisoned").insert(id.to_owned()) && self.untangle(id, now) {
-            self.changed(id);
-        }
         let Some(assistant) = self.get(id) else { return };
         self.expire(&assistant, now);
         if assistant.on {
