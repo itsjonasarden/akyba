@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "akyba"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "akyba-bridge",
  "akyba-core",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "akyba-bridge"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-channel",
  "serde_json",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "akyba-core"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "aes-gcm",
  "async-channel",
@@ -320,14 +320,14 @@ dependencies = [
 
 [[package]]
 name = "akyba-design"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "akyba-phone"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "akyba-core",
  "async-channel",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "akyba-tailscale"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "akyba-terminal"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "akyba-core",
  "akyba-design",
