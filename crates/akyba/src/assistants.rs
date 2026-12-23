@@ -519,6 +519,28 @@ pub enum Words {
     Talks,
     /// How long it writes, in the person's words.
     Length,
+    /// The commands it may run without asking, a line each.
+    Allowed,
+    /// The commands it never runs, a line each.
+    Never,
+}
+
+/// The person sets the commands an assistant may run, never runs, and where.
+pub fn set_commands(
+    id: &str,
+    commands: akyba_core::assistants::commands::Commands,
+    done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let id = id.to_owned();
+    changing(move |service| service.set_commands(&id, commands), done, cx);
+}
+
+/// The commands an assistant ran last, the newest first.
+pub fn command_history(id: &str, cx: &App) -> Task<Vec<akyba_core::assistants::commands::Line>> {
+    let Some(service) = service(cx) else { return Task::ready(Vec::new()) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.command_history(&id) })
 }
 
 /// The person writes to an assistant: their message goes in its thread, and its answer follows,

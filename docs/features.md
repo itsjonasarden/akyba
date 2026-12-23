@@ -248,9 +248,19 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   with Open in Slack for each conversation; "Needs your answer", in orange, only when a question, a request or a
   deadline waits for you. A reply drafted for your yes comes right under it. Small things, a reaction or a thanks,
   are one quiet line (Also: …), and when that's all there is, it comes without a sound. What it learned: its
-  rules and what it remembers, each on or off, reworded or deleted, and what its runs used this
-  week. Its ⋯ pauses, exports to a file (who it is and how it's set up, never its conversation,
-  memory or sign-ins), or deletes it.
+  rules and what it remembers, each on or off, reworded or deleted, the commands it ran, and what its runs used this
+  week. Commands on this Mac, in its Settings: Commands it may run, a line each as you'd type it
+  (`docker system df`, or `docker image prune -a -f --filter until=*`, where `*` is any value in a word);
+  Never, a line each, refused even when you say yes and also with more words after it; and the Folder they
+  run in, your home folder when empty. Anything else it asks first, in the question card: "May I run …?"
+  with the exact command and folder, Allow or Deny. Saying it works too ("you may run docker system df",
+  "never run docker volume prune"), with Undo, but only a command written out in your own message is added:
+  never one from a mail, a chat, a tool's answer or a job's run. A command runs as you, never through the
+  agent's own shell: one program and its words, no `;`, `&&`, `|`, `$( )`, backticks or redirects unless
+  that exact line is one you allowed, nothing expanded, with no input, a small environment, two minutes at
+  most and its output cut short. What a job ran shows under its run with each exit code, What it learned
+  lists the last twenty with the end of what each said, and its message says in words what it did. Its ⋯ pauses, exports to a file (who it is and how it's set up, never its conversation,
+  memory, sign-ins or the commands it may run), or deletes it.
 - **Assistants on screen**: they stand side by side on the status bar, from the window's right edge, drawn in
   pixels, showing what each is doing: working, needs you, a brief to read, caught up, paused, or asleep
   outside its hours. On screen, in an assistant's Settings, says when: Always, When it has something, or
