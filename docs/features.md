@@ -235,8 +235,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   first, marked New. When the agent can't be asked, the last list stays, with why and Look again; a version of Antigravity that doesn't refuse its own
   tools runs no assistant, which it says, with Try again. A tool unfolds to what it's for, its exact name and what it takes; more than
   ten have a search, and Reset to defaults puts them all back. What it watches: a tool that only reads, looked
-  at every 5 to 60 minutes without a model, or every 15 minutes to 2 hours where each look takes a
-  small one, which says about how many tokens that is a day. A
+  at without a model, so at no cost in tokens: a chat (Slack, Teams, Discord) every minute, mail every
+  two minutes and anything else every five unless you pick 10 to 60, or every 15 minutes to 2 hours
+  where each look takes a small one, which says about how many tokens that is a day. A server that
+  says it's asked too often is left alone a minute, then longer each time it says so again, up to
+  half an hour. A
   new one is one of twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay, Reel, Chip,
   Amp, Null), which say how it looks and talks and nothing of what it does, and the answer to one
   question, what it should do for you, in words. The examples under it fill the box, and go by what its agent is

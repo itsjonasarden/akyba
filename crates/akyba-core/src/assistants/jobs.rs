@@ -312,9 +312,10 @@ impl Job {
     pub fn when_words(&self, now: i64) -> String {
         match &self.when {
             When::Times(schedule) | When::Digest(schedule) | When::Status(schedule) => schedule.describe(),
-            When::Comes(Some(source)) => {
-                format!("As it comes, checks every {} minutes", source.every_minutes.max(super::watch::FLOOR_MINUTES))
-            }
+            When::Comes(Some(source)) => match super::watch::interval(source) {
+                1 => "As it comes, checks every minute".to_owned(),
+                every => format!("As it comes, checks every {every} minutes"),
+            },
             When::Comes(None) => "As it comes".to_owned(),
             When::Quiet { from, until, urgent: false } => format!("Quiet from {from} to {until}"),
             When::Quiet { from, until, urgent: true } => {

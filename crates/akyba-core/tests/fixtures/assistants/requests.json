@@ -242,7 +242,7 @@
           },
           "watching": "Mail: mail from Sam"
         },
-        "when": "As it comes, checks every 5 minutes"
+        "when": "As it comes, checks every 2 minutes"
       }
     ],
     "note": "It says that sending still asks first, and where that's changed."
@@ -263,7 +263,7 @@
           ],
           "watching": "Slack: direct messages to you and mentions of you"
         },
-        "when": "As it comes, checks every 5 minutes"
+        "when": "As it comes, checks every minute"
       }
     ],
     "note": "Two looks, one for direct messages and one for mentions, and it says what it watches."

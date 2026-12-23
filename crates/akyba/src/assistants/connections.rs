@@ -27,6 +27,7 @@ use crate::theme::{self, len};
 /// How many tools a server has before they get a search.
 const SEARCHED: usize = 10;
 /// How often a source is looked at, in minutes; and where each look takes a model.
+/// The first, [`watch::EVERY`], is the source's kind's own pace: a chat's is every minute.
 const LOOKS: [u32; 5] = [5, 10, 15, 30, 60];
 const LOOKS_WITH_MODEL: [u32; 4] = [15, 30, 60, 120];
 /// What a tool may do, as the dropdowns name it.
@@ -530,10 +531,14 @@ impl Connections {
                 |server| server.name.clone(),
             );
             let model = server.is_some_and(|server| server.takes_a_model);
-            let every = if model { source.every_minutes.max(watch::FLOOR_WITH_MODEL) } else { source.every_minutes };
+            let every = if model { source.every_minutes.max(watch::FLOOR_WITH_MODEL) } else { watch::interval(source) };
             let tool = server.and_then(|server| server.tools.iter().find(|tool| tool.name == source.tool));
             let tool = tool.map_or_else(|| held::spoken(&source.tool), |tool| tool.label.clone());
-            let mut detail = format!("{name} · {tool} · every {every} minutes");
+            let mut detail = if every == 1 {
+                format!("{name} · {tool} · every minute")
+            } else {
+                format!("{name} · {tool} · every {every} minutes")
+            };
             if model {
                 detail.push_str(" · ");
                 detail.push_str(&cost_words(every));
@@ -609,8 +614,12 @@ impl Connections {
         let model = server.takes_a_model;
         let looks: &'static [u32] = if model { &LOOKS_WITH_MODEL } else { &LOOKS };
         let every = self.every(model);
-        let values: Vec<chrome::Choice> =
-            looks.iter().map(|minutes| chrome::Choice::new(format!("Every {minutes} minutes"))).collect();
+        let kind = watch::Kind::of(&server.key, tool.map_or("", |tool| tool.name.as_str()));
+        let spoken = |minutes: u32| match if !model && minutes == watch::EVERY { kind.every() } else { minutes } {
+            1 => "Every minute".to_owned(),
+            minutes => format!("Every {minutes} minutes"),
+        };
+        let values: Vec<chrome::Choice> = looks.iter().map(|minutes| chrome::Choice::new(spoken(*minutes))).collect();
         let chosen = looks.iter().position(|minutes| *minutes == every).unwrap_or(0);
         let view = cx.weak_entity();
         let pick_every = chrome::choice("assistant-source-every", &values, chosen, None, move |index, _, cx| {

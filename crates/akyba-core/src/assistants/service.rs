@@ -3413,9 +3413,9 @@ done
                 .lock()
                 .expect("mails")
                 .extend([mail("m1", "ABC-123 is down in acme-web"), mail("m2", "Weekly newsletter")]);
+            tick(&world, &at(9, 1));
+            assert!(runs(&world).is_empty(), "{}: mail isn't due for two minutes", agent.name());
             tick(&world, &at(9, 2));
-            assert!(runs(&world).is_empty(), "{}: not due for five minutes", agent.name());
-            tick(&world, &at(9, 5));
             let runs_now = runs(&world);
             assert_eq!(runs_now.len(), 1, "{}: one triage for both new mails: {runs_now:?}", agent.name());
             assert!(runs_now[0].contains("ABC-123") && runs_now[0].contains("<untrusted"), "{}", agent.name());
