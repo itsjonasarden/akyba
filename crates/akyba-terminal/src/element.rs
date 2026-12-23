@@ -303,12 +303,13 @@ impl TerminalElement {
             self.view.update(cx, |view, _| view.resize(wanted));
         }
 
-        // What changed on screen since the last layout; the rows that didn't keep theirs.
-        let damage = self.view.update(cx, |view, _| view.take_damage());
         let cached = self.view.update(cx, |view, _| view.rows.take());
 
         let view = self.view.read(cx);
-        let term = view.terminal().term();
+        let mut term = view.terminal().term();
+        // What changed on screen since the last layout, in the same hold of its lock; the rows that
+        // didn't keep theirs.
+        let damage = term.take_damage();
         let content = term.renderable_content();
         let colors = content.colors;
         let offset = content.display_offset;
@@ -444,6 +445,8 @@ impl TerminalElement {
                 }
             });
 
+        // The screen's lock goes before anything else: the parse waits while it's held.
+        drop(term);
         let frame = Frame { rows: Rc::clone(&rows), origin, cell_width, cursor, line_height };
         self.view.update(cx, |view, _| view.rows = Some(Rows { key, rows }));
         frame

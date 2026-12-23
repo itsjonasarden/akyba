@@ -35,6 +35,11 @@ impl Remote {
         (Self { requests }, received, RemoteEnds { output, requests: asked })
     }
 
+    /// Where requests go, for the thread that parses: it answers the program's questions too.
+    pub(crate) fn requests(&self) -> async_channel::Sender<ToRemote> {
+        self.requests.clone()
+    }
+
     pub(crate) fn ask(&self, request: ToRemote) {
         let _ = self.requests.try_send(request);
     }

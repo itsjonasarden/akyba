@@ -365,6 +365,7 @@ dependencies = [
  "async-channel",
  "gpui-kit",
  "nix",
+ "parking_lot",
  "portable-pty",
  "profiling",
  "tempfile",
