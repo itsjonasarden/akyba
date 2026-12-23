@@ -1590,6 +1590,9 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    /// Akyba's patch: how many frames the window has drawn, so a cached view knows whether what it
+    /// recorded is from the frame before this one (see `prepaint_view`).
+    pub(crate) draws: u64,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2793,6 +2796,7 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            draws: 0,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -4229,6 +4233,7 @@ impl Window {
         // Set up the per-App arena for element allocation during this draw.
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+        self.draws = self.draws.wrapping_add(1);
 
         if self.platform_window.prepare_frame() {
             self.refresh();
