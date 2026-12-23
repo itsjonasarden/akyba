@@ -1354,6 +1354,7 @@ pub fn apply_app_settings(settings: &Settings, cx: &mut gpui_kit::App) {
     cx.set_global(settings.editor.clone());
     akyba_terminal::view::OPTION_AS_META.store(settings.terminal.option_as_meta, Ordering::Relaxed);
     akyba_terminal::view::COPY_ON_SELECT.store(settings.terminal.copy_on_select, Ordering::Relaxed);
+    akyba_terminal::view::OPEN_LINKS_WITH_CLICK.store(settings.terminal.open_links_with_click, Ordering::Relaxed);
     cx.refresh_windows();
 }
 

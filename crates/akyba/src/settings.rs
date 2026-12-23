@@ -221,6 +221,7 @@ impl Default for EditorSettings {
 }
 
 /// How the terminals behave.
+#[expect(clippy::struct_excessive_bools, reason = "independent on/off switches, each its own JSON field")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TerminalSettings {
@@ -229,6 +230,8 @@ pub struct TerminalSettings {
     pub option_as_meta: bool,
     /// Selecting text copies it, as soon as the mouse is let go.
     pub copy_on_select: bool,
+    /// A plain click opens a link printed in a terminal, not only ⌘-click.
+    pub open_links_with_click: bool,
     /// Panes keep `narrowest_pane` characters at least, and the grid scrolls sideways when more
     /// are in a row than fit. Off: every pane is squeezed into the window.
     pub scroll_grid: bool,
@@ -239,7 +242,13 @@ pub struct TerminalSettings {
 
 impl Default for TerminalSettings {
     fn default() -> Self {
-        Self { option_as_meta: false, copy_on_select: false, scroll_grid: true, narrowest_pane: NARROWEST_PANE }
+        Self {
+            option_as_meta: false,
+            copy_on_select: false,
+            open_links_with_click: true,
+            scroll_grid: true,
+            narrowest_pane: NARROWEST_PANE,
+        }
     }
 }
 

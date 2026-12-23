@@ -18,6 +18,7 @@ use gpui_kit::{
     Styled as _, Window, div,
 };
 
+use crate::click::{self, Held, LinkPress};
 use crate::element::TerminalElement;
 use crate::keys::{self, KeyPress};
 use crate::pty::PtyEvent;
@@ -29,6 +30,8 @@ gpui_kit::actions!(terminal, [SendTab, SendBackTab]);
 pub static OPTION_AS_META: AtomicBool = AtomicBool::new(false);
 /// Selecting text copies it when the mouse is let go (Settings → Terminal).
 pub static COPY_ON_SELECT: AtomicBool = AtomicBool::new(false);
+/// A plain click opens a link, not only ⌘-click (Settings → Terminal).
+pub static OPEN_LINKS_WITH_CLICK: AtomicBool = AtomicBool::new(true);
 
 /// Tab and shift-tab belong to the shell (completion, Claude Code's suggestions). The window binds
 /// them to moving focus between controls, and bindings run before a view sees its keys, so the
@@ -138,10 +141,12 @@ pub struct TerminalView {
     drag: Drag,
     /// The cell a drag the program follows was last reported at, so each cell is reported once.
     reported: Option<(usize, usize)>,
-    /// Where the mouse last was over the terminal, and whether Command was held.
-    pointer: Option<(Point<Pixels>, bool)>,
-    /// The link under the mouse while Command is held: underlined, and opened on click.
+    /// Where the mouse last was over the terminal, and the modifier keys held.
+    pointer: Option<(Point<Pixels>, gpui_kit::Modifiers)>,
+    /// The link under the mouse when a click there would open it: underlined, and opened on click.
     link: Option<Link>,
+    /// A plain press on a link, which opens it when let go unless the mouse moved away first.
+    link_press: Option<(LinkPress, Link)>,
     /// Who else follows the output: phones watching this pane.
     watchers: Vec<Watcher>,
     /// The size a phone set while it has this pane open in front. The Mac draws the terminal at
@@ -239,6 +244,7 @@ impl TerminalView {
             reported: None,
             pointer: None,
             link: None,
+            link_press: None,
             watchers: Vec::new(),
             pinned: None,
             fits: None,
@@ -592,7 +598,7 @@ impl TerminalView {
         true
     }
 
-    /// The link under the mouse while Command is held.
+    /// The link under the mouse, when a click would open it.
     pub(crate) fn hovered_link(&self) -> Option<&Link> {
         self.link.as_ref()
     }
@@ -601,7 +607,7 @@ impl TerminalView {
     fn refresh_link(&mut self) -> bool {
         let link = self
             .pointer
-            .filter(|(_, command)| *command)
+            .filter(|(_, modifiers)| self.click_opens_link(*modifiers))
             .and_then(|(position, _)| self.cell_inside(position))
             .and_then(|(row, col)| self.terminal.link_at(row, col));
         let changed = link != self.link;
@@ -609,7 +615,20 @@ impl TerminalView {
         changed
     }
 
-    fn move_pointer(&mut self, pointer: Option<(Point<Pixels>, bool)>, cx: &mut Context<Self>) {
+    /// Whether a click with `modifiers` held opens the link under it ([`click::opens_link`]).
+    fn click_opens_link(&self, modifiers: gpui_kit::Modifiers) -> bool {
+        let held = if modifiers.platform {
+            Held::Command
+        } else if modifiers.control || modifiers.alt || modifiers.shift {
+            Held::Other
+        } else {
+            Held::Nothing
+        };
+        let program_reports_mouse = self.program_wants_mouse(gpui_kit::Modifiers::default());
+        click::opens_link(held, OPEN_LINKS_WITH_CLICK.load(Ordering::Relaxed), program_reports_mouse)
+    }
+
+    fn move_pointer(&mut self, pointer: Option<(Point<Pixels>, gpui_kit::Modifiers)>, cx: &mut Context<Self>) {
         self.pointer = pointer;
         if self.refresh_link() {
             cx.notify();
@@ -618,7 +637,7 @@ impl TerminalView {
 
     fn modifiers_changed(&mut self, event: &ModifiersChangedEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.pointer.is_some() {
-            self.move_pointer(Some((window.mouse_position(), event.modifiers.platform)), cx);
+            self.move_pointer(Some((window.mouse_position(), event.modifiers)), cx);
         }
     }
 
@@ -663,6 +682,7 @@ impl TerminalView {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         cx.emit(TerminalViewEvent::Used);
+        self.link_press = None;
         // Command-click opens a link, as in other macOS terminals, even when the program wants the
         // mouse.
         if event.modifiers.platform
@@ -679,12 +699,17 @@ impl TerminalView {
         } else {
             self.drag = Drag::Selecting;
             self.terminal.start_selection(row, col, side, event.click_count);
+            // A plain click on a link opens it when let go; a press that moves selects as ever.
+            self.link_press = (event.click_count == 1 && self.click_opens_link(event.modifiers))
+                .then(|| self.cell_inside(event.position).and_then(|(row, col)| self.terminal.link_at(row, col)))
+                .flatten()
+                .map(|link| (LinkPress::new(points(event.position)), link));
         }
         cx.notify();
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.move_pointer(Some((event.position, event.modifiers.platform)), cx);
+        self.move_pointer(Some((event.position, event.modifiers)), cx);
         if event.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -704,6 +729,12 @@ impl TerminalView {
         if self.drag != Drag::Selecting {
             return;
         }
+        // While a press on a link is still a click, nothing is selected yet.
+        if let Some((press, _)) = &mut self.link_press
+            && press.moved_to(points(event.position))
+        {
+            return;
+        }
         if let Some((row, col, side)) = self.cell_at(event.position) {
             self.terminal.extend_selection(row, col, side);
             cx.notify();
@@ -711,6 +742,15 @@ impl TerminalView {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((mut press, link)) = self.link_press.take()
+            && press.moved_to(points(event.position))
+        {
+            self.terminal.clear_selection();
+            self.drag = Drag::None;
+            cx.open_url(&link.target);
+            cx.notify();
+            return;
+        }
         if self.drag == Drag::Selecting && COPY_ON_SELECT.load(Ordering::Relaxed) {
             self.copy_selection(cx);
         }
@@ -804,7 +844,7 @@ impl Render for TerminalView {
         div()
             .id("terminal")
             .size_full()
-            // Text can be selected here, so the pointer says so; over a link with Command held, it
+            // Text can be selected here, so the pointer says so; over a link a click would open, it
             // says the link opens.
             .cursor(if self.link.is_some() { CursorStyle::PointingHand } else { CursorStyle::IBeam })
             .track_focus(&self.focus)
@@ -843,6 +883,11 @@ impl Render for TerminalView {
                 style.bg(crate::element::hsla(crate::palette::selection(), crate::palette::selection_opacity() / 2.))
             }))
     }
+}
+
+/// A window position as plain points, for [`click`].
+fn points(position: Point<Pixels>) -> (f32, f32) {
+    (f32::from(position.x), f32::from(position.y))
 }
 
 /// When a terminal's new output is drawn.
