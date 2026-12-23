@@ -12,6 +12,7 @@ struct SettingsScreen: View {
     @AppStorage(LiveActivitySwitch.key) private var liveActivity = true
     @AppStorage(PersonaSounds.key) private var assistantSounds = true
     @AppStorage("tourDone") private var tourDone = false
+    @AppStorage(StepSummary.shownKey) private var toolSteps = StepSummary.Shown.collapsed.rawValue
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -23,6 +24,9 @@ struct SettingsScreen: View {
                     VStack(spacing: Spacing.chip) {
                         SettingRow(title: String(localized: "Appearance")) {
                             Dropdown(label: String(localized: "Appearance"), values: Appearance.allCases.map(\.rawValue), name: { Appearance(rawValue: $0)?.name ?? "" }, selection: $appearance)
+                        }
+                        SettingRow(title: String(localized: "Show tool steps"), detail: String(localized: "Between two answers: one line that sums them up, or each step.")) {
+                            Dropdown(label: String(localized: "Show tool steps"), values: StepSummary.Shown.allCases.map(\.rawValue), name: { StepSummary.Shown(rawValue: $0)?.name ?? "" }, selection: $toolSteps)
                         }
                     }
 
