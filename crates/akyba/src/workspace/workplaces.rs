@@ -81,6 +81,12 @@ impl Trails {
     }
 }
 
+/// The checkout a pane's branch and pull request are read from, for a work folder: its top folder,
+/// or the folder itself outside a repository, as `read_checkouts` takes it.
+fn read_from(folder: PathBuf) -> PathBuf {
+    git::toplevel(&folder).unwrap_or(folder)
+}
+
 /// The file a session is in.
 fn find(session: &SessionFile, codex_home: Option<&Path>) -> Option<PathBuf> {
     match session {
@@ -154,6 +160,10 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.trails = Some(trails);
                 let mut moved = false;
+                // Branches and pull requests are read from the checkout of each pane's work folder,
+                // which the first place found mostly leaves where it was (the pane's own checkout):
+                // read them again only when that checkout moved.
+                let mut checkout_moved = false;
                 for (look, place) in found {
                     // Closed meanwhile.
                     if !this.terminals.contains_key(&look.tab) {
@@ -161,10 +171,15 @@ impl Workspace {
                     }
                     let before = this.workplaces.get(&look.tab).map(|before| &before.place.checkout);
                     moved |= before != Some(&place.checkout);
+                    let folder = this.work_folder(look.tab, cx);
                     this.workplaces.insert(look.tab, Workplace { from: look.from, place, settled: look.settled });
+                    let now = this.work_folder(look.tab, cx);
+                    checkout_moved |= now != folder && now.map(read_from) != folder.map(read_from);
                 }
                 if moved {
                     this.sync_root(window, cx);
+                }
+                if checkout_moved {
                     this.refresh_checkouts(cx);
                 }
             });
