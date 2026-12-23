@@ -228,22 +228,16 @@ impl Workspace {
             return;
         }
         self.checkout_refresh = Refresh::Running;
-        let tabs: Vec<TabSources> = self
-            .terminals
-            .iter()
-            .map(|(tab, view)| {
-                let view = view.read(cx);
-                let names = [self.names.get(tab), self.session_names.get(tab), view.title.as_ref()];
-                TabSources {
-                    tab: *tab,
-                    dir: self.work_folder(*tab, cx).unwrap_or_else(|| view.cwd.clone()),
-                    link: view.pull_request_link.clone(),
-                    ticket: names.into_iter().flatten().find_map(|name| pull_request::ticket_in(name)),
-                    number: names.into_iter().flatten().find_map(|name| pull_request::number_in(name)),
-                }
-            })
-            .collect();
         cx.spawn(async move |this, cx| {
+            // Panes opened together (at start, a restored session) each ask as they open. The tabs
+            // are read once the main thread is done opening them, so one pass covers them all
+            // instead of a pass for the first and another for the rest.
+            let Ok(tabs) = this.update(cx, |this, cx| {
+                this.checkout_refresh = Refresh::Running;
+                this.tab_sources(cx)
+            }) else {
+                return;
+            };
             let (checkouts, pull_requests, notes) = cx
                 .background_spawn(async move {
                     // Whether gh is signed in, asked once, so the Pull requests tab knows to show.
@@ -276,6 +270,24 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// What each tab's branch and pull request are found from.
+    fn tab_sources(&self, cx: &gpui_kit::App) -> Vec<TabSources> {
+        self.terminals
+            .iter()
+            .map(|(tab, view)| {
+                let view = view.read(cx);
+                let names = [self.names.get(tab), self.session_names.get(tab), view.title.as_ref()];
+                TabSources {
+                    tab: *tab,
+                    dir: self.work_folder(*tab, cx).unwrap_or_else(|| view.cwd.clone()),
+                    link: view.pull_request_link.clone(),
+                    ticket: names.into_iter().flatten().find_map(|name| pull_request::ticket_in(name)),
+                    number: names.into_iter().flatten().find_map(|name| pull_request::number_in(name)),
+                }
+            })
+            .collect()
     }
 
     /// Reads the servers each tab runs and the repos' Docker services, off the main thread.
