@@ -2820,8 +2820,8 @@ impl Workspace {
         let files_probe = self.sidebar_room.probe(sidebar_room::Section::Files);
         if let (Some((machine, repo)), Some(linked)) = (&self.remote, &self.linked) {
             let content = match self.sidebar_tab {
-                SidebarTab::Files => linked.files.clone().into_any_element(),
-                SidebarTab::Changes => linked.changes.clone().into_any_element(),
+                SidebarTab::Files => linked.files.clone().cached(fill()).into_any_element(),
+                SidebarTab::Changes => linked.changes.clone().cached(fill()).into_any_element(),
             };
             let header = self.render_remote_header(*machine, repo, cx);
             let groups = self.render_remote_groups(*machine, repo, most_groups, cx);
@@ -2829,9 +2829,10 @@ impl Workspace {
             return chrome::sidebar(header, groups, switch, Some(content), Some(below), files_probe);
         }
         let root = self.current_root();
+        // Drawn again only when they change: output in a pane redraws the workspace, not its files.
         let content = match self.sidebar_tab {
-            SidebarTab::Files => root.files.clone().into_any_element(),
-            SidebarTab::Changes => root.changes.clone().into_any_element(),
+            SidebarTab::Files => root.files.clone().cached(fill()).into_any_element(),
+            SidebarTab::Changes => root.changes.clone().cached(fill()).into_any_element(),
         };
         // The tour's groups stop lights them alone.
         let groups =
@@ -3517,6 +3518,11 @@ impl Render for Workspace {
             .child(self.corner.clone())
             .children(self.render_repo_menu_at(cx))
     }
+}
+
+/// A cached view's room: all of what its parent gives it, as the files and changes take.
+fn fill() -> gpui_kit::StyleRefinement {
+    gpui_kit::StyleRefinement::default().size_full()
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "a simulator's shape fits an f32")]
