@@ -375,7 +375,10 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
-                    let changed = roots.into_iter().map(|root| (root.clone(), overlap::changed_files(&root))).collect();
+                    let changed = overlap::comparable(roots, git::main_worktree)
+                        .into_iter()
+                        .map(|root| (root.clone(), overlap::changed_files(&root)))
+                        .collect();
                     overlap::overlaps(&changed, git::main_worktree)
                 })
                 .await;
