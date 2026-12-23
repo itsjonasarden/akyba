@@ -186,6 +186,10 @@ pub struct Row {
     /// How it looks now: its persona's picture.
     #[serde(default)]
     pub mood: persona::Mood,
+    /// It's asleep for having had nothing to do a while ([`persona::Naps`]), not for its hours: the
+    /// person looking at it wakes it. Only this Mac's own views need it.
+    #[serde(skip)]
+    pub napping: bool,
 }
 
 /// What a card's button does.
@@ -258,6 +262,8 @@ pub struct Service {
     answering: Mutex<HashMap<String, usize>>,
     /// Those on their way to another Mac, and whether each was on.
     leaving: Mutex<HashMap<String, bool>>,
+    /// Which have napped, having had nothing to do a while.
+    naps: Mutex<persona::Naps>,
     /// Who the person is, for sources' `{me}`.
     me: Mutex<String>,
     /// What wakes its reminders' thread.
@@ -466,6 +472,7 @@ impl Service {
             busy: Mutex::new(HashSet::new()),
             answering: Mutex::new(HashMap::new()),
             leaving: Mutex::new(HashMap::new()),
+            naps: Mutex::default(),
             me: Mutex::new(String::new()),
             reminding: reminding::Reminding::default(),
             held_back: Mutex::new(HashMap::new()),
@@ -565,7 +572,7 @@ impl Service {
                 let notify = self.in_force(&assistant).notify;
                 let next_digest = local.and_then(|now| notify.digest.next(&now)).map(|at| at.timestamp());
                 let problem = cursors.values().find_map(|cursor| cursor.error.clone());
-                let mood = persona::mood(persona::Signs {
+                let signs = persona::mood(persona::Signs {
                     on: assistant.on,
                     working: live.contains_key(&assistant.id),
                     waiting,
@@ -576,6 +583,16 @@ impl Service {
                     problem: problem.is_some(),
                     asleep: local.is_some_and(|now| persona::asleep(&notify, &now)),
                 });
+                let (mood, napping, fell) = {
+                    let mut naps = self.naps.lock().expect("naps aren't poisoned");
+                    let was = naps.napping(&assistant.id);
+                    let mood = naps.mood(&assistant.id, signs, !unread.is_empty(), now);
+                    (mood, naps.napping(&assistant.id), naps.napping(&assistant.id) != was)
+                };
+                if fell {
+                    // Nothing else happened, so whoever shows it hears it, the phone included.
+                    self.emit(Event::Changed { assistant: assistant.id.clone() });
+                }
                 Row {
                     working: live.contains_key(&assistant.id),
                     doing: live.get(&assistant.id).map(|live| live.doing.clone()),
@@ -584,6 +601,7 @@ impl Service {
                     checked: cursors.values().map(|cursor| cursor.tried).filter(|tried| *tried > 0).max(),
                     problem,
                     mood,
+                    napping,
                     next_digest: next_digest.filter(|_| assistant.on),
                     id: assistant.id,
                     name: assistant.name,
@@ -813,6 +831,20 @@ impl Service {
     #[must_use]
     pub fn thread(&self, id: &str, before: Option<u64>, most: usize) -> (Vec<Message>, bool) {
         Thread::at(&self.home(id).thread()).page(before, most)
+    }
+
+    /// The person looked at an assistant: pointed at it, or opened its chat or card, here or on the
+    /// phone. One that napped wakes, and whoever shows it hears.
+    pub fn stir(&self, id: &str, now: i64) {
+        if self.naps.lock().expect("naps aren't poisoned").stir(id, now) {
+            self.emit(Event::Changed { assistant: id.to_owned() });
+        }
+    }
+
+    /// When the next assistant caught up falls asleep if nothing stirs it, as [`Self::rows`] last saw.
+    #[must_use]
+    pub fn next_nap(&self) -> Option<i64> {
+        self.naps.lock().expect("naps aren't poisoned").next()
     }
 
     /// The person has read the thread up to `message`.
@@ -2743,6 +2775,31 @@ done
                 "{}: its last answer is unread; the first was read when the person wrote again",
                 agent.name()
             );
+        }
+    }
+
+    #[test]
+    fn an_assistant_with_nothing_to_do_naps_and_wakes_when_looked_at_or_when_it_says_something() {
+        for agent in Agent::ALL {
+            let world = world(agent);
+            let id = world.assistant.id.clone();
+            let mood = |now: i64| world.service.rows(now).into_iter().map(|row| (row.mood, row.napping)).next();
+            assert_eq!(mood(1000), Some((persona::Mood::Done, false)), "{}", agent.name());
+            world.service.take_events();
+            let napped = 1000 + persona::NAPS_AFTER;
+            assert_eq!(mood(napped), Some((persona::Mood::Sleeping, true)), "{}", agent.name());
+            let told = world.service.take_events();
+            assert!(matches!(told.as_slice(), [Event::Changed { .. }]), "{}: shown everywhere: {told:?}", agent.name());
+
+            world.service.stir(&id, napped + 1);
+            assert_eq!(world.service.take_events().len(), 1, "{}: woken, it's shown again", agent.name());
+            assert_eq!(mood(napped + 2), Some((persona::Mood::Done, false)), "{}", agent.name());
+
+            let later = napped + 1 + persona::NAPS_AFTER;
+            assert_eq!(mood(later), Some((persona::Mood::Sleeping, true)), "{}", agent.name());
+            let asked = world.service.say(&id, "What came in from Sam?", None, later).expect("said");
+            world.service.answer(&id, &asked, later);
+            assert_eq!(mood(later + 1), Some((persona::Mood::Done, false)), "{}: its answer is unread", agent.name());
         }
     }
 

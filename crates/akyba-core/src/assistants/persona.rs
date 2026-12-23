@@ -4,6 +4,8 @@
 //! assistant shows (its mood) comes from what it's doing and what waits for you, the same for every agent
 //! that runs it.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{Datelike as _, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
@@ -371,7 +373,7 @@ pub enum Mood {
     Done,
     /// Paused.
     OffDuty,
-    /// Outside its hours, or in its quiet hours.
+    /// Outside its hours, or in its quiet hours, or napping after a while with nothing to do ([`Naps`]).
     Sleeping,
 }
 
@@ -427,6 +429,73 @@ pub fn mood(signs: Signs) -> Mood {
     }
 }
 
+/// How long, in seconds, an assistant with nothing to do stays awake before it naps.
+pub const NAPS_AFTER: i64 = 60;
+
+/// Which assistants nap: one caught up, with nothing unread, nothing it's doing and no one looking at
+/// it for [`NAPS_AFTER`] shows [`Mood::Sleeping`] until something stirs it. It's only the look:
+/// its watching, jobs and reminders go on while it naps.
+#[derive(Debug, Default)]
+pub struct Naps {
+    /// When each last had something going on, or was looked at.
+    stirred: HashMap<String, i64>,
+    napping: HashSet<String>,
+    /// Those caught up and awake, who nap unless something stirs them first.
+    drowsy: HashSet<String>,
+}
+
+impl Naps {
+    /// The mood an assistant shows at `now`, of the `mood` its signs come to: asleep once it has been
+    /// caught up, with nothing `unread`, for [`NAPS_AFTER`]. Anything else keeps it awake: work, what
+    /// needs you, a brief, its hours, a pause. One not seen before starts awake.
+    pub fn mood(&mut self, id: &str, mood: Mood, unread: bool, now: i64) -> Mood {
+        let stirred = self.stirred.entry(id.to_owned()).or_insert(now);
+        if mood != Mood::Done || unread {
+            *stirred = now;
+        }
+        if now - *stirred >= NAPS_AFTER {
+            self.drowsy.remove(id);
+            self.napping.insert(id.to_owned());
+            Mood::Sleeping
+        } else {
+            if mood == Mood::Done && !unread {
+                self.drowsy.insert(id.to_owned());
+            } else {
+                self.drowsy.remove(id);
+            }
+            self.napping.remove(id);
+            mood
+        }
+    }
+
+    /// When the next of those caught up falls asleep if nothing stirs it, so its look can be read
+    /// again then rather than at the next minute.
+    #[must_use]
+    pub fn next(&self) -> Option<i64> {
+        self.drowsy.iter().filter_map(|id| self.stirred.get(id)).min().map(|stirred| stirred + NAPS_AFTER)
+    }
+
+    /// Whether it naps, as [`Self::mood`] last had it.
+    #[must_use]
+    pub fn napping(&self, id: &str) -> bool {
+        self.napping.contains(id)
+    }
+
+    /// The person looked at it (pointed at it, opened its chat or card, here or on the phone): it's
+    /// awake, and counts again from `now`. True when it was napping.
+    pub fn stir(&mut self, id: &str, now: i64) -> bool {
+        self.stirred.insert(id.to_owned(), now);
+        self.napping.remove(id)
+    }
+}
+
+/// What an assistant shows while the person looks at it (`held`: pointed at, or its chat or card
+/// open): one that naps is awake, whatever the clock says.
+#[must_use]
+pub fn awake(mood: Mood, napping: bool, held: bool) -> Mood {
+    if napping && held && mood == Mood::Sleeping { Mood::Done } else { mood }
+}
+
 /// Whether an assistant sleeps at `now`: in its quiet hours, or outside the hours its digest is
 /// sent in (its days, from its first time until its last; until midnight when it has no end).
 #[must_use]
@@ -477,6 +546,46 @@ mod tests {
         ];
         for (signs, expected) in cases {
             assert_eq!(mood(signs), expected, "{signs:?}");
+        }
+    }
+
+    #[test]
+    fn it_naps_after_a_while_with_nothing_to_do_and_anything_wakes_it() {
+        let mut naps = Naps::default();
+        assert_eq!(naps.mood("a", Mood::Done, false, 1000), Mood::Done, "awake when first seen");
+        assert_eq!(naps.next(), Some(1000 + NAPS_AFTER));
+        assert_eq!(naps.mood("a", Mood::Done, false, 1000 + NAPS_AFTER - 1), Mood::Done);
+        assert_eq!(naps.mood("a", Mood::Done, false, 1000 + NAPS_AFTER), Mood::Sleeping);
+        assert!(naps.napping("a"));
+        assert!(!naps.napping("b"), "each counts on its own");
+        assert_eq!(naps.next(), None, "none left to fall asleep");
+
+        // Whatever comes wakes it at once, and it counts again from there.
+        let mut at = 1000 + NAPS_AFTER;
+        for woken in [Mood::Working, Mood::NeedsYou, Mood::BriefReady] {
+            at += 1;
+            assert_eq!(naps.mood("a", woken, false, at), woken);
+            assert!(!naps.napping("a"));
+            assert_eq!(naps.mood("a", Mood::Done, false, at + NAPS_AFTER - 1), Mood::Done);
+            at += NAPS_AFTER;
+            assert_eq!(naps.mood("a", Mood::Done, false, at), Mood::Sleeping, "after {woken:?}");
+        }
+        assert_eq!(naps.mood("a", Mood::Done, true, at + 1), Mood::Done, "news unread");
+        at += 1 + NAPS_AFTER;
+        assert_eq!(naps.mood("a", Mood::Done, false, at), Mood::Sleeping);
+
+        // Looked at, it wakes, and naps again a while after.
+        assert!(naps.stir("a", at + 1));
+        assert!(!naps.stir("a", at + 2), "already awake");
+        assert_eq!(naps.mood("a", Mood::Done, false, at + 3), Mood::Done);
+        assert_eq!(naps.mood("a", Mood::Done, false, at + 2 + NAPS_AFTER), Mood::Sleeping);
+
+        // What needs you, work and a brief never sleep, however long they last.
+        for mood in [Mood::NeedsYou, Mood::Working, Mood::BriefReady, Mood::OffDuty] {
+            let mut naps = Naps::default();
+            naps.mood("b", mood, false, 0);
+            assert_eq!(naps.mood("b", mood, false, NAPS_AFTER * 10), mood);
+            assert_eq!(naps.next(), None);
         }
     }
 

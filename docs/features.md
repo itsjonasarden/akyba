@@ -273,8 +273,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   memory, sign-ins or the commands it may run), or deletes it.
 - **Assistants on screen**: they stand side by side on the status bar, from the window's right edge, drawn in
   pixels, showing what each is doing: working, needs you, a brief to read, caught up, paused, or asleep
-  outside its hours. A conversation's message box under them moves its words and buttons out from
-  under their feet, so none stands on what you type. On screen, in an assistant's Settings, says when: Always, When it has something, or
+  outside its hours or after a minute with nothing to do (pointing at it, opening its chat or anything new for
+  it wakes it at once; it keeps watching while it naps). A conversation's message box under them moves its
+  words and buttons out from under their feet, so none stands on what you type. On screen, in an assistant's Settings, says when: Always, When it has something, or
   Never; On screen under the Assistants window's list has them all, and an assistant's menu its own. The one that stood in the corner
   before there was a choice stays, always; the others come when they have something.
   What one has for you shows by itself in a reply card beside it, with the chat's header (its name, ⋯ and ✕), whole, its Markdown drawn as in

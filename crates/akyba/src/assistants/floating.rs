@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::desk::{self, Release};
 use akyba_core::assistants::on_screen::{self as rules, Stack, Stage};
+use akyba_core::assistants::persona;
 use akyba_core::assistants::places::Rect;
 use akyba_core::assistants::service::Row;
 use akyba_core::assistants::sounds::Sound;
@@ -471,6 +472,8 @@ pub struct Floating {
     carried_task: Option<Task<()>>,
     /// The message box was clicked and its window asked for the keyboard.
     keyboard: bool,
+    /// The pointer is over it: if it napped, it's awake while it is.
+    pointed: bool,
     pictures: Entity<Pictures>,
     _changed: [Subscription; 2],
     tasks: Vec<Task<()>>,
@@ -514,6 +517,7 @@ impl Floating {
             carrying: None,
             carried_task: None,
             keyboard: false,
+            pointed: false,
             pictures: cx.new(|cx| Pictures::over_apps(window, cx)),
             _changed: changed,
             tasks: vec![tick],
@@ -686,6 +690,7 @@ impl Floating {
     /// Opens its chat, its card becoming it where there's one. It doesn't take the keyboard: a click
     /// into its message box does.
     pub(super) fn open_chat(&mut self, cx: &mut Context<Self>) {
+        super::stir(&self.id, cx);
         if self.chat.is_none() {
             if let Some(card) = self.card.take() {
                 card.conversation.update(cx, Conversation::open_up);
@@ -756,6 +761,8 @@ impl Floating {
 
     /// Puts away what it shows by itself, up to its newest message.
     fn put_away(&mut self, cx: &mut Context<Self>) {
+        // It counts again from here before it naps.
+        super::stir(&self.id, cx);
         let newest = super::has_said(&self.id, cx).newest;
         super::on_screen::change(&self.id, |kept| kept.put_away = kept.put_away.max(newest), cx);
         cx.defer(sync);
@@ -919,13 +926,17 @@ impl Floating {
             .occlude()
             .children(dot)
             .cursor(gpui_kit::CursorStyle::OpenHand)
-            .on_hover(move |over, window, cx| {
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
                 if *over {
                     for picture in [Picture::Pickup, Picture::Drag, Picture::Land] {
                         sprites::prepare(&persona, picture, STANDS, window.scale_factor(), cx);
                     }
                 }
-            })
+                // Pointed at, it wakes if it napped; it counts again from when the pointer leaves.
+                this.pointed = *over;
+                super::stir(&this.id, cx);
+                cx.notify();
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::pressed))
             .on_mouse_down(
                 MouseButton::Right,
@@ -1023,7 +1034,8 @@ impl Floating {
     }
 
     fn show_picture(&self, row: &Row, cx: &mut Context<Self>) {
-        let mood = super::has_said(&row.id, cx).picture(row.mood);
+        let held = self.pointed || self.chat.is_some() || self.card.is_some() || self.menu.is_some();
+        let mood = super::has_said(&row.id, cx).picture(persona::awake(row.mood, row.napping, held));
         let (picture, since) =
             self.carrying.map_or((Picture::Mood(mood), None), |(picture, since)| (picture, Some(since)));
         let shows = vec![Shows { persona: row.persona.clone(), picture, at: [0., 0.], since }];
