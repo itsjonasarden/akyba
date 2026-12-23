@@ -1110,6 +1110,11 @@ nonisolated struct Conversation: Codable, Equatable, Sendable {
         var images: [ImageRef] = []
         /// A tool call: which tool ("Read", "Edit", "Bash"…), its line, and what it worked on.
         var tool: String?
+        /// What the step did, as a run's summary counts it (`read`, `command`, `mcp`…); an older
+        /// Mac sends none.
+        var kind: String?
+        /// The MCP server a tool comes from.
+        var server: String?
         var title: String?
         var path: String?
         var command: String?
@@ -1131,7 +1136,7 @@ nonisolated struct Conversation: Codable, Equatable, Sendable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, who, text, at, images, tool, title, path, command, added, removed, status, output, diff
+            case id, who, text, at, images, tool, kind, server, title, path, command, added, removed, status, output, diff
             case subagent = "agent"
         }
 

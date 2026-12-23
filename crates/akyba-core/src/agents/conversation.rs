@@ -68,8 +68,9 @@ pub struct Group {
     pub turns: std::ops::Range<usize>,
 }
 
-/// Steps in a row become one group; each message stands alone, and an answer with no words (a
-/// turn that only called tools) isn't shown. As the phone groups them.
+/// All the steps between two of the agent's answers become one group, summed up on one line
+/// (`steps::summary`); each message stands alone, and an answer with no words (a turn that only
+/// called tools) isn't shown, nor does it part the steps around it. As the phone groups them.
 #[must_use]
 pub fn groups(turns: &[Turn]) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
@@ -81,37 +82,28 @@ pub fn groups(turns: &[Turn]) -> Vec<Group> {
             _ => GroupKind::Agent,
         };
         match groups.last_mut() {
-            Some(last) if kind == GroupKind::Steps && last.kind == GroupKind::Steps && last.turns.end == at => {
-                last.turns.end = at + 1;
-            }
+            Some(last) if kind == GroupKind::Steps && last.kind == GroupKind::Steps => last.turns.end = at + 1,
             _ => groups.push(Group { kind, turns: at..at + 1 }),
         }
     }
     groups
 }
 
-/// How many of a run's steps show before the rest fold behind "N earlier steps".
-pub const SHOWN_STEPS: usize = 5;
-
-/// How many of a run of `count` steps are folded away: none once it's opened.
+/// The icon a step gets by its kind (`Call::kind`), the same on the phone.
 #[must_use]
-pub fn folded_steps(count: usize, open: bool) -> usize {
-    if open { 0 } else { count.saturating_sub(SHOWN_STEPS) }
-}
-
-/// The icon a step's tool gets, the same on the phone.
-#[must_use]
-pub fn step_icon(tool: &str) -> &'static str {
-    match tool.to_ascii_lowercase().as_str() {
-        "read" | "view" | "notebookread" => "file-text",
-        "edit" | "multiedit" | "apply_patch" | "notebookedit" => "pencil",
-        "write" | "create" => "file-plus",
-        "bash" | "exec" | "shell" | "exec_command" | "local_shell" => "square-terminal",
-        "grep" | "glob" | "search" | "ls" => "search",
-        "webfetch" | "websearch" | "web_search" => "globe",
-        "task" | "agent" => "bot",
-        "todowrite" | "update_plan" => "list-checks",
-        _ => "wrench",
+pub fn step_icon(kind: &str) -> &'static str {
+    use crate::agents::steps::Kind;
+    match Kind::named(kind) {
+        Kind::Read => "file-text",
+        Kind::Edit => "pencil",
+        Kind::Write => "file-plus",
+        Kind::Command => "square-terminal",
+        Kind::Search => "search",
+        Kind::WebSearch | Kind::Fetch => "globe",
+        Kind::Agent => "bot",
+        Kind::Plan => "list-checks",
+        Kind::Mcp => "plug",
+        Kind::Other => "wrench",
     }
 }
 
@@ -212,28 +204,30 @@ mod tests {
     }
 
     #[test]
-    fn steps_in_a_row_are_one_group() {
+    fn the_steps_between_two_answers_are_one_group() {
         let turns = [
             turn("you", "Fix the login test"),
             turn("tool", "Read src/login.ts"),
             turn("tool", "Edit src/login.ts"),
+            // An answer with no words parts nothing.
             turn("agent", ""),
             turn("tool", "Bash pnpm test"),
+            turn("agent", "The test runs now."),
+            turn("tool", "Bash pnpm lint"),
             turn("agent", "Fixed it."),
         ];
         let kinds: Vec<(GroupKind, std::ops::Range<usize>)> =
             groups(&turns).into_iter().map(|group| (group.kind, group.turns)).collect();
         assert_eq!(
             kinds,
-            [(GroupKind::You, 0..1), (GroupKind::Steps, 1..3), (GroupKind::Steps, 4..5), (GroupKind::Agent, 5..6)]
+            [
+                (GroupKind::You, 0..1),
+                (GroupKind::Steps, 1..5),
+                (GroupKind::Agent, 5..6),
+                (GroupKind::Steps, 6..7),
+                (GroupKind::Agent, 7..8)
+            ]
         );
-    }
-
-    #[test]
-    fn long_runs_fold_until_opened() {
-        assert_eq!(folded_steps(3, false), 0);
-        assert_eq!(folded_steps(8, false), 3);
-        assert_eq!(folded_steps(8, true), 0);
     }
 
     #[test]

@@ -52,6 +52,7 @@ System Settings.
 | Setting                           | Default     | Does                                                                       |
 | --------------------------------- | ----------- | -------------------------------------------------------------------------- |
 | Show agents as                    | Terminal    | Terminal or Conversation, for every pane (⌥⌘T for one)                     |
+| Show tool steps                   | Collapsed   | A conversation's steps as one line that sums them up, or each step         |
 | Default agent                     | Claude Code | What New agent, Best of N and automations start                            |
 | On this Mac                       | –           | Each agent's state, with **Install** or **Log in**                         |
 | Add account                       | –           | Log in to another account; see [Accounts](https://akyba.dev/docs/accounts) |

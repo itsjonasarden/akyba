@@ -107,6 +107,9 @@ pub struct Settings {
     /// How panes with an agent show it: its terminal, or its conversation formatted. Missing in
     /// settings from before there was a choice: the terminal, so nothing changes for anyone.
     pub pane_view: akyba_core::agents::conversation::PaneView,
+    /// How a conversation's steps between two answers show until one is opened or closed: one line
+    /// that sums them up, or every step.
+    pub tool_steps: akyba_core::agents::steps::Shown,
     /// Codex shows its status line (model, folder, branch, context, limits) in the sessions Akyba
     /// starts.
     pub codex_status_line: bool,
@@ -390,6 +393,7 @@ impl Default for Settings {
             follow_pane: false,
             agent: None,
             pane_view: akyba_core::agents::conversation::PaneView::Terminal,
+            tool_steps: akyba_core::agents::steps::Shown::Collapsed,
             codex_status_line: false,
             switch_at_limit: true,
             antigravity_simulator_tools: true,

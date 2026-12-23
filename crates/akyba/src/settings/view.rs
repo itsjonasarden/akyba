@@ -862,6 +862,22 @@ impl SettingsView {
         )
     }
 
+    /// How a conversation's steps show until one run is opened or closed, for every agent.
+    fn tool_steps(&self, settings: &Settings) -> Row {
+        use akyba_core::agents::steps::Shown;
+        Row::new(
+            Section::Agents,
+            "Show tool steps",
+            "Between two answers: one line that sums them up, or each step.",
+            self.choice(
+                "tool-steps",
+                &[("Collapsed", Shown::Collapsed), ("Expanded", Shown::Expanded)],
+                settings.tool_steps,
+                |settings, value| settings.tool_steps = value,
+            ),
+        )
+    }
+
     /// Which agent new panes start, when there are two to pick from.
     fn new_agents_start(cx: &mut Context<Self>) -> Option<Row> {
         crate::agents::agent_choice::switch("settings-agent", cx)
@@ -1702,6 +1718,7 @@ impl SettingsView {
         rows.extend(Self::new_agents_start(cx));
         rows.push(self.switch_at_limit(&settings));
         rows.push(self.pane_view(&settings));
+        rows.push(self.tool_steps(&settings));
         rows.push(self.found(Agent::Claude, cx));
         rows.extend(self.accounts(Agent::Claude, &settings, cx));
         rows.extend(self.claude(&settings, cx).into_iter().map(|row| row.under(Agent::Claude.name())));
