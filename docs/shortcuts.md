@@ -12,6 +12,7 @@ shortcuts.
 | ⌘N / ⌥⌘N     | New file / new folder, beside what the tree selects  |
 | ⌘S           | Save the open file                                   |
 | ⌘W           | Close the pane, or the file you're typing in         |
+| ⌥⌘W / ⇧⌘W    | Close the other files / all files                    |
 | ⌘O           | Add a repository                                     |
 | ⌘,           | Settings                                             |
 | ⌘D / ⇧⌘D     | Split right / down                                   |
@@ -19,6 +20,8 @@ shortcuts.
 | ⌘+ / ⌘− / ⌘0 | Text in terminals and files bigger / smaller / usual |
 | ⌘-click      | Go to definition; open a link in a terminal          |
 | ⌘.           | Quick fixes, Find references, Rename                 |
+
+Closing the files to the right, to the left or the saved ones has no keys until you give it some.
 
 ## Show or hide
 

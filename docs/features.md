@@ -436,8 +436,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - Syntax highlighting for about 60 languages, saved with your project's own formatter (Prettier,
   Biome, oxfmt or rustfmt).
 - Files an agent changes reload by themselves; if you have unsaved edits, Akyba asks first.
-- A file with unsaved edits never closes without asking: Save, Don't save or Cancel, once for all of
-  them, whether you close its tab, its repository, the window or Akyba, on a linked Mac's files too.
+- Open files are tabs. A middle click closes one; a right click offers Close, Close others, Close to
+  the right, Close to the left, Close saved and Close all (a way with nothing to close is off). They
+  act on the file in front from the keyboard (⌥⌘W closes the others, ⇧⌘W all of them) and from
+  File in the menu bar.
+- A file with unsaved edits never closes without asking: Save (Save all for several), Don't save or
+  Cancel, once for all of them, whether you close its tab, several tabs, its repository, the window or
+  Akyba, on a linked Mac's files too. Cancel closes none of them.
 - Pictures open as pictures (PNG, JPEG, GIF, WebP, SVG and the like), a screenshot an agent took, say:
   click one in the tree or find it with ⌘P. Zoom in where the pointer is by pinching, ⌘ and scroll,
   double-clicking (actual size, and back) or the − and + in the corner; drag or scroll to move

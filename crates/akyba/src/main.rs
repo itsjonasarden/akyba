@@ -160,6 +160,12 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Go to File…", GoToFile),
             MenuItem::action("Add Repository…", OpenProject),
             MenuItem::action("Save", SaveFile),
+            MenuItem::separator(),
+            MenuItem::action("Close Other Files", editor::editor_view::CloseOtherFiles),
+            MenuItem::action("Close Files to the Right", editor::editor_view::CloseFilesToTheRight),
+            MenuItem::action("Close Files to the Left", editor::editor_view::CloseFilesToTheLeft),
+            MenuItem::action("Close Saved Files", editor::editor_view::CloseSavedFiles),
+            MenuItem::action("Close All Files", editor::editor_view::CloseAllFiles),
         ]),
         terminal_menu(),
         // Every feature has a place here, so none is found only by typing in the command palette.

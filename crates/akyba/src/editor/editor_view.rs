@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use akyba_core::editor::tabs::{self, Close};
 use akyba_core::format;
 use akyba_core::git::{self, Scope};
 use akyba_design::{color, radius, space};
@@ -158,9 +159,36 @@ impl Review {
     }
 }
 
-/// A file's tab was closed by its ✕. The workspace closes it, asking first if it has unsaved changes:
-/// it knows the repository the file is saved in.
-pub struct CloseFile(pub EntityId);
+/// File tabs were closed: by a tab's ✕, its middle click or its right-click menu. The workspace
+/// closes them, asking first, once, about those with unsaved changes: it knows the repository each
+/// file is saved in.
+pub struct CloseFiles(pub Vec<EntityId>);
+
+gpui_kit::actions!(
+    akyba,
+    [
+        /// Closes every file but the one in front, or the one whose tab was right-clicked.
+        CloseOtherFiles,
+        CloseFilesToTheRight,
+        CloseFilesToTheLeft,
+        /// Closes every file without unsaved changes.
+        CloseSavedFiles,
+        CloseAllFiles
+    ]
+);
+
+/// A tab's right-click menu, in its order: each way to close, its words, and the action whose
+/// shortcut it shows. Close shows ⌘W, which closes the file in front.
+fn close_lines() -> [(Close, &'static str, Box<dyn gpui_kit::Action>); 6] {
+    [
+        (Close::This, "Close", Box::new(crate::workspace::CloseTab)),
+        (Close::Others, "Close others", Box::new(CloseOtherFiles)),
+        (Close::ToTheRight, "Close to the right", Box::new(CloseFilesToTheRight)),
+        (Close::ToTheLeft, "Close to the left", Box::new(CloseFilesToTheLeft)),
+        (Close::Saved, "Close saved", Box::new(CloseSavedFiles)),
+        (Close::All, "Close all", Box::new(CloseAllFiles)),
+    ]
+}
 
 /// How saving a file went.
 pub enum Saving {
@@ -253,6 +281,8 @@ pub struct EditorView {
     problem: Option<String>,
     /// The linked Mac and root whose files and changes this editor shows (Machines).
     linked_root: Option<(u64, String)>,
+    /// The right-click menu of a file's tab, while it's open: the file and where the click was.
+    tab_menu: Option<(EntityId, gpui_kit::Point<gpui_kit::Pixels>)>,
 }
 
 impl EditorView {
@@ -1477,15 +1507,98 @@ impl EditorView {
         .detach();
     }
 
-    /// Closes `file`, whatever it holds: who asks has asked about unsaved changes. Typed in, it
-    /// hands the keyboard to the file that shows in its place.
-    pub fn close(&mut self, file: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.position(file) else { return };
-        let typed_in = self.typed_in(window, cx) == Some(file);
-        self.files.remove(index);
-        self.active = akyba_core::files::unsaved::front_after(self.active, index, self.files.len());
+    /// Closes `files`, whatever they hold: who asks has asked about unsaved changes. When the one
+    /// typed in is among them, the keyboard goes to the file that shows in its place.
+    pub fn close(&mut self, files: &[EntityId], window: &mut Window, cx: &mut Context<Self>) {
+        let mut closed: Vec<usize> = files.iter().filter_map(|&file| self.position(file)).collect();
+        if closed.is_empty() {
+            return;
+        }
+        closed.sort_unstable();
+        closed.dedup();
+        let typed_in = self.typed_in(window, cx).is_some_and(|file| files.contains(&file));
+        let front = tabs::front_after(self.active, &closed, self.files.len());
+        for &place in closed.iter().rev() {
+            self.files.remove(place);
+        }
+        self.active = front.unwrap_or(0);
+        if self.tab_menu.is_some_and(|(file, _)| files.contains(&file)) {
+            self.tab_menu = None;
+        }
         if typed_in && let Some(next) = self.files.get(self.active) {
             next.state.update(cx, |state, cx| state.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// The files `close` closes when it's asked on `on`'s tab (its right-click menu), or on the
+    /// file in front's (a shortcut, the menu bar, the palette).
+    pub fn to_close(&self, close: Close, on: Option<EntityId>, cx: &gpui_kit::App) -> Vec<EntityId> {
+        // A tab gone meanwhile is nowhere: only the ways that need no tab still close anything.
+        let at = on.map_or(Some(self.active), |file| self.position(file)).unwrap_or(usize::MAX);
+        let unsaved: Vec<bool> = self.files.iter().map(|file| file.dirty(cx)).collect();
+        tabs::closed(close, at, &unsaved).into_iter().map(|place| self.files[place].state.entity_id()).collect()
+    }
+
+    /// The right-click menu of a file's tab: every way to close, those with nothing to close off.
+    fn render_tab_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (file, position) = self.tab_menu?;
+        let (mut items, mut off) = (Vec::new(), Vec::new());
+        for (close, words, action) in close_lines() {
+            // Three groups: this tab, the tabs beside it, and all of them.
+            if matches!(close, Close::Others | Close::Saved) {
+                items.push(None);
+            }
+            if self.to_close(close, Some(file), cx).is_empty() {
+                off.push(items.len());
+            }
+            items.push(Some(("", words, action)));
+        }
+        let editor = cx.weak_entity();
+        let pick = move |action: Box<dyn gpui_kit::Action>, _: &mut Window, cx: &mut gpui_kit::App| {
+            let _ = editor.update(cx, |this, cx| this.pick_from_tab_menu(action.as_ref(), cx));
+        };
+        let editor = cx.weak_entity();
+        let dismiss = move |_: &mut Window, cx: &mut gpui_kit::App| {
+            let _ = editor.update(cx, |this, cx| {
+                this.tab_menu = None;
+                cx.notify();
+            });
+        };
+        Some(crate::shell::menu::render_at_off("tab-menu", items, &off, position, pick, dismiss, cx))
+    }
+
+    /// Closes what the line picked from a tab's menu closes, through the workspace, which asks
+    /// about unsaved changes first.
+    fn pick_from_tab_menu(&mut self, action: &dyn gpui_kit::Action, cx: &mut Context<Self>) {
+        let Some((file, _)) = self.tab_menu.take() else { return };
+        let close = close_lines().into_iter().find(|(_, _, line)| line.partial_eq(action)).map(|(close, ..)| close);
+        if let Some(close) = close {
+            let files = self.to_close(close, Some(file), cx);
+            if !files.is_empty() {
+                cx.emit(CloseFiles(files));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens the right-click menu of the file tab at `place`, at `position` (spikes:
+    /// `AKYBA_TAB_MENU`).
+    pub fn open_tab_menu(&mut self, place: usize, position: gpui_kit::Point<gpui_kit::Pixels>, cx: &mut Context<Self>) {
+        if let Some(file) = self.files.get(place) {
+            self.tab_menu = Some((file.state.entity_id(), position));
+            cx.notify();
+        }
+    }
+
+    /// Adds a line at the top of every open file, so each has unsaved changes (spikes:
+    /// `AKYBA_EDIT_FILES`).
+    pub fn edit_every_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for file in &self.files {
+            file.state.update(cx, |state, cx| {
+                let text = format!("// edited\n{}", state.value());
+                state.set_value(text, window, cx);
+            });
         }
         cx.notify();
     }
@@ -1730,7 +1843,17 @@ impl EditorView {
                     })
                     .tooltip(chrome::tip("Close"))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(CloseFile(id)))),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(CloseFiles(vec![id])))),
+            )
+            // A middle click closes the tab, as in browsers and editors.
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |_, _, _, cx| cx.emit(CloseFiles(vec![id]))))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.tab_menu = Some((id, event.position));
+                    cx.notify();
+                }),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.active = index;
@@ -1760,7 +1883,7 @@ fn apply_settings(
 
 impl EventEmitter<SendToAgent> for EditorView {}
 impl EventEmitter<Touched> for EditorView {}
-impl EventEmitter<CloseFile> for EditorView {}
+impl EventEmitter<CloseFiles> for EditorView {}
 
 impl EditorView {
     /// Clicks line `line` of the review's first file, or presses one of the picked change's buttons:
@@ -2516,6 +2639,7 @@ impl Render for EditorView {
                     ),
             )
             .child(chrome::well().child(body))
+            .children(self.render_tab_menu(cx))
             .into_any_element()
     }
 }

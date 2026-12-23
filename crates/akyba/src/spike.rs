@@ -6,7 +6,7 @@
 //!   `AKYBA_WHEEL=900,600` turns the scroll wheel there all the time, four seconds each way. `AKYBA_STATE_LOG=<file>`
 //!   appends what moved each pane's state there (Claude's reports, hooks, the screen's signs).
 //! - `AKYBA_OPEN_SETTINGS=1` opens the Settings dialog on start; `AKYBA_OPEN_FILE=path` opens a file
-//!   in the editor (`AKYBA_SAVE=1` saves it after a moment; `AKYBA_ZOOM_PICTURE=8` zooms a picture 8 times); `AKYBA_REVIEW=1` shows the Changes tab and reviews the first change
+//!   in the editor, several `:`-separated in tabs of their own (`AKYBA_EDIT_FILES=1` gives each unsaved changes, `AKYBA_TAB_MENU=2` opens the third tab's right-click menu at `AKYBA_TAB_MENU_AT=x,y`; `AKYBA_SAVE=1` saves it after a moment; `AKYBA_ZOOM_PICTURE=8` zooms a picture 8 times); `AKYBA_REVIEW=1` shows the Changes tab and reviews the first change
 //!   (`AKYBA_REVIEW_COMMENT="12:text"` comments on its line 12; `AKYBA_REVIEW_SEND=1` sends it;
 //!   `AKYBA_REVIEW_PICK=12` clicks line 12, `AKYBA_REVIEW_ACT=stage|revert|undo` presses that; `AKYBA_REVIEW_MENU=1` opens its ⋯;
 //!   `AKYBA_REVIEW_WRITE=12` opens a comment's box on its line 12;
@@ -428,13 +428,44 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     }
 }
 
+/// What's done to the files `AKYBA_OPEN_FILE` opened: `AKYBA_EDIT_FILES=1` gives each unsaved changes,
+/// `AKYBA_TAB_MENU=2` opens the third tab's right-click menu (at `AKYBA_TAB_MENU_AT=x,y`, else under
+/// the tabs on the left).
+fn tabs_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
+    let edit = std::env::var_os("AKYBA_EDIT_FILES").is_some();
+    let menu = std::env::var("AKYBA_TAB_MENU").ok().and_then(|place| place.parse::<usize>().ok());
+    if !edit && menu.is_none() {
+        return;
+    }
+    let at = std::env::var("AKYBA_TAB_MENU_AT")
+        .ok()
+        .and_then(|at| at.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))))
+        .unwrap_or((400., 90.));
+    // Once the files are open.
+    cx.spawn_in(window, async move |workspace, cx| {
+        cx.background_executor().timer(Duration::from_millis(1500)).await;
+        let _ = workspace.update_in(cx, |workspace, window, cx| {
+            workspace.editor().clone().update(cx, |editor, cx| {
+                if edit {
+                    editor.edit_every_file(window, cx);
+                }
+                if let Some(place) = menu {
+                    editor.open_tab_menu(place, gpui_kit::point(gpui_kit::px(at.0), gpui_kit::px(at.1)), cx);
+                }
+            });
+        });
+    })
+    .detach();
+}
+
 /// `AKYBA_OPEN_FILE`: that file in the editor; a picture is then zoomed by `AKYBA_ZOOM_PICTURE`
 /// about its middle, once it's been drawn.
 fn open_file_from_env(path: std::ffi::OsString, window: &mut Window, cx: &mut Context<Workspace>) {
-    let opened = path.clone();
-    cx.defer_in(window, move |workspace, window, cx| {
-        workspace.open_file(std::path::Path::new(&opened), window, cx);
-    });
+    // Several, `:`-separated, each in a tab of its own.
+    for opened in std::env::split_paths(&path) {
+        cx.defer_in(window, move |workspace, window, cx| workspace.open_file(&opened, window, cx));
+    }
+    tabs_from_env(window, cx);
     if let Some(by) = std::env::var("AKYBA_ZOOM_PICTURE").ok().and_then(|by| by.parse::<f32>().ok()) {
         cx.spawn(async move |workspace, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;

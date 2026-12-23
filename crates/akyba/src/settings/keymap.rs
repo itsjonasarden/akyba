@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 
 use gpui_kit::{Action, App, KeyBinding, Keystroke, SharedString, Unbind};
 
+use crate::editor::editor_view::{
+    CloseAllFiles, CloseFilesToTheLeft, CloseFilesToTheRight, CloseOtherFiles, CloseSavedFiles,
+};
 use crate::editor::files_view::{NewFile, NewFolder};
 use crate::workspace::{
     BestOfN, CloseTab, CommandPalette, CompareAttempts, CreateRecipe, EvenOutPanes, FocusDown, FocusLeft, FocusPane1,
@@ -46,6 +49,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("new-folder", "New folder", "Everyday", ["cmd-alt-n"], NewFolder),
     shortcut!("save", "Save the file", "Everyday", ["cmd-s"], SaveFile),
     shortcut!("close-tab", "Close the pane, or the file you type in", "Everyday", ["cmd-w"], CloseTab),
+    // ⌥⌘W as Safari closes the other tabs; ⇧⌘W closes them all, as the window's would.
+    shortcut!("close-other-files", "Close the other files", "Everyday", ["cmd-alt-w"], CloseOtherFiles),
+    shortcut!("close-all-files", "Close all files", "Everyday", ["cmd-shift-w"], CloseAllFiles),
     shortcut!("open-project", "Add a repository", "Everyday", ["cmd-o"], OpenProject),
     shortcut!("settings", "Settings", "Everyday", ["cmd-,"], OpenSettings),
     shortcut!("split-right", "Split right", "Everyday", ["cmd-d"], SplitRight),
@@ -104,6 +110,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("worktree-recipe", "Create worktree recipe", "No keys by default", [], CreateRecipe),
     shortcut!("even-out", "Even out the panes", "No keys by default", [], EvenOutPanes),
     shortcut!("scroll-grid", "Scroll panes sideways, on or off", "No keys by default", [], ToggleGridScroll),
+    shortcut!("close-files-right", "Close the files to the right", "No keys by default", [], CloseFilesToTheRight),
+    shortcut!("close-files-left", "Close the files to the left", "No keys by default", [], CloseFilesToTheLeft),
+    shortcut!("close-saved-files", "Close the saved files", "No keys by default", [], CloseSavedFiles),
 ];
 
 /// The keys `shortcut` has now: the user's choice (none, when they cleared it), else its defaults.

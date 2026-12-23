@@ -875,8 +875,8 @@ impl Workspace {
                 crate::machines::tell(machine, &paste, cx);
             }
         });
-        let closes = cx.subscribe_in(&editor, window, |this, editor, event: &CloseFile, window, cx| {
-            this.close_file(editor, event.0, window, cx);
+        let closes = cx.subscribe_in(&editor, window, |this, editor, event: &CloseFiles, window, cx| {
+            this.close_files(editor, event.0.clone(), window, cx);
         });
         let counted = cx.observe_in(&editor, window, |this, _, window, cx| this.count_unsaved(window, cx));
         let workspace = cx.weak_entity();

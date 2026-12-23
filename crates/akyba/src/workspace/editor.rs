@@ -1,6 +1,10 @@
 //! The editor beside the grid: opening and saving files, and the pages it shows.
 
 use super::*;
+use crate::editor::editor_view::{
+    CloseAllFiles, CloseFilesToTheLeft, CloseFilesToTheRight, CloseOtherFiles, CloseSavedFiles,
+};
+use akyba_core::editor::tabs::Close;
 
 impl Workspace {
     /// Shows the editor panel. A maximised pane covers it, so the pane is restored first.
@@ -42,32 +46,74 @@ impl Workspace {
         unsaved::count(window, self.unsaved_files(cx).len());
     }
 
-    /// Closes a file open in `editor`, asking first when it has unsaved changes.
-    pub(super) fn close_file(
+    /// Closes files open in `editor`, asking once first about those among them with unsaved
+    /// changes. Cancel closes none of them.
+    pub(super) fn close_files(
         &mut self,
         editor: &Entity<EditorView>,
-        file: gpui_kit::EntityId,
+        files: Vec<gpui_kit::EntityId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let files: Vec<Unsaved> =
-            self.unsaved_files(cx).into_iter().filter(|open| open.editor == *editor && open.file == file).collect();
         if files.is_empty() {
-            editor.update(cx, |editor, cx| editor.close(file, window, cx));
             return;
         }
+        let asked: Vec<Unsaved> = self
+            .unsaved_files(cx)
+            .into_iter()
+            .filter(|open| open.editor == *editor && files.contains(&open.file))
+            .collect();
         let editor = editor.clone();
         let close = move |window: &mut Window, cx: &mut gpui_kit::App| {
-            editor.update(cx, |editor, cx| editor.close(file, window, cx));
+            editor.update(cx, |editor, cx| editor.close(&files, window, cx));
         };
-        unsaved::ask(files, self.settings.format_on_save, close, window, cx);
+        if asked.is_empty() {
+            close(window, cx);
+        } else {
+            unsaved::ask(asked, self.settings.format_on_save, close, window, cx);
+        }
+    }
+
+    /// Closes the files `close` closes, on the file in front of the editor showing: its shortcut,
+    /// its line in the menu bar or the palette.
+    fn close_files_by(&mut self, close: Close, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor().clone();
+        let files = editor.read(cx).to_close(close, None, cx);
+        self.close_files(&editor, files, window, cx);
+    }
+
+    /// The editor's ways to close several files at once, wherever the keyboard is.
+    pub(super) fn on_close_files_actions<E: gpui_kit::InteractiveElement>(
+        root: E,
+        linked: bool,
+        cx: &mut Context<Self>,
+    ) -> E {
+        root.offer(
+            linked,
+            cx.listener(|this, _: &CloseOtherFiles, window, cx| this.close_files_by(Close::Others, window, cx)),
+        )
+        .offer(
+            linked,
+            cx.listener(|this, _: &CloseFilesToTheRight, window, cx| {
+                this.close_files_by(Close::ToTheRight, window, cx);
+            }),
+        )
+        .offer(
+            linked,
+            cx.listener(|this, _: &CloseFilesToTheLeft, window, cx| this.close_files_by(Close::ToTheLeft, window, cx)),
+        )
+        .offer(
+            linked,
+            cx.listener(|this, _: &CloseSavedFiles, window, cx| this.close_files_by(Close::Saved, window, cx)),
+        )
+        .offer(linked, cx.listener(|this, _: &CloseAllFiles, window, cx| this.close_files_by(Close::All, window, cx)))
     }
 
     /// Closes the file being typed in, if one is; ⌘W is a pane's otherwise.
     pub(super) fn close_typed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let editor = self.editor().clone();
         let Some(file) = editor.read(cx).typed_in(window, cx) else { return false };
-        self.close_file(&editor, file, window, cx);
+        self.close_files(&editor, vec![file], window, cx);
         true
     }
 
@@ -80,8 +126,8 @@ impl Workspace {
             cx.notify();
         })
         .detach();
-        cx.subscribe_in(&editor, window, |this, editor, event: &CloseFile, window, cx| {
-            this.close_file(editor, event.0, window, cx);
+        cx.subscribe_in(&editor, window, |this, editor, event: &CloseFiles, window, cx| {
+            this.close_files(editor, event.0.clone(), window, cx);
         })
         .detach();
         // Review comments go to the agent working where the changes are.

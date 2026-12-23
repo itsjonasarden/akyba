@@ -45,7 +45,7 @@ use gpui_kit::{
 };
 
 use crate::chrome;
-use crate::editor::editor_view::{CloseFile, EditorView};
+use crate::editor::editor_view::{CloseFiles, EditorView};
 use crate::editor::files_view::{FilesEvent, FilesView};
 use crate::editor::unsaved::{self, Unsaved};
 use crate::git::changes_view::{ChangesEvent, ChangesView};
@@ -406,6 +406,11 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("dbt lineage", "workflow", Box::new(ShowLineage)),
         ("Problems", "circle-x", Box::new(ShowProblems)),
         ("Save the file", "file-code", Box::new(SaveFile)),
+        ("Close the other files", "x", Box::new(crate::editor::editor_view::CloseOtherFiles)),
+        ("Close the files to the right", "x", Box::new(crate::editor::editor_view::CloseFilesToTheRight)),
+        ("Close the files to the left", "x", Box::new(crate::editor::editor_view::CloseFilesToTheLeft)),
+        ("Close the saved files", "x", Box::new(crate::editor::editor_view::CloseSavedFiles)),
+        ("Close all files", "x", Box::new(crate::editor::editor_view::CloseAllFiles)),
         ("Add a repository", "folder", Box::new(OpenProject)),
         ("Settings", "settings", Box::new(OpenSettings)),
         ("Devices: connect a phone, iPad or another Mac", "monitor-smartphone", Box::new(ShowDevices)),
@@ -3413,6 +3418,7 @@ impl Render for Workspace {
                 }),
             )
             .map(|root| Self::on_cycle_actions(root, linked, cx))
+            .map(|root| Self::on_close_files_actions(root, linked, cx))
             .map(|root| Self::on_more_actions(root, linked, cx))
             .offer(
                 linked,

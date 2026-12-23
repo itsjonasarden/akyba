@@ -27,13 +27,6 @@ pub fn reason(error: &std::io::Error) -> String {
     said.split(" (os error").next().unwrap_or(&said).to_owned()
 }
 
-/// Which file is in front once the one at `closed` is gone, `left` still open: the same one, or
-/// when it was the one that closed, the next, or the last.
-pub fn front_after(front: usize, closed: usize, left: usize) -> usize {
-    let front = if closed < front { front - 1 } else { front };
-    front.min(left.saturating_sub(1))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,15 +50,5 @@ mod tests {
     fn a_failed_save_says_why_without_a_number() {
         assert_eq!(reason(&std::io::Error::from_raw_os_error(13)), "Permission denied");
         assert_eq!(reason(&std::io::Error::other("the disk is full")), "the disk is full");
-    }
-
-    #[test]
-    fn closing_a_file_keeps_the_one_in_front() {
-        // One before it, the one in front, the last one while in front, and the only one.
-        assert_eq!(front_after(2, 0, 2), 1);
-        assert_eq!(front_after(1, 1, 2), 1);
-        assert_eq!(front_after(2, 2, 2), 1);
-        assert_eq!(front_after(0, 2, 2), 0);
-        assert_eq!(front_after(0, 0, 0), 0);
     }
 }

@@ -96,7 +96,7 @@ pub fn ask(
                     window.close_dialog(cx);
                     (dropped.then)(window, cx);
                 }),
-                chrome::button("unsaved-save", if asked.saving.get() { "Saving…" } else { "Save" }, true)
+                chrome::button("unsaved-save", save_words(asked.saving.get(), asked.files.len()), true)
                     .on_click(move |_, window, cx| save(&saved, window, cx)),
             ],
         );
@@ -107,6 +107,15 @@ pub fn ask(
             false
         })
     });
+}
+
+/// The save button's words: what it does to the files asked about, one or all of them.
+fn save_words(saving: bool, files: usize) -> &'static str {
+    match (saving, files) {
+        (true, _) => "Saving…",
+        (false, 1) => "Save",
+        (false, _) => "Save all",
+    }
 }
 
 /// Saves every file asked about, waits for the linked Macs among them to say so, and goes on.
