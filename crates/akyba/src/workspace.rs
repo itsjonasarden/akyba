@@ -500,6 +500,7 @@ struct DraggedTab {
 }
 
 impl Render for DraggedTab {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .px(len(space::SPACE_3))
@@ -527,6 +528,7 @@ struct DraggedGroup {
 
 impl Render for DraggedGroup {
     /// The row lifted off the list, on the surface of what floats, under the pointer.
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         chrome::floating(div())
             .px(len(space::SPACE_2))
@@ -592,6 +594,7 @@ enum GridDivider {
 struct DividerPreview;
 
 impl Render for DividerPreview {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
@@ -1109,9 +1112,16 @@ fn read_checkouts(
     let mut pull_requests = HashMap::new();
     let mut found: HashMap<PrLookup, Option<PullRequest>> = HashMap::new();
     let mut for_tickets: HashMap<(PathBuf, String), Option<PullRequest>> = HashMap::new();
+    // Panes in one checkout share its branch and commit: git is asked once per checkout, not per
+    // pane.
+    let mut branches: HashMap<PathBuf, Option<String>> = HashMap::new();
+    let mut heads: HashMap<PathBuf, Option<String>> = HashMap::new();
     for sources in tabs {
         let toplevel = git::toplevel(&sources.dir);
-        let checkout = toplevel.clone().and_then(|root| git::branch(&root).map(|branch| Checkout { root, branch }));
+        let checkout = toplevel.clone().and_then(|root| {
+            let branch = branches.entry(root.clone()).or_insert_with(|| git::branch(&root)).clone();
+            branch.map(|branch| Checkout { root, branch })
+        });
         let root = toplevel.clone().unwrap_or_else(|| sources.dir.clone());
         let mut look = |lookup: PrLookup| {
             found
@@ -1137,10 +1147,10 @@ fn read_checkouts(
             continue;
         }
         // A review checked out at the pull request's commit, on no branch.
-        let detached = toplevel
-            .as_ref()
-            .filter(|_| checkout.is_none())
-            .and_then(|root| git::head(root).map(|commit| PrLookup::Commit(root.clone(), commit)));
+        let detached = toplevel.as_ref().filter(|_| checkout.is_none()).and_then(|root| {
+            let head = heads.entry(root.clone()).or_insert_with(|| git::head(root)).clone();
+            head.map(|commit| PrLookup::Commit(root.clone(), commit))
+        });
         // An open pull request that names the tab's ticket (in its title or branch) wins even over a
         // link, so a link to some other pull request the agent mentions in passing doesn't take the
         // tab's chip. A merged or closed one only counts when nothing else is found.
@@ -1360,6 +1370,7 @@ pub fn apply_app_settings(settings: &Settings, cx: &mut gpui_kit::App) {
     akyba_terminal::view::OPTION_AS_META.store(settings.terminal.option_as_meta, Ordering::Relaxed);
     akyba_terminal::view::COPY_ON_SELECT.store(settings.terminal.copy_on_select, Ordering::Relaxed);
     akyba_terminal::view::OPEN_LINKS_WITH_CLICK.store(settings.terminal.open_links_with_click, Ordering::Relaxed);
+    akyba_terminal::element::set_line_spacing(settings.terminal.line_spacing.multiple());
     cx.refresh_windows();
 }
 
@@ -1987,6 +1998,8 @@ impl Workspace {
             this.save_session(cx);
             this.remember_panels(cx);
             session::remember_open_window(&this.projects[0]);
+            // Saves are written in the background: the last ones land before the app goes.
+            settings::flush();
             async {}
         })
         .detach();
@@ -2812,6 +2825,7 @@ impl Workspace {
     /// The sidebar: the folder's header, its groups, the files or changes, then the pull requests
     /// under them when gh is signed in. Another Mac's repo shows its panes there instead: its files
     /// stay on that Mac.
+    #[profiling::function]
     fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let switch = self.render_sidebar_switch(cx);
         let heights = self.sidebar_heights(cx);
@@ -2820,8 +2834,8 @@ impl Workspace {
         let files_probe = self.sidebar_room.probe(sidebar_room::Section::Files);
         if let (Some((machine, repo)), Some(linked)) = (&self.remote, &self.linked) {
             let content = match self.sidebar_tab {
-                SidebarTab::Files => linked.files.clone().into_any_element(),
-                SidebarTab::Changes => linked.changes.clone().into_any_element(),
+                SidebarTab::Files => linked.files.clone().cached(fill()).into_any_element(),
+                SidebarTab::Changes => linked.changes.clone().cached(fill()).into_any_element(),
             };
             let header = self.render_remote_header(*machine, repo, cx);
             let groups = self.render_remote_groups(*machine, repo, most_groups, cx);
@@ -2829,9 +2843,10 @@ impl Workspace {
             return chrome::sidebar(header, groups, switch, Some(content), Some(below), files_probe);
         }
         let root = self.current_root();
+        // Drawn again only when they change: output in a pane redraws the workspace, not its files.
         let content = match self.sidebar_tab {
-            SidebarTab::Files => root.files.clone().into_any_element(),
-            SidebarTab::Changes => root.changes.clone().into_any_element(),
+            SidebarTab::Files => root.files.clone().cached(fill()).into_any_element(),
+            SidebarTab::Changes => root.changes.clone().cached(fill()).into_any_element(),
         };
         // The tour's groups stop lights them alone.
         let groups =
@@ -2869,6 +2884,7 @@ impl Workspace {
 
     /// Sidebar | (editor / grid) | tickets, with draggable dividers. The panels stay in the same
     /// place in the tree when toggled, so terminals never restart. A maximised pane covers them all.
+    #[profiling::function]
     fn render_workbench(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panels = self.panels.on_screen(self.covered());
         // Another Mac's repo has an editor of its own, its files read and saved through the link.
@@ -3060,6 +3076,7 @@ impl Workspace {
     /// Copy and paste: in the focused terminal, unless the keyboard is in a text field (the editor,
     /// a dialog's input), which gets them instead. ⌘V and ⌘C reach Akyba first, through the Edit
     /// menu, so without this a token pasted into `.env` would be typed into the agent's pane.
+    #[profiling::function]
     fn clipboard_actions(element: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
         element
             .offer(
@@ -3123,6 +3140,7 @@ impl Workspace {
     /// The palettes, and the views the command palette opens by name.
     #[expect(clippy::too_many_lines, reason = "the actions, one after the other")]
     fn palette_actions(element: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
+        profiling::function_scope!();
         element
             .offer(linked, cx.listener(|this, _: &ToggleTickets, window, cx| this.toggle_tickets(window, cx)))
             .offer(
@@ -3333,6 +3351,8 @@ impl Workspace {
 impl Render for Workspace {
     #[expect(clippy::too_many_lines, reason = "the window's actions, one to a line")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        profiling::function_scope!();
+        crate::profiler::panes(self.layout.tabs().count());
         crate::shell::menu::note_window(window);
         crate::shell::tour::workspace_drawn(window);
         // Its Mac was removed in Settings: back to this Mac's, rather than a sidebar with no name. Unsaved
@@ -3513,6 +3533,11 @@ impl Render for Workspace {
             .child(self.corner.clone())
             .children(self.render_repo_menu_at(cx))
     }
+}
+
+/// A cached view's room: all of what its parent gives it, as the files and changes take.
+fn fill() -> gpui_kit::StyleRefinement {
+    gpui_kit::StyleRefinement::default().size_full()
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "a simulator's shape fits an f32")]

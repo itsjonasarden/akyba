@@ -263,6 +263,7 @@ impl AppView {
 }
 
 impl Render for AppView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let setup = self.setup.as_ref().map(|(setup, _)| setup.clone());
         // The assistants' pictures move over the window without drawing it again: while only they

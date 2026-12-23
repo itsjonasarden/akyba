@@ -89,6 +89,7 @@ impl BroadcastView {
 }
 
 impl Render for BroadcastView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list =
             chrome::dialog_list(div().id("broadcast-panes").flex().flex_col().max_h(px(320.)).overflow_y_scroll());

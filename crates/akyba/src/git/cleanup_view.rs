@@ -201,6 +201,7 @@ impl CleanupView {
 }
 
 impl Render for CleanupView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = |words: String| {
             div().py(len(space::SPACE_2)).text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(words)

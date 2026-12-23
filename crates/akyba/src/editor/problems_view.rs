@@ -106,6 +106,7 @@ impl ProblemsView {
 }
 
 impl Render for ProblemsView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (errors, warnings) = counts(&self.problems);
         let plural = |count: usize, one: &str, many: &str| {

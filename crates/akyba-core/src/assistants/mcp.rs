@@ -318,13 +318,17 @@ impl Pool {
     }
 
     /// Asks a server with its connection, opened first when it isn't; one that fails is closed.
+    #[profiling::function]
     fn ask<T>(
         &self,
         server: &str,
         slot: &Slot,
         ask: impl FnOnce(&mut dyn Connection) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut connection = slot.connection.lock().expect("a connection isn't poisoned");
+        let mut connection = {
+            profiling::scope!("lock wait: mcp connection");
+            slot.connection.lock().expect("a connection isn't poisoned")
+        };
         if connection.is_none() {
             let known = self
                 .servers

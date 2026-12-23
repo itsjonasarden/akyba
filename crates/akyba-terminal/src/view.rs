@@ -21,8 +21,7 @@ use gpui_kit::{
 use crate::click::{self, Held, LinkPress};
 use crate::element::TerminalElement;
 use crate::keys::{self, KeyPress};
-use crate::pty::PtyEvent;
-use crate::terminal::{GridSize, Link, Terminal, TerminalEvent};
+use crate::terminal::{GridSize, Link, Output, Terminal, TerminalEvent, Update};
 
 gpui_kit::actions!(terminal, [SendTab, SendBackTab]);
 
@@ -138,6 +137,8 @@ pub struct TerminalView {
     /// When new output is drawn (see [`BACKGROUND_FRAME`]).
     redraw: OutputRedraw,
     geometry: Rc<Cell<Option<Geometry>>>,
+    /// The screen's rows as last laid out: the next frame lays out only those that changed.
+    pub(crate) rows: Option<crate::element::Rows>,
     drag: Drag,
     /// The cell a drag the program follows was last reported at, so each cell is reported once.
     reported: Option<(usize, usize)>,
@@ -192,30 +193,34 @@ impl TerminalView {
     pub fn spawn(
         cwd: &Path,
         extra_env: &[(&str, &str)],
-    ) -> anyhow::Result<(Terminal, async_channel::Receiver<PtyEvent>)> {
+    ) -> anyhow::Result<(Terminal, async_channel::Receiver<Update>)> {
         Terminal::spawn(cwd, GridSize { cols: 80, rows: 24 }, extra_env)
     }
 
     /// Runs `script` in the person's shell in `cwd` for a new view, which says `Exited` as it ends.
-    pub fn run(cwd: &Path, script: &str) -> anyhow::Result<(Terminal, async_channel::Receiver<PtyEvent>)> {
+    pub fn run(cwd: &Path, script: &str) -> anyhow::Result<(Terminal, async_channel::Receiver<Update>)> {
         Terminal::run(cwd, GridSize { cols: 80, rows: 24 }, script)
     }
 
     /// Shows a terminal started with [`TerminalView::spawn`] or [`TerminalView::run`].
     pub fn new(
         terminal: Terminal,
-        output: async_channel::Receiver<PtyEvent>,
+        updates: async_channel::Receiver<Update>,
         cwd: &Path,
         cx: &mut Context<Self>,
     ) -> Self {
+        // The output is parsed on the terminal's own thread; here it's only taken, once however
+        // much was parsed since the last time.
         cx.spawn(async move |this, cx| {
-            while let Ok(first) = output.recv().await {
-                // Everything already waiting is handled in the same frame.
-                let mut batch = vec![first];
-                while let Ok(next) = output.try_recv() {
-                    batch.push(next);
-                }
-                if this.update(cx, |view, cx| view.handle_output(batch, cx)).is_err() {
+            while let Ok(update) = updates.recv().await {
+                let handled = this.update(cx, |view, cx| {
+                    view.handle_output(cx);
+                    if let Update::Exited(_) = update {
+                        view.tell(Tap::Exited);
+                        cx.emit(TerminalViewEvent::Exited);
+                    }
+                });
+                if handled.is_err() {
                     break;
                 }
             }
@@ -240,6 +245,7 @@ impl TerminalView {
             scroll_remainder: 0.0,
             redraw: OutputRedraw::default(),
             geometry: Rc::default(),
+            rows: None,
             drag: Drag::None,
             reported: None,
             pointer: None,
@@ -251,20 +257,11 @@ impl TerminalView {
         }
     }
 
-    fn handle_output(&mut self, batch: Vec<PtyEvent>, cx: &mut Context<Self>) {
-        let mut events = Vec::new();
-        for item in batch {
-            match item {
-                PtyEvent::Output(bytes) => {
-                    events.extend(self.terminal.advance(&bytes));
-                    self.tell(Tap::Output(&bytes));
-                }
-                PtyEvent::Exited(_) => {
-                    self.tell(Tap::Exited);
-                    cx.emit(TerminalViewEvent::Exited);
-                    return;
-                }
-            }
+    fn handle_output(&mut self, cx: &mut Context<Self>) {
+        profiling::scope!("terminal output");
+        let Output { events, bytes } = self.terminal.take_output();
+        if !bytes.is_empty() {
+            self.tell(Tap::Output(&bytes));
         }
         for event in events {
             match event {
@@ -314,9 +311,21 @@ impl TerminalView {
                 TerminalEvent::Notification(text) => cx.emit(TerminalViewEvent::Notified(text)),
             }
         }
-        // A turn reported done while subagents or background agents work shows working until the
-        // screen's signs of it go.
-        let working = akyba_core::agents::state::working_on_screen(&self.terminal.screen_text());
+        // The screen is looked at only when no parse holds it, so the main thread never waits for
+        // one; a parse that does wakes this again when it's done.
+        if let Some(glance) = self.terminal.glance(akyba_core::agents::state::WORKING_LINES) {
+            self.read_screen(&glance.bottom, cx);
+            Self::schedule_sync_flush(glance.sync_deadline, cx);
+        }
+        // New output can move the text under the mouse.
+        self.refresh_link();
+        self.redraw_for_output(cx);
+    }
+
+    /// A turn reported done while subagents or background agents work shows working until the
+    /// screen's signs of it go.
+    fn read_screen(&mut self, bottom: &[String], cx: &mut Context<Self>) {
+        let working = akyba_core::agents::state::working_on_screen(bottom);
         if working != self.working_on_screen {
             state_log(|| {
                 let screen = self.terminal.screen_text();
@@ -327,10 +336,6 @@ impl TerminalView {
             self.working_on_screen = working;
             self.settle(false, cx);
         }
-        self.schedule_sync_flush(cx);
-        // New output can move the text under the mouse.
-        self.refresh_link();
-        self.redraw_for_output(cx);
     }
 
     /// Draws new output: at once in the terminal with the keyboard, else on the next shared tick.
@@ -358,8 +363,8 @@ impl TerminalView {
     }
 
     /// An open synchronized update must still show if its end marker never arrives.
-    fn schedule_sync_flush(&self, cx: &mut Context<Self>) {
-        let Some(deadline) = self.terminal.sync_deadline() else { return };
+    fn schedule_sync_flush(deadline: Option<Instant>, cx: &mut Context<Self>) {
+        let Some(deadline) = deadline else { return };
         let wait = deadline.saturating_duration_since(Instant::now());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
@@ -446,8 +451,9 @@ impl TerminalView {
     /// screen, a cursor, and no mouse or key reports.
     pub fn back_to_shell(&mut self, cx: &mut Context<Self>) {
         const MODES: &[u8] = b"\x1b[?1049l\x1b[?2004l\x1b[>4m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2026l\x1b[<9u\x1b[?25h\x1b[0m\r\n";
-        let _ = self.terminal.advance(MODES);
-        self.tell(Tap::Output(MODES));
+        // Parsed here, after whatever the parsing thread already has: taken in that order.
+        self.terminal.advance(MODES);
+        self.handle_output(cx);
         cx.notify();
     }
 
@@ -472,7 +478,11 @@ impl TerminalView {
 
     pub(crate) fn resize(&mut self, size: GridSize) {
         let before = self.terminal.size();
-        self.terminal.resize(size);
+        // Output parsed at the old size is heard before the new size, as the screen took it.
+        let parsed = self.terminal.resize(size);
+        if !parsed.is_empty() {
+            self.tell(Tap::Output(&parsed));
+        }
         if self.terminal.size() != before {
             self.tell(Tap::Resized { size: self.terminal.size(), pinned: self.pinned.is_some() });
         }
@@ -520,18 +530,24 @@ impl TerminalView {
     /// Starts telling `watcher` everything the pane shows, and returns the bytes that draw it now:
     /// the last [`PHONE_HISTORY`] lines of scrollback, the screen, the cursor and the modes.
     pub fn watch(&mut self, watcher: Watcher) -> (Vec<u8>, GridSize) {
-        // A synchronized update half-received is held by the parser, not on the screen, and its
-        // first half was told to no one: shown now, the copy has it and the rest follows.
-        if self.terminal.sync_deadline().is_some() {
-            self.terminal.flush_sync();
+        // Those already watching hear what was parsed before the copy is made; the new watcher gets
+        // the copy, and from then on everyone hears the same bytes.
+        let (before, screen) = self.terminal.follow(PHONE_HISTORY);
+        if !before.is_empty() {
+            self.tell(Tap::Output(&before));
         }
-        let screen = crate::replay::replay_with_history(self.terminal.term(), PHONE_HISTORY);
         self.watchers.push(watcher);
         (screen, self.terminal.size())
     }
 
     fn tell(&mut self, tap: Tap<'_>) {
+        if self.watchers.is_empty() {
+            return;
+        }
         self.watchers.retain_mut(|watcher| watcher(tap));
+        if self.watchers.is_empty() {
+            self.terminal.unfollow();
+        }
     }
 
     /// The program in the foreground, for "close this tab?" questions.
@@ -558,8 +574,8 @@ impl TerminalView {
     pub fn note(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.replace('\n', "\r\n");
         let bytes = format!("\x1b[2m{text}\x1b[0m\r\n");
-        let _ = self.terminal.advance(bytes.as_bytes());
-        self.tell(Tap::Output(bytes.as_bytes()));
+        self.terminal.advance(bytes.as_bytes());
+        self.handle_output(cx);
         cx.notify();
     }
 
@@ -834,6 +850,7 @@ impl TerminalView {
 }
 
 impl Render for TerminalView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A change of appearance redraws every terminal; programs that asked hear of it here.
         self.terminal.report_scheme();

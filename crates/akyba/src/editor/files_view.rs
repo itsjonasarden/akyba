@@ -188,7 +188,7 @@ impl FilesView {
             history: History::default(),
             problem: None,
         };
-        view.refresh_git(Vec::new(), cx);
+        view.read_git(Vec::new(), false, cx);
         // A spike shows what an undo that can't happen says (`AKYBA_FILES_UNDO_GONE=1`): a rename whose
         // file has gone since.
         if std::env::var_os("AKYBA_FILES_UNDO_GONE").is_some() {
@@ -219,6 +219,7 @@ impl FilesView {
     }
 
     /// The rows again; a linked tree asks for the folders it shows without listings.
+    #[profiling::function]
     fn reflow(&mut self, cx: &mut Context<Self>) {
         self.rows = self.tree.rows();
         let Some((machine, root)) = self.linked.clone() else { return };
@@ -274,6 +275,7 @@ impl FilesView {
     /// Re-reads the folders whose entries changed, and git's view of everything. `changed` holds
     /// only paths git doesn't ignore: the ignored ones builds write by the thousand (`target/`,
     /// `node_modules/`) change nothing the tree shows or git reports.
+    #[profiling::function]
     fn files_changed(&mut self, changed: &[PathBuf], cx: &mut Context<Self>) {
         cx.emit(FilesEvent::Changed(changed.to_vec()));
         let folders: HashSet<PathBuf> = changed
@@ -294,6 +296,14 @@ impl FilesView {
     /// Reads which files are changed; `touched` are the ones just written, so an open review of one
     /// follows though it was changed already.
     fn refresh_git(&mut self, touched: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.read_git(touched, true, cx);
+    }
+
+    /// Reads which files are changed, and says so when they moved (`tell`). The first read, as the
+    /// view opens, tells no one: the Changes list, the branch and the status bar beside it read git
+    /// as they open too, and would only read it all again.
+    #[profiling::function]
+    fn read_git(&mut self, touched: Vec<PathBuf>, tell: bool, cx: &mut Context<Self>) {
         // A linked tree hears git's word with its listings.
         if self.linked.is_some() {
             return;
@@ -304,7 +314,7 @@ impl FilesView {
             let _ = this.update(cx, |this, cx| {
                 let moved = git::changes_moved(&this.changes, &changes, &touched);
                 this.changes = changes;
-                if moved {
+                if moved && tell {
                     cx.emit(FilesEvent::GitChanged);
                 }
                 cx.notify();
@@ -669,6 +679,7 @@ impl FilesView {
         Some(crate::shell::menu::render_at("file-menu", items, *position, pick, dismiss, cx))
     }
 
+    #[profiling::function]
     fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = self.rows[index].clone();
         let selected = self.picked.contains(&row.path);
@@ -819,6 +830,7 @@ struct DraggedEntry {
 }
 
 impl Render for DraggedEntry {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         chrome::floating(div())
             .px(len(space::SPACE_3))
@@ -915,6 +927,7 @@ pub fn trash(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Render for FilesView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = self.tree.root().to_owned();
         div()

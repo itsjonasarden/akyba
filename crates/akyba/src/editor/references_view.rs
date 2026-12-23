@@ -110,6 +110,7 @@ impl ReferencesView {
 }
 
 impl Render for ReferencesView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count: usize = self.files.values().map(Vec::len).sum();
         let headline = match (count, self.files.len()) {

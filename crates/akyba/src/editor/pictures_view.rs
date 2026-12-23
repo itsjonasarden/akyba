@@ -192,6 +192,7 @@ impl PicturesView {
 }
 
 impl Render for PicturesView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let names: Vec<chrome::Choice> = self
             .servers

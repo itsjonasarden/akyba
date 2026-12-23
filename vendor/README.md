@@ -5,7 +5,8 @@
 gpui-kit 1.0.0 builds on. Their patches: drop shadows that stay outside their element; lists that
 keep their items' heights as hints when their width changes, so a diff review scrolls; an automated
 run that keeps its clipboard to itself and never comes forward; files dragged in right after typing,
-which land; letter spacing and capital-centred lines for the interface face; a window kind for
+which land; letter spacing and capital-centred lines for the interface face; cached views that stay cached
+inside one drawn again; a window kind for
 an assistant over other apps; and two stand-ins for
 standard library calls that Akyba's pinned Rust doesn't have yet. The root `Cargo.toml` points Akyba
 at these copies with `[patch.crates-io]`; the workspace excludes them, so Akyba's lints and formatter
@@ -31,6 +32,12 @@ Every change is marked "Akyba's patch":
   have no letter spacing, and centring on the font's ascent and descent left Oxanium's words off
   the middle of every button and row. Akyba tunes Oxanium from `type.tracking` in
   `design/tokens.json`; every other family is set as upstream sets it.
+- `gpui/src/view.rs`, `gpui/src/window.rs`: a cached view drawn again leaves the cached views inside
+  it cached. Upstream set `refreshing` while it drew one, so output in one terminal drew all of
+  them and the file tree again. A cached view now reuses what it recorded only when it recorded it
+  in the frame before this one (`Window::draws`, `ViewElementState::drawn_at`): inside a view
+  that was reused whole, its ranges are from an older frame and point at other output. A window
+  refresh still draws everything.
 - `gpui/src/elements/list.rs`: when a list's width changes (its first frame included), items
   keep their last height as a hint instead of none. Unmeasured items without a hint count as zero
   high, which wiped the uniform row height gpui-component's diff gives before its first frame, so
@@ -51,6 +58,10 @@ Every change is marked "Akyba's patch":
   `origin_on_desktop` and `left_button_down` tell a drag from a click once it's over. The card
   beside an assistant is a child window of its window, attached by Akyba itself through the
   window's AppKit handle.
+- `gpui/src/window.rs`, `gpui/src/taffy.rs`: profiler zones (the `profiling` crate GPUI already uses
+  for its frame marks) around the draw's phases (`request_layout`, `prepaint`, `prepaint deferred`,
+  `paint`, `paint deferred`, `scene finish`) and taffy's `compute_layout`, so `pnpm profile` can
+  split a frame. They compile to nothing unless Akyba is built with its `profiling` feature.
 - `gpui-macros/src/derive_inspector_reflection.rs`, `gpui-pre-macros/src/derive_inspector_reflection.rs`:
   `strip_prefix` in place of `str::trim_prefix`, for the same reason. Both of these go when the
   toolchain moves to a Rust that has them.

@@ -171,6 +171,7 @@ fn showing_in(window: &Window) -> Option<Showing> {
 }
 
 /// Whether the tour shows in `window`.
+#[profiling::function]
 pub fn is_showing(window: &Window) -> bool {
     showing_in(window).is_some()
 }
@@ -341,6 +342,7 @@ pub fn workspace_drawn(window: &Window) {
 
 /// The tour's layer over the whole window while it shows there; else a hint, if one is due, with
 /// nothing dimmed. The tour owns the screen: a hint never shows with it.
+#[profiling::function]
 pub fn overlay(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = window.window_handle().window_id();
     // The parts were noted as the workspace was last drawn, before this frame.
@@ -525,16 +527,19 @@ fn placed(
         Side::Right => (part.right() + gap, clamp_y(centre.y - height / 2.)),
         Side::Left => (part.left() - gap - width, clamp_y(centre.y - height / 2.)),
     };
-    // A spike says where the card went, for cropping its screenshot.
-    eprintln!(
-        "tour card at {} {} beside {} {} {} {}",
-        f32::from(left),
-        f32::from(top),
-        f32::from(part.left()),
-        f32::from(part.top()),
-        f32::from(part.right()),
-        f32::from(part.bottom())
-    );
+    // A spike says where the card went, for cropping its screenshot; a person's Akyba says nothing,
+    // since this runs on every frame the card shows.
+    if crate::spike::is_automated() {
+        eprintln!(
+            "tour card at {} {} beside {} {} {} {}",
+            f32::from(left),
+            f32::from(top),
+            f32::from(part.left()),
+            f32::from(part.top()),
+            f32::from(part.right()),
+            f32::from(part.bottom())
+        );
+    }
     // She stands toward the part: on the card's left when it's to the part's right, and over or
     // under it, on the side of the part's middle.
     let beside = match side {

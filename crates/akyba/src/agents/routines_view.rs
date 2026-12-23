@@ -1683,6 +1683,7 @@ impl RoutinesView {
 }
 
 impl Render for RoutinesView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // As tall as Settings, or what a small window has room for.
         let frame = div().flex().w_full().h(chrome::dialog_room(window, px(540.)));

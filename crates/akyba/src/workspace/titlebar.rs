@@ -85,6 +85,7 @@ impl Workspace {
         (panels.sidebar, panels.editor, right.then_some(panels.tickets))
     }
 
+    #[profiling::function]
     pub(super) fn render_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut states: Vec<AgentState> = self.terminals.values().map(|view| view.read(cx).state).collect();
         // Linked Macs' agents count too: one place says who needs you, wherever they run.
@@ -324,6 +325,7 @@ impl Workspace {
     /// The window's repos, after the panel toggles in the title bar's one toolbar: the selected
     /// one raised, ✕ on hover to take one out (its panes join the one showing). The ＋ after them
     /// (`render_add_repo`) adds one. With them, about how wide they are.
+    #[profiling::function]
     pub(super) fn render_repo_tabs(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
         let removable = self.projects.len() > 1;
         let mut tabs = RepoTabs::default();

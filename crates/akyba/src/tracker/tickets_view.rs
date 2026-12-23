@@ -461,6 +461,7 @@ impl TicketsView {
 }
 
 impl Render for TicketsView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(workspace) = self.workspace.upgrade() else { return div().into_any_element() };
         let remote = workspace.read(cx).remote_repo();

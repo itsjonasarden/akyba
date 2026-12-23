@@ -460,6 +460,7 @@ impl Kept {
 
     /// Every job: what comes as it comes, what has its times, reminders, and quiet hours last.
     #[must_use]
+    #[profiling::function]
     pub fn jobs(&self, assistant: &Assistant, reminders: &Reminders) -> Vec<Job> {
         let notify = &assistant.notify;
         let mut jobs: Vec<Job> = Vec::new();
@@ -505,6 +506,7 @@ impl Kept {
     /// The settings as they run now: without what's paused, or waits for a server that's off. Never
     /// saved: a digest there isn't has no days in it.
     #[must_use]
+    #[profiling::function]
     pub fn in_force(&self, assistant: &Assistant) -> Assistant {
         let mut now = assistant.clone();
         let rests = |id: &str| {
@@ -674,6 +676,7 @@ pub fn no_longer_asked(jobs: &[Job], text: &str) -> Vec<Job> {
 
 /// The jobs as a model is told them, a line each with its id.
 #[must_use]
+#[profiling::function]
 pub fn listed(jobs: &[Job], assistant: &Assistant, now: i64) -> String {
     list(jobs, assistant, now, false)
 }
@@ -681,6 +684,7 @@ pub fn listed(jobs: &[Job], assistant: &Assistant, now: i64) -> String {
 /// The same for the frame, without when a reminder comes next: the frame stays the same from turn to
 /// turn, so the model's cache keeps it.
 #[must_use]
+#[profiling::function]
 pub fn in_frame(jobs: &[Job], assistant: &Assistant, now: i64) -> String {
     list(jobs, assistant, now, true)
 }

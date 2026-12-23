@@ -1108,6 +1108,7 @@ impl Part {
 }
 
 impl Render for PartView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let part = self.part;
         let shown = self.floating.update(cx, |floating, cx| floating.render_part(part, window, cx));
@@ -1116,6 +1117,7 @@ impl Render for PartView {
 }
 
 impl Render for Floating {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(row) = super::shown(cx).0.iter().find(|row| row.id == self.id).cloned() else {
             return div().into_any_element();

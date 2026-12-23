@@ -302,6 +302,7 @@ impl ConversationView {
 
     /// New turns: shown, and followed when the conversation was scrolled to its end (the list
     /// follows its end by itself while it's there).
+    #[profiling::function]
     fn took(&mut self, turns: Vec<Turn>, cx: &mut Context<Self>) {
         if !self.read {
             self.show_end();
@@ -706,6 +707,7 @@ struct Reader {
 impl Reader {
     /// The conversation's turns when its file changed since the last look; none when it didn't.
     /// Blocks.
+    #[profiling::function]
     fn look(&mut self, session: Option<&SessionFile>) -> Option<Vec<Turn>> {
         let key = session.map(|session| match session {
             SessionFile::Claude(path) | SessionFile::Antigravity(path) => path.display().to_string(),
@@ -734,6 +736,7 @@ impl Reader {
 }
 
 impl Render for ConversationView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.read_pictures(cx);
         if let Some(words) = self.restore.take()
@@ -1059,6 +1062,7 @@ impl ConversationView {
 
     /// Brings the list up to date with the rows: a row whose summary changed is measured again,
     /// and rows added or taken away at the end are spliced in, so the rest keep their heights.
+    #[profiling::function]
     fn sync_rows(&mut self) {
         let mut rows: Vec<(Row, u64)> = self
             .rows()
@@ -1086,6 +1090,7 @@ impl ConversationView {
         self.rows = rows;
     }
 
+    #[profiling::function]
     fn render_turns(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.sync_rows();
         list(self.list.clone(), cx.processor(|this, at: usize, _, cx| this.render_row(at, cx)))
@@ -1096,6 +1101,7 @@ impl ConversationView {
     }
 
     /// One row of the turns, with the room under it that sets it apart from the next.
+    #[profiling::function]
     fn render_row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let last = at + 1 == self.rows.len();
         let shown = match self.rows.get(at).map(|(row, _)| row) {

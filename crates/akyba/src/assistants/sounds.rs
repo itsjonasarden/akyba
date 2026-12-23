@@ -15,6 +15,7 @@ use objc2_foundation::NSString;
 
 /// Plays assistant `id`'s own sound for `sound`, when its sounds are on (Settings, then its own), it
 /// isn't in quiet hours, and this run may make sounds at all.
+#[profiling::function]
 pub fn play(id: &str, sound: Sound, cx: &App) {
     if crate::spike::is_hidden() {
         return;

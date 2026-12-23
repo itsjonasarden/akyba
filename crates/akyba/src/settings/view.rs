@@ -16,7 +16,7 @@ use crate::agents::agent_setup::AgentJobs;
 use crate::chrome;
 use crate::git::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::settings::keymap::{self, SHORTCUTS, Shortcut};
-use crate::settings::{AgentCommands, AppearanceSetting, Settings, TEXT_SIZES};
+use crate::settings::{AgentCommands, AppearanceSetting, LineSpacing, Settings, TEXT_SIZES};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::tracker;
@@ -825,6 +825,17 @@ impl SettingsView {
                     &[("60 characters", 60), ("80 characters", 80), ("100 characters", 100), ("120 characters", 120)],
                     settings.terminal.narrowest_pane,
                     |settings, value| settings.terminal.narrowest_pane = value,
+                ),
+            ),
+            Row::new(
+                Section::Terminal,
+                "Line spacing",
+                "",
+                self.choice(
+                    "line-spacing",
+                    &[("Compact", LineSpacing::Compact), ("Comfortable", LineSpacing::Comfortable)],
+                    settings.terminal.line_spacing,
+                    |settings, value| settings.terminal.line_spacing = value,
                 ),
             ),
             Row::new(
@@ -1951,6 +1962,7 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // What a command asks for is typed in its terminal.
         self.agents.update(cx, |agents, cx| agents.answer(window, cx));

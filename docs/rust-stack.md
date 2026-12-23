@@ -89,7 +89,9 @@ settles. Its built-in OSC 7501 and input encoders make that attractive.
 How the terminal works, following the patterns in the reference apps:
 
 - One reader thread and one writer per pty; we drive alacritty's `Term` ourselves rather than
-  using its event loop.
+  using its event loop, but as it does: the reader parses what it reads into the `Term` behind
+  alacritty's fair lock, and the main thread takes that lock only to draw a frame or read the
+  screen, hearing of new output through one wakeup at a time.
 - Wakeups are batched (about 4 ms) into one repaint of the pane that changed.
 - DEC 2026 synchronized output is honoured, so Claude's frames never tear.
 - Cells with the same style are painted as one text run, backgrounds as separate rectangles, and

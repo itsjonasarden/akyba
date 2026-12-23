@@ -515,6 +515,7 @@ impl PullRequestsView {
 }
 
 impl Render for PullRequestsView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = |said: &str| {
             div()

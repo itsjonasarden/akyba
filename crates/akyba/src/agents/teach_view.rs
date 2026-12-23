@@ -102,6 +102,7 @@ impl TeachView {
 }
 
 impl Render for TeachView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list =
             chrome::dialog_list(div().id("teach-prompts").flex().flex_col().max_h(px(300.)).overflow_y_scroll());

@@ -7,8 +7,11 @@
 //! push the rest of the row off the grid. The same approach as zortax/gpui-terminal (MIT/Apache)
 //! and yicheng47/runner (MIT).
 
+use std::rc::Rc;
+
 use akyba_design::font as fonts;
 use alacritty_terminal::grid::Dimensions as _;
+use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::point_to_viewport;
@@ -63,10 +66,45 @@ pub mod stats {
     pub fn take() -> (u64, std::time::Duration) {
         (FRAMES.swap(0, Ordering::Relaxed), std::time::Duration::from_nanos(NANOS.swap(0, Ordering::Relaxed)))
     }
+
+    /// Program output read by every terminal since start, for the profiler's plot. Counted only in
+    /// the profiling build.
+    #[cfg(feature = "profiling")]
+    static OUTPUT: AtomicU64 = AtomicU64::new(0);
+
+    #[inline]
+    #[cfg_attr(not(feature = "profiling"), expect(unused_variables, reason = "counted only when profiling"))]
+    pub(crate) fn output(bytes: usize) {
+        #[cfg(feature = "profiling")]
+        OUTPUT.fetch_add(u64::try_from(bytes).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
+    /// Program output read since start.
+    #[cfg(feature = "profiling")]
+    pub fn output_bytes() -> u64 {
+        OUTPUT.load(Ordering::Relaxed)
+    }
 }
-/// Line height as a multiple of the font size: the design system's `terminal` style, 18 on 12,
-/// whatever size the text is set to.
-const LINE_HEIGHT: f32 = 1.5;
+/// Compact lines, a fifth taller than the text: the design system's `terminal` style, 14 on 12.
+pub const COMPACT_LINES: f32 = 1.2;
+
+/// Comfortable lines, half again the text size: 18 on 12.
+pub const COMFORTABLE_LINES: f32 = 1.5;
+
+/// Line height as a multiple of the font size (Settings → Terminal), as `f32` bits: compact until
+/// it's set.
+static LINE_HEIGHT_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F99_999A);
+
+/// Line height as a multiple of the font size, whatever size the text is set to.
+fn line_spacing() -> f32 {
+    f32::from_bits(LINE_HEIGHT_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Sets the line height of every terminal, as a multiple of its text size; each draws with it on
+/// its next frame.
+pub fn set_line_spacing(multiple: f32) {
+    LINE_HEIGHT_BITS.store(multiple.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
 
 pub fn hsla(color: Rgb, alpha: f32) -> Hsla {
     Rgba { r: f32::from(color.r) / 255.0, g: f32::from(color.g) / 255.0, b: f32::from(color.b) / 255.0, a: alpha }
@@ -97,10 +135,43 @@ enum CursorPaint {
 }
 
 pub struct Frame {
-    backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
-    lines: Vec<(Point<Pixels>, ShapedLine)>,
+    rows: Rc<Vec<Row>>,
+    origin: Point<Pixels>,
+    cell_width: Pixels,
     cursor: Option<CursorPaint>,
     line_height: Pixels,
+}
+
+/// One row of the screen laid out, its columns counted from the left: its backgrounds (first and
+/// past-last column, colour), its runs of plain text and its other characters.
+#[derive(Clone, Default)]
+struct Row {
+    backgrounds: Vec<(usize, usize, Hsla)>,
+    spans: Vec<(usize, ShapedLine)>,
+    singles: Vec<(usize, ShapedLine)>,
+}
+
+/// What a terminal's rows were laid out with. While it stays the same, only the rows the program
+/// changed are laid out again: an agent's spinner redraws a line or two, not the whole screen.
+/// Colours the program sets damage every row themselves.
+#[derive(Clone, PartialEq)]
+struct RowsKey {
+    font_size: Pixels,
+    cell_width: Pixels,
+    columns: usize,
+    lines: usize,
+    offset: usize,
+    selection: Option<alacritty_terminal::selection::SelectionRange>,
+    link: Option<(alacritty_terminal::index::Point, alacritty_terminal::index::Point)>,
+    appearance: akyba_design::Appearance,
+    background: Rgb,
+    foreground: Rgb,
+}
+
+/// A terminal's rows as last laid out, kept by its view for the next frame.
+pub(crate) struct Rows {
+    key: RowsKey,
+    rows: Rc<Vec<Row>>,
 }
 
 /// The look of one cell's text; a run continues while this stays the same.
@@ -113,7 +184,6 @@ struct TextStyle {
 }
 
 struct Span {
-    row: usize,
     col: usize,
     end: usize,
     text: String,
@@ -181,6 +251,7 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Frame {
+        profiling::scope!("terminal layout");
         let started = std::time::Instant::now();
         let frame = self.layout(bounds, window, cx);
         stats::record(u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX));
@@ -197,6 +268,7 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        profiling::scope!("terminal paint");
         // A terminal sized for a phone can be taller than its pane.
         window.with_content_mask(Some(ContentMask { bounds }), |window| paint_frame(frame, window, cx));
     }
@@ -215,7 +287,7 @@ impl TerminalElement {
         let font_size = px(points);
         let font_id = window.text_system().resolve_font(&font(fonts::MONO));
         let cell_width = window.text_system().em_advance(font_id, font_size).unwrap_or(px(points * 0.6));
-        let line_height = px((points * LINE_HEIGHT).round());
+        let line_height = px((points * line_spacing()).round());
 
         let cols = (f32::from(bounds.size.width) / f32::from(cell_width)).floor().max(2.0) as u16;
         let rows = (f32::from(bounds.size.height) / f32::from(line_height)).floor().max(1.0) as u16;
@@ -231,8 +303,13 @@ impl TerminalElement {
             self.view.update(cx, |view, _| view.resize(wanted));
         }
 
+        let cached = self.view.update(cx, |view, _| view.rows.take());
+
         let view = self.view.read(cx);
-        let term = view.terminal().term();
+        let mut term = view.terminal().term();
+        // What changed on screen since the last layout, in the same hold of its lock; the rows that
+        // didn't keep theirs.
+        let damage = term.take_damage();
         let content = term.renderable_content();
         let colors = content.colors;
         let offset = content.display_offset;
@@ -247,76 +324,94 @@ impl TerminalElement {
         let link = view.hovered_link();
         let selection = content.selection;
         let selection_color = hsla(palette::selection(), palette::selection_opacity());
-        let mut backgrounds: Vec<(usize, usize, usize, Hsla)> = Vec::new();
-        let mut spans: Vec<Span> = Vec::new();
-        let mut singles: Vec<(usize, usize, String, TextStyle)> = Vec::new();
-
-        for indexed in content.display_iter {
-            let Some(at) = point_to_viewport(offset, indexed.point) else { continue };
-            let (row, col) = (at.line, at.column.0);
-            let cell = indexed.cell;
-            let flags = cell.flags;
-            if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let width = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-            let (mut fg, mut bg) = (palette::resolve(cell.fg, colors), palette::resolve(cell.bg, colors));
-            if flags.contains(Flags::INVERSE) {
-                std::mem::swap(&mut fg, &mut bg);
-            } else {
-                fg = palette::on_ground(cell.fg, fg, bg);
-            }
-
-            let selected = selection.is_some_and(|range| range.contains(indexed.point));
-            if selected || bg != palette::background() {
-                let color = if selected { selection_color } else { hsla(bg, 1.0) };
-                match backgrounds.last_mut() {
-                    Some(last) if last.0 == row && last.2 == col && last.3 == color => last.2 = col + width,
-                    _ => backgrounds.push((row, col, col + width, color)),
+        let key = RowsKey {
+            font_size,
+            cell_width,
+            columns: term.columns(),
+            lines: term.screen_lines(),
+            offset,
+            selection,
+            link: link.map(|link| (link.start, link.end)),
+            appearance: akyba_design::appearance(),
+            background: palette::background(),
+            foreground: palette::foreground(),
+        };
+        let (mut rows, changed) = match cached {
+            Some(cached) if cached.key == key && damage.is_some() => (cached.rows, damage),
+            _ => (Rc::new(Vec::new()), None),
+        };
+        let rows_mut = Rc::make_mut(&mut rows);
+        let lines = key.lines;
+        let to_lay_out: Vec<usize> = if let Some(changed) = changed {
+            changed.into_iter().filter(|row| *row < lines).collect()
+        } else {
+            rows_mut.clear();
+            rows_mut.resize_with(lines, Row::default);
+            (0..lines).collect()
+        };
+        let grid = term.grid();
+        for row in to_lay_out {
+            let grid_line = Line(i32::try_from(row).unwrap_or(i32::MAX)) - offset;
+            let cells = &grid[grid_line];
+            let mut laid = Row::default();
+            let mut spans: Vec<Span> = Vec::new();
+            let mut singles: Vec<(usize, String, TextStyle)> = Vec::new();
+            for col in 0..key.columns {
+                let at = alacritty_terminal::index::Point::new(grid_line, Column(col));
+                let cell = &cells[Column(col)];
+                let flags = cell.flags;
+                if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                    continue;
                 }
-            }
+                let width = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+                let (mut fg, mut bg) = (palette::resolve(cell.fg, colors), palette::resolve(cell.bg, colors));
+                if flags.contains(Flags::INVERSE) {
+                    std::mem::swap(&mut fg, &mut bg);
+                } else {
+                    fg = palette::on_ground(cell.fg, fg, bg);
+                }
 
-            if flags.contains(Flags::HIDDEN) || cell.c == ' ' || cell.c == '\0' {
-                continue;
-            }
-            let style = TextStyle {
-                color: hsla(fg, if flags.contains(Flags::DIM) { 0.66 } else { 1.0 }),
-                bold: flags.contains(Flags::BOLD),
-                italic: flags.contains(Flags::ITALIC),
-                underline: flags.intersects(Flags::ALL_UNDERLINES)
-                    || link.is_some_and(|link| link.contains(indexed.point)),
-            };
-            let simple = cell.c.is_ascii() && width == 1 && cell.zerowidth().is_none();
-            if simple {
-                match spans.last_mut() {
-                    // Spaces between same-style text stay in the run.
-                    Some(span) if span.row == row && span.style == style && col >= span.end && col - span.end <= 3 => {
-                        span.text.extend(std::iter::repeat_n(' ', col - span.end));
-                        span.text.push(cell.c);
-                        span.end = col + 1;
+                let selected = selection.is_some_and(|range| range.contains(at));
+                if selected || bg != palette::background() {
+                    let color = if selected { selection_color } else { hsla(bg, 1.0) };
+                    match laid.backgrounds.last_mut() {
+                        Some(last) if last.1 == col && last.2 == color => last.1 = col + width,
+                        _ => laid.backgrounds.push((col, col + width, color)),
                     }
-                    _ => spans.push(Span { row, col, end: col + 1, text: cell.c.to_string(), style }),
                 }
-            } else {
-                let mut text = cell.c.to_string();
-                text.extend(cell.zerowidth().into_iter().flatten());
-                singles.push((row, col, text, style));
-            }
-        }
 
-        let backgrounds = backgrounds
-            .into_iter()
-            .map(|(row, start, end, color)| (cell_bounds(row, start, end - start), color))
-            .collect();
-        let mut lines: Vec<(Point<Pixels>, ShapedLine)> = spans
-            .into_iter()
-            .map(|span| (cell_bounds(span.row, span.col, 1).origin, shape(span.text, span.style, font_size, window)))
-            .collect();
-        lines.extend(
-            singles.into_iter().map(|(row, col, text, style)| {
-                (cell_bounds(row, col, 1).origin, shape(text, style, font_size, window))
-            }),
-        );
+                if flags.contains(Flags::HIDDEN) || cell.c == ' ' || cell.c == '\0' {
+                    continue;
+                }
+                let style = TextStyle {
+                    color: hsla(fg, if flags.contains(Flags::DIM) { 0.66 } else { 1.0 }),
+                    bold: flags.contains(Flags::BOLD),
+                    italic: flags.contains(Flags::ITALIC),
+                    underline: flags.intersects(Flags::ALL_UNDERLINES) || link.is_some_and(|link| link.contains(at)),
+                };
+                let simple = cell.c.is_ascii() && width == 1 && cell.zerowidth().is_none();
+                if simple {
+                    match spans.last_mut() {
+                        // Spaces between same-style text stay in the run.
+                        Some(span) if span.style == style && col >= span.end && col - span.end <= 3 => {
+                            span.text.extend(std::iter::repeat_n(' ', col - span.end));
+                            span.text.push(cell.c);
+                            span.end = col + 1;
+                        }
+                        _ => spans.push(Span { col, end: col + 1, text: cell.c.to_string(), style }),
+                    }
+                } else {
+                    let mut text = cell.c.to_string();
+                    text.extend(cell.zerowidth().into_iter().flatten());
+                    singles.push((col, text, style));
+                }
+            }
+            laid.spans =
+                spans.into_iter().map(|span| (span.col, shape(span.text, span.style, font_size, window))).collect();
+            laid.singles =
+                singles.into_iter().map(|(col, text, style)| (col, shape(text, style, font_size, window))).collect();
+            rows_mut[row] = laid;
+        }
 
         let cursor = (term.mode().contains(TermMode::SHOW_CURSOR) && content.cursor.shape != CursorShape::Hidden)
             .then(|| point_to_viewport(offset, content.cursor.point))
@@ -350,16 +445,35 @@ impl TerminalElement {
                 }
             });
 
-        Frame { backgrounds, lines, cursor, line_height }
+        // The screen's lock goes before anything else: the parse waits while it's held.
+        drop(term);
+        let frame = Frame { rows: Rc::clone(&rows), origin, cell_width, cursor, line_height };
+        self.view.update(cx, |view, _| view.rows = Some(Rows { key, rows }));
+        frame
     }
 }
 
+#[expect(clippy::cast_precision_loss, reason = "cell counts are small")]
 fn paint_frame(frame: &Frame, window: &mut Window, cx: &mut App) {
-    for (bounds, color) in &frame.backgrounds {
-        window.paint_quad(fill(*bounds, *color));
+    let (origin, cell_width, line_height) = (frame.origin, frame.cell_width, frame.line_height);
+    let at = |row: usize, col: usize| point(origin.x + cell_width * col as f32, origin.y + line_height * row as f32);
+    // Every background first, then the text runs, then the other characters, row by row: the order
+    // the screen was always painted in.
+    for (row, laid) in frame.rows.iter().enumerate() {
+        for (start, end, color) in &laid.backgrounds {
+            let bounds = Bounds::new(at(row, *start), size(cell_width * (end - start) as f32, line_height));
+            window.paint_quad(fill(bounds, *color));
+        }
     }
-    for (origin, line) in &frame.lines {
-        let _ = line.paint(*origin, frame.line_height, TextAlign::Left, None, window, cx);
+    for (row, laid) in frame.rows.iter().enumerate() {
+        for (col, line) in &laid.spans {
+            let _ = line.paint(at(row, *col), line_height, TextAlign::Left, None, window, cx);
+        }
+    }
+    for (row, laid) in frame.rows.iter().enumerate() {
+        for (col, line) in &laid.singles {
+            let _ = line.paint(at(row, *col), line_height, TextAlign::Left, None, window, cx);
+        }
     }
     let cursor_color = hsla(palette::cursor(), 1.0);
     match &frame.cursor {

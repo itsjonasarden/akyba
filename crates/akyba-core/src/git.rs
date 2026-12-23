@@ -48,6 +48,7 @@ impl FileState {
 
 /// Changed files by absolute path, from `git status` in `repo`. Empty when `repo` is not a git
 /// repository or git is missing.
+#[profiling::function]
 pub fn status(repo: &Path) -> HashMap<PathBuf, FileState> {
     let Ok(output) = command(repo)
         // A read must not write: without this, `git status` refreshes .git/index, which the file
@@ -74,14 +75,19 @@ pub fn changes_moved<S: std::hash::BuildHasher>(
     before != now || touched.iter().any(|path| now.contains_key(path))
 }
 
-/// The repository's top folder, which `git status` paths are relative to.
+/// The repository's top folder, which `git status` paths are relative to: the nearest folder up
+/// from `dir` with a `.git` in it (a folder, or a worktree's or submodule's file), with its links
+/// resolved, as `git rev-parse --show-toplevel` says. Found without running git: it's asked for
+/// every pane opened, on the main thread, and for every pane and repo at start.
+#[profiling::function]
 pub fn toplevel(dir: &Path) -> Option<PathBuf> {
-    let output = command(dir).args(["rev-parse", "--show-toplevel"]).output().ok()?;
-    output.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+    let dir = dir.canonicalize().ok().filter(|dir| dir.is_dir())?;
+    dir.ancestors().find(|folder| folder.join(".git").exists()).map(Path::to_path_buf)
 }
 
 /// Parses `git status --porcelain=v1 -z`: entries of `XY path`, NUL-separated; a rename or copy
 /// is followed by its old path as one more entry.
+#[profiling::function]
 pub fn parse_porcelain(raw: &[u8]) -> Vec<(PathBuf, FileState)> {
     let mut entries = raw.split(|byte| *byte == 0).filter(|entry| entry.len() > 3);
     let mut files = Vec::new();
@@ -125,6 +131,7 @@ pub struct Change {
 
 /// Reads `git status --porcelain=v1 -z` for staging: the first column is the index (staged), the
 /// second the working tree (not staged yet).
+#[profiling::function]
 pub fn parse_changes(raw: &[u8]) -> Vec<Change> {
     let mut entries = raw.split(|byte| *byte == 0).filter(|entry| entry.len() > 3);
     let mut changes = Vec::new();
@@ -145,6 +152,7 @@ pub fn parse_changes(raw: &[u8]) -> Vec<Change> {
 }
 
 /// The changed files in `repo`, for staging.
+#[profiling::function]
 pub fn changes(repo: &Path) -> Vec<Change> {
     let Some(top) = toplevel(repo) else { return Vec::new() };
     let Ok(output) = git(&top).args(["status", "--porcelain=v1", "-z", "--untracked-files=all"]).output() else {
@@ -210,6 +218,7 @@ pub enum Scope {
 }
 
 /// The unified diff for `scope` in `repo`, new files included. Empty outside a repository.
+#[profiling::function]
 pub fn patch(repo: &Path, scope: Scope) -> String {
     let base = match scope {
         Scope::Uncommitted => "HEAD".to_owned(),
@@ -229,22 +238,26 @@ pub fn patch(repo: &Path, scope: Scope) -> String {
 
 /// What one commit changed: against its first parent (so a merge shows what it brought in), or
 /// everything, for the first commit.
+#[profiling::function]
 pub fn commit_patch(repo: &Path, hash: &str) -> String {
     run(repo, &["show", "--no-color", "--no-ext-diff", "-M", "--first-parent", "--format=", hash]).unwrap_or_default()
 }
 
 /// The commit checked out, in full, or `None` outside a repository.
+#[profiling::function]
 pub fn head(repo: &Path) -> Option<String> {
     run(repo, &["rev-parse", "HEAD"]).map(|sha| sha.trim().to_owned())
 }
 
 /// The checked-out branch, or `None` when detached or outside a repository.
+#[profiling::function]
 pub fn branch(repo: &Path) -> Option<String> {
     run(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map(|name| name.trim().to_owned())
 }
 
 /// How many commits the current branch has that its upstream doesn't, and the other way round:
 /// what a push would send and a pull would bring. `None` without an upstream.
+#[profiling::function]
 pub fn ahead_behind(repo: &Path) -> Option<(usize, usize)> {
     let counts = run(repo, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])?;
     parse_counts(&counts)
@@ -256,6 +269,7 @@ fn parse_counts(counts: &str) -> Option<(usize, usize)> {
 }
 
 /// Where the current branch left the default branch (`origin/HEAD`, else `main` or `master`).
+#[profiling::function]
 pub fn merge_base(repo: &Path) -> Option<String> {
     let default_branch = crate::git::worktrees::default_branch(repo)?;
     run(repo, &["merge-base", "HEAD", &default_branch]).map(|sha| sha.trim().to_owned())
@@ -263,6 +277,7 @@ pub fn merge_base(repo: &Path) -> Option<String> {
 
 /// How many commits the current branch has that the default branch hasn't: 0 on the default
 /// branch itself, or when there's no default branch to compare with.
+#[profiling::function]
 pub fn commits_past_base(repo: &Path) -> usize {
     merge_base(repo)
         .and_then(|base| run(repo, &["rev-list", "--count", &format!("{base}..HEAD")]))
@@ -272,10 +287,32 @@ pub fn commits_past_base(repo: &Path) -> usize {
 
 /// The main checkout of the repository `dir` is in: itself for a normal checkout, the original
 /// for a linked worktree (`git worktree add`), so a ticket's worktree belongs to its repository.
+#[profiling::function]
 pub fn main_worktree(dir: &Path) -> Option<PathBuf> {
-    let common = run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-    let common = PathBuf::from(common.trim());
+    let common = common_dir(dir).or_else(|| {
+        let common = run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        Some(PathBuf::from(common.trim()))
+    })?;
     common.parent().map(Path::to_path_buf)
+}
+
+/// The repository's own folder, shared by its worktrees, read from `.git` the way git does: the
+/// folder itself, or the one a worktree's `.git` file points to and that folder's `commondir`.
+/// Without running git, which panes and actions ask on the main thread; `None` when it reads
+/// differently, and git is asked.
+fn common_dir(dir: &Path) -> Option<PathBuf> {
+    let top = toplevel(dir)?;
+    let dot_git = top.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let own = top.join(text.strip_prefix("gitdir:")?.trim());
+    let common = match std::fs::read_to_string(own.join("commondir")) {
+        Ok(common) => own.join(common.trim()),
+        Err(_) => own,
+    };
+    common.canonicalize().ok()
 }
 
 /// A branch name for a piece of work, a ticket (`ABC-236`) or words (`Fix login`): `abc-236`,
@@ -383,6 +420,7 @@ pub fn origin_url(repo: &Path) -> Option<String> {
     run(repo, &["remote", "get-url", "origin"]).map(|url| url.trim().to_owned()).filter(|url| !url.is_empty())
 }
 
+#[profiling::function]
 fn run(repo: &Path, args: &[&str]) -> Option<String> {
     let output = git(repo).args(args).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
@@ -475,6 +513,28 @@ mod tests {
     }
 
     #[test]
+    fn the_top_folder_is_the_one_git_names() {
+        let dir = repo();
+        let nested = dir.path().join("apps/api");
+        std::fs::create_dir_all(&nested).expect("folders");
+        let git_says = |at: &Path| {
+            let output = command(at).args(["rev-parse", "--show-toplevel"]).output().expect("git runs");
+            output.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+        };
+        assert_eq!(toplevel(&nested), git_says(&nested));
+        assert_eq!(toplevel(dir.path()), git_says(dir.path()));
+        // A worktree's top folder has a `.git` file.
+        let worktree = dir.path().join("wt");
+        let added = command(dir.path()).args(["worktree", "add", "--quiet", "-b", "wt-branch"]).arg(&worktree).status();
+        assert!(added.expect("git runs").success());
+        assert_eq!(toplevel(&worktree.join(".")), git_says(&worktree));
+        // Outside any repository, and a folder that's gone.
+        let outside = tempfile::tempdir().expect("a temp dir");
+        assert_eq!(toplevel(outside.path()), git_says(outside.path()));
+        assert_eq!(toplevel(&dir.path().join("gone")), None);
+    }
+
+    #[test]
     fn uncommitted_covers_edits_and_new_files() {
         let dir = repo();
         let patch = patch(dir.path(), Scope::Uncommitted);
@@ -527,7 +587,14 @@ mod tests {
         let main = toplevel(dir.path()).expect("a repository");
         let (worktree, _) = work_worktree(dir.path(), "ABC-241").expect("created");
         assert_eq!(main_worktree(&worktree), Some(main.clone()));
-        assert_eq!(main_worktree(&main), Some(main));
+        assert_eq!(main_worktree(&worktree.join(".")), Some(main.clone()));
+        assert_eq!(main_worktree(&main), Some(main.clone()));
+        // The same as git says, for both.
+        for at in [&worktree, &main] {
+            let common = run(at, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).expect("git runs");
+            let common = PathBuf::from(common.trim()).canonicalize().expect("a folder");
+            assert_eq!(main_worktree(at), common.parent().map(Path::to_path_buf));
+        }
         let _ = std::fs::remove_dir_all(&worktree);
     }
 

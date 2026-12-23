@@ -135,6 +135,7 @@ impl Workspace {
 
     /// Makes a conversation view for each of the showing linked Mac's panes whose agent runs, in
     /// conversation mode, and lets go of the rest (which stops following them).
+    #[profiling::function]
     pub(super) fn sync_remote_conversations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let showing: Vec<(u64, String)> = match &self.remote {
             Some((key, repo)) if self.settings.pane_view == PaneView::Conversation => crate::machines::get(*key, cx)
@@ -672,6 +673,7 @@ impl Workspace {
     }
 
     /// The linked Mac's pane on screen whose terminal has the keyboard.
+    #[profiling::function]
     pub(super) fn remote_with_keyboard(&self, window: &Window, cx: &gpui_kit::App) -> Option<String> {
         let (key, _) = self.remote.as_ref()?;
         let machine = crate::machines::get(*key, cx)?;

@@ -54,6 +54,8 @@ pub struct StatusBar {
     workspace: WeakEntity<Workspace>,
     root: PathBuf,
     branch: Option<Branch>,
+    /// A read of the branch is under way, and whether it was asked for again meanwhile.
+    reading_branch: (bool, bool),
     /// The file in front, watched so the cursor's place stays current.
     watched: Option<EntityId>,
     editor_changes: Subscription,
@@ -64,8 +66,10 @@ pub struct StatusBar {
     machine_open: Option<u64>,
     /// Whether this Mac's card is open over the bar.
     this_mac_open: bool,
-    /// Redraws the bar as this Mac's stats come in.
+    /// Redraws the bar as this Mac's stats come in, when what its chip says changed.
     _this_mac: Subscription,
+    /// What this Mac's chip said when last drawn: a new look that says the same redraws nothing.
+    this_mac_chip: Option<ThisMacChip>,
     /// This bar, for the Help menu's buttons to reach.
     this: WeakEntity<Self>,
     /// Whether the Help menu is open.
@@ -73,6 +77,9 @@ pub struct StatusBar {
     /// Whether the near-limit card's other accounts are listed.
     nearing_choosing: bool,
 }
+
+/// What this Mac's chip says: its CPU in words, and its heat.
+type ThisMacChip = (Option<String>, Option<akyba_core::phone::stats::Thermal>);
 
 impl StatusBar {
     pub fn new(
@@ -90,6 +97,7 @@ impl StatusBar {
             workspace,
             root: root.to_owned(),
             branch: None,
+            reading_branch: (false, false),
             watched: None,
             editor_changes: observed,
             file_watch: None,
@@ -101,7 +109,16 @@ impl StatusBar {
             // (`AKYBA_MACHINE_CARD=this`).
             machine_open: std::env::var("AKYBA_MACHINE_CARD").ok().filter(|card| card != "this").map(|_| 1),
             this_mac_open: std::env::var("AKYBA_MACHINE_CARD").is_ok_and(|card| card == "this"),
-            _this_mac: cx.observe_global::<crate::machines::this_mac::ThisMac>(|_, cx| cx.notify()),
+            // The stats come every two seconds; the chip shows only the CPU and the heat, and the
+            // card, while it's open, shows them all.
+            _this_mac: cx.observe_global::<crate::machines::this_mac::ThisMac>(|this: &mut Self, cx| {
+                let chip = Self::this_mac_chip(cx);
+                if this.this_mac_open || chip != this.this_mac_chip {
+                    this.this_mac_chip = chip;
+                    cx.notify();
+                }
+            }),
+            this_mac_chip: None,
             this: cx.weak_entity(),
             // A spike opens it (`AKYBA_HELP=1`).
             help_open: std::env::var_os("AKYBA_HELP").is_some(),
@@ -144,20 +161,34 @@ impl StatusBar {
         }
     }
 
-    /// Reads the branch again, off the main thread: after a checkout, a commit, a pull.
+    /// Reads the branch again, off the main thread: after a checkout, a commit, a pull. Asked again
+    /// while a read is under way (at start every repo's tree and the groups ask at once), it reads
+    /// once more when that one ends, rather than running git for each ask side by side.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.reading_branch.0 {
+            self.reading_branch.1 = true;
+            return;
+        }
+        self.reading_branch = (true, false);
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
+            let folder = root.clone();
             let branch = cx
                 .background_spawn(async move {
-                    let name = git::branch(&root)?;
-                    Some(Branch { name, ahead_behind: git::ahead_behind(&root) })
+                    let name = git::branch(&folder)?;
+                    Some(Branch { name, ahead_behind: git::ahead_behind(&folder) })
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.branch != branch {
+                let again = this.reading_branch.1;
+                this.reading_branch = (false, false);
+                // Another folder's branch, when the bar moved on meanwhile: the next read is its own.
+                if this.root == root && this.branch != branch {
                     this.branch = branch;
                     cx.notify();
+                }
+                if again {
+                    this.refresh(cx);
                 }
             });
         })
@@ -320,6 +351,11 @@ impl StatusBar {
 
     /// This Mac's chip: quiet, its CPU alone, and Hot in orange once it slows itself down; its card
     /// as the pointer comes. Nothing until the first look.
+    fn this_mac_chip(cx: &App) -> Option<ThisMacChip> {
+        let stats = cx.try_global::<crate::machines::this_mac::ThisMac>()?.stats.as_ref()?;
+        Some((crate::machines::card::chip_words(stats), stats.thermal))
+    }
+
     fn render_this_mac(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mac = cx.try_global::<crate::machines::this_mac::ThisMac>()?;
         let stats = mac.stats.as_ref()?;
@@ -618,6 +654,7 @@ impl StatusBar {
 }
 
 impl Render for StatusBar {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // While a linked Mac's repository shows, its editor; what this Mac's has (problems, services,
         // its branch) is hidden with it.

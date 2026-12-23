@@ -53,10 +53,37 @@ pub struct Place {
     pub helpers: Vec<PathBuf>,
 }
 
+/// The worktrees of each repository, listed once for all the panes looked at together: `git
+/// worktree list` says the same from every worktree of a repository.
+#[derive(Default)]
+pub struct Worktrees(HashMap<PathBuf, Vec<PathBuf>>);
+
+impl Worktrees {
+    /// The worktrees still there of the repository `own` is in (`repo`, when it's known).
+    fn of(&mut self, own: &Path, repo: Option<&Path>) -> Vec<PathBuf> {
+        self.0
+            .entry(repo.unwrap_or(own).to_owned())
+            .or_insert_with(|| {
+                git::worktrees::list(own)
+                    .into_iter()
+                    .filter(|worktree| !worktree.missing && worktree.path.is_dir())
+                    .map(|worktree| worktree.path)
+                    .collect()
+            })
+            .clone()
+    }
+}
+
 /// Where work in a pane in `folder` happens: the checkout its agent's `trail` leads to, else the
 /// folder's own. Runs git: off the main thread.
 #[must_use]
 pub fn place(folder: &Path, trail: Option<&mut Trail>) -> Place {
+    place_among(folder, trail, &mut Worktrees::default())
+}
+
+/// [`place`], with the worktrees listed so far by other panes' looks.
+#[must_use]
+pub fn place_among(folder: &Path, trail: Option<&mut Trail>, worktrees: &mut Worktrees) -> Place {
     let Some(own) = git::toplevel(folder) else {
         return Place { checkout: folder.to_owned(), repo: None, helpers: Vec::new() };
     };
@@ -64,11 +91,7 @@ pub fn place(folder: &Path, trail: Option<&mut Trail>) -> Place {
     let Some(trail) = trail.filter(|trail| !trail.is_empty()) else {
         return Place { checkout: own, repo, helpers: Vec::new() };
     };
-    let worktrees: Vec<PathBuf> = git::worktrees::list(&own)
-        .into_iter()
-        .filter(|worktree| !worktree.missing && worktree.path.is_dir())
-        .map(|worktree| worktree.path)
-        .collect();
+    let worktrees = worktrees.of(&own, repo.as_deref());
     let checkout = trail.checkout(&own, &worktrees);
     let mut helpers: Vec<PathBuf> =
         trail.helpers.values_mut().map(|helper| helper.checkout(&own, &worktrees)).collect();
@@ -1024,6 +1047,11 @@ mod tests {
         assert!(!trail.read(&session), "nothing new");
         let found = place(&main.join("docs"), Some(&mut trail));
         assert_eq!((found.checkout, found.repo), (tree.clone(), Some(main.clone())));
+        // Panes looked at together list the repository's worktrees once, from any of them.
+        let mut listed = Worktrees::default();
+        assert_eq!(place_among(&main.join("docs"), Some(&mut trail), &mut listed).checkout, tree);
+        assert_eq!(place_among(&tree, Some(&mut trail), &mut listed).checkout, tree);
+        assert_eq!(listed.0.len(), 1, "one list for the repository and its worktree");
 
         // A subagent in a worktree of its own: named beside the agent's, for Clean up to leave alone.
         let helpers = home.join("session/subagents");

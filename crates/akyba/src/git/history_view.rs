@@ -235,6 +235,7 @@ fn draw_line(window: &mut Window, x1: Pixels, y1: Pixels, x2: Pixels, y2: Pixels
 }
 
 impl Render for HistoryView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.loaded && self.commits.is_empty() {
             return div()

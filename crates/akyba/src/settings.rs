@@ -241,6 +241,8 @@ pub struct TerminalSettings {
     /// How many characters wide a pane stays at least, while the grid scrolls. Zero, as an
     /// earlier Akyba wrote "Fit", squeezes them all in.
     pub narrowest_pane: u16,
+    /// How far apart a terminal's lines are.
+    pub line_spacing: LineSpacing,
 }
 
 impl Default for TerminalSettings {
@@ -251,6 +253,26 @@ impl Default for TerminalSettings {
             open_links_with_click: true,
             scroll_grid: true,
             narrowest_pane: NARROWEST_PANE,
+            line_spacing: LineSpacing::Compact,
+        }
+    }
+}
+
+/// How far apart a terminal's lines are: compact, 14 on 12, or comfortable, 18 on 12.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineSpacing {
+    #[default]
+    Compact,
+    Comfortable,
+}
+
+impl LineSpacing {
+    /// The line height as a multiple of the text size.
+    pub fn multiple(self) -> f32 {
+        match self {
+            Self::Compact => akyba_terminal::element::COMPACT_LINES,
+            Self::Comfortable => akyba_terminal::element::COMFORTABLE_LINES,
         }
     }
 }
@@ -477,12 +499,45 @@ fn file() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("settings.json"))
 }
 
+/// The settings last read, and the size and time of the file they were read from.
+type Loaded = (PathBuf, u64, std::time::SystemTime, Settings);
+static LOADED: std::sync::Mutex<Option<Loaded>> = std::sync::Mutex::new(None);
+
+/// The saved settings. Read again only when the file changed (by its size and time) since the last
+/// read: some views ask on every frame they draw, and start asks a dozen times.
+#[profiling::function]
 pub fn load() -> Settings {
-    file()
-        .and_then(|path| std::fs::read_to_string(path).ok())
+    file().map_or_else(Settings::default, load_from)
+}
+
+fn load_from(path: PathBuf) -> Settings {
+    if let Some(settings) = unwritten(&path) {
+        return settings;
+    }
+    let (len, modified) = stamp(&path);
+    let mut loaded = LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, was_len, was_modified, settings)) = loaded.as_ref()
+        && *at == path
+        && *was_len == len
+        && *was_modified == modified
+    {
+        return settings.clone();
+    }
+    let settings = std::fs::read_to_string(&path)
+        .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .map(upgrade)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    *loaded = Some((path, len, modified, settings.clone()));
+    settings
+}
+
+/// The settings file's size and time, which change when it's written; a missing file has its own.
+fn stamp(path: &Path) -> (u64, std::time::SystemTime) {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| Some((meta.len(), meta.modified().ok()?)))
+        .unwrap_or((u64::MAX, std::time::SystemTime::UNIX_EPOCH))
 }
 
 /// Settings written by an older Akyba, in today's terms.
@@ -556,14 +611,104 @@ pub fn remember_project(project: &Path) {
     save(&settings);
 }
 
+#[profiling::function]
+/// Saves the settings. The file is written on a thread of its own, the newest save winning, so a
+/// switch flipped doesn't wait for the disk; until it lands, `load` answers with what was saved.
+/// Quitting and closing a window wait for it (`flush`).
 pub fn save(settings: &Settings) {
-    let Some(path) = file() else { return };
+    if let Some(path) = file() {
+        save_to(path, settings);
+    }
+}
+
+fn save_to(path: PathBuf, settings: &Settings) {
+    let Ok(text) = serde_json::to_string_pretty(settings) else { return };
+    let Some(writer) = writer() else {
+        write_settings(&path, &text);
+        return;
+    };
+    let mut state = writer.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.latest = Some((path.clone(), settings.clone()));
+    state.pending = Some((path, text));
+    writer.changed.notify_all();
+}
+
+/// The settings saved and not yet on the disk, which `load` answers with instead of the file.
+fn unwritten(path: &Path) -> Option<Settings> {
+    let writer = WRITER.get().copied().flatten()?;
+    let state = writer.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (at, settings) = state.latest.as_ref()?;
+    (at == path).then(|| settings.clone())
+}
+
+/// Writes the file, and has the next `load` read it.
+fn write_settings(path: &Path, text: &str) {
     if let Some(dir) = path.parent()
         && std::fs::create_dir_all(dir).is_ok()
-        && let Ok(text) = serde_json::to_string_pretty(settings)
     {
         let _ = std::fs::write(path, text);
     }
+    // A save within the file time's precision, of the same length, would otherwise look unchanged.
+    *LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// Waits until every save has reached the disk: before quitting, and as a window closes.
+pub fn flush() {
+    let Some(writer) = WRITER.get().copied().flatten() else { return };
+    let mut state = writer.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    while state.latest.is_some() {
+        state = writer.changed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+}
+
+/// The settings file's writer: the newest text not taken yet, and the newest settings saved, kept
+/// until the disk has them.
+#[derive(Default)]
+struct WriterState {
+    pending: Option<(PathBuf, String)>,
+    latest: Option<(PathBuf, Settings)>,
+}
+
+struct Writer {
+    state: std::sync::Mutex<WriterState>,
+    changed: std::sync::Condvar,
+}
+
+static WRITER: std::sync::OnceLock<Option<&'static Writer>> = std::sync::OnceLock::new();
+
+/// The writer's thread, started on the first save; none when it couldn't start, and saves are written
+/// where they're made.
+fn writer() -> Option<&'static Writer> {
+    *WRITER.get_or_init(|| {
+        let writer: &'static Writer =
+            Box::leak(Box::new(Writer { state: std::sync::Mutex::default(), changed: std::sync::Condvar::new() }));
+        let spawned = std::thread::Builder::new().name("settings-writer".into()).spawn(move || {
+            loop {
+                let (path, text) = {
+                    let mut state = writer.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    loop {
+                        if let Some(next) = state.pending.take() {
+                            break next;
+                        }
+                        state = writer.changed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+                    }
+                };
+                write_settings(&path, &text);
+                let mut state = writer.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if state.pending.is_none() {
+                    state.latest = None;
+                    writer.changed.notify_all();
+                }
+            }
+        });
+        match spawned {
+            Ok(_) => Some(writer),
+            Err(error) => {
+                eprintln!("Settings: couldn't start their writer: {error}");
+                None
+            }
+        }
+    })
 }
 
 /// The folder to open straight away: `AKYBA_PROJECT`, else the folder Akyba was started in from
@@ -580,6 +725,25 @@ pub fn startup_project() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use akyba_design::Appearance;
+
+    #[test]
+    fn a_save_reads_back_at_once_and_is_on_the_disk_after_a_flush() {
+        let dir = std::env::temp_dir().join(format!("akyba-settings-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let mut settings = Settings::default();
+        // Many saves in a row, each the same length: the file's time and size can't tell them apart.
+        for round in 0..200 {
+            settings.format_on_save = round % 2 == 0;
+            save_to(path.clone(), &settings);
+            assert_eq!(load_from(path.clone()).format_on_save, settings.format_on_save, "save {round} reads back");
+        }
+        // As quitting does, right after the last save.
+        flush();
+        let on_disk: Settings = serde_json::from_str(&std::fs::read_to_string(&path).expect("written")).expect("reads");
+        assert_eq!(on_disk.format_on_save, settings.format_on_save, "the last save landed");
+        assert_eq!(load_from(path.clone()).format_on_save, settings.format_on_save);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_private_file_is_replaced_whole_and_only_yours() {

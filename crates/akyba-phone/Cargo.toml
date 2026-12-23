@@ -12,6 +12,7 @@ async-channel.workspace = true
 httparse = "1.10.1"
 if-addrs = "0.16.0"
 tungstenite = "0.30.0"
+profiling.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

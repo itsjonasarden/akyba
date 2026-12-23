@@ -111,9 +111,10 @@ impl Looked {
 /// agent") isn't one: Claude Code 2.1.346 shows it on a session idle at its prompt with nothing
 /// running, so it would keep every pane working.
 pub fn working_on_screen(screen: &[String]) -> bool {
+    // Looked at on every batch of output: the signs are ASCII, so lines are compared without a
+    // lowercased copy of each.
     crate::agents::choices::bottom(screen, WORKING_LINES).iter().any(|line| {
-        let lower = line.to_lowercase();
-        lower.contains("esc to interrupt") || counts_background_tasks(&lower) || is_spinner_line(line)
+        contains_ignoring_case(line, "esc to interrupt") || counts_background_tasks(line) || is_spinner_line(line)
     })
 }
 
@@ -130,13 +131,28 @@ fn is_spinner_line(line: &str) -> bool {
 
 /// How far up from the bottom the working signs are looked for: the spinner sits over the prompt's
 /// box, a tip line, the model line and the footer, which can take nine lines.
-const WORKING_LINES: usize = 12;
+pub const WORKING_LINES: usize = 12;
 
 /// Whether a footer line counts background tasks still running: "1 background task".
 fn counts_background_tasks(line: &str) -> bool {
-    line.split_whitespace().collect::<Vec<_>>().windows(3).any(|words| {
-        words[0].chars().all(|c| c.is_ascii_digit()) && words[1] == "background" && words[2].starts_with("task")
-    })
+    let mut words = line.split_whitespace();
+    let (mut first, mut second) = (words.next(), words.next());
+    for third in words {
+        if let (Some(count), Some(kind)) = (first, second)
+            && count.chars().all(|c| c.is_ascii_digit())
+            && kind.eq_ignore_ascii_case("background")
+            && third.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("task"))
+        {
+            return true;
+        }
+        (first, second) = (second, Some(third));
+    }
+    false
+}
+
+/// Whether `line` has `words` (ASCII) in it, in any case.
+fn contains_ignoring_case(line: &str, words: &str) -> bool {
+    line.as_bytes().windows(words.len()).any(|window| window.eq_ignore_ascii_case(words.as_bytes()))
 }
 
 /// What Codex's terminal title (its default one) says it's doing: `⠋ thread | project` with a

@@ -319,6 +319,10 @@ struct ViewElementState {
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
     accessed_entities: FxHashSet<EntityId>,
+    /// Akyba's patch: the frame the ranges above were recorded in. A view inside one that was reused
+    /// whole keeps ranges from the frame it was last drawn in itself, which no longer point at its
+    /// output, so it reuses them only when they're from the frame before this one.
+    drawn_at: u64,
 }
 
 struct ViewElementCacheKey {
@@ -548,6 +552,7 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
+                    && element_state.drawn_at.wrapping_add(1) == window.draws
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
@@ -555,11 +560,16 @@ fn prepaint_view(
                         .extend_accessed(element_state.accessed_entities.iter().copied());
                     let prepaint_end = window.prepaint_index();
                     element_state.prepaint_range = prepaint_start..prepaint_end;
+                    element_state.drawn_at = window.draws;
 
                     return (None, element_state);
                 }
 
-                let refreshing = mem::replace(&mut window.refreshing, true);
+                // Akyba's patch: a view drawn again leaves the cached views inside it cached, so
+                // output in one terminal redraws that terminal and not every other one in the
+                // workspace around it. Upstream set `refreshing` here, which drew the whole
+                // subtree again; a window refresh still does.
+                let refreshing = window.refreshing;
                 let prepaint_start = window.prepaint_index();
                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
                     let mut element = render(window, cx);
@@ -577,6 +587,7 @@ fn prepaint_view(
                         accessed_entities,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
+                        drawn_at: window.draws,
                         cache_key: ViewElementCacheKey {
                             bounds,
                             content_mask,

@@ -9,6 +9,7 @@ mod gallery_view;
 mod git;
 mod machines;
 mod phone;
+mod profiler;
 mod settings;
 mod shell;
 mod spike;
@@ -260,6 +261,8 @@ pub fn menus() -> Vec<Menu> {
 }
 
 fn main() {
+    // Tracy's client, in the profiling build, before any zone opens.
+    profiler::start();
     // Read from the bundle before anything uses a folder or a port that depends on it.
     let _ = Channel::current();
     // Claude Code runs Akyba for its status line: print it and go, without a window.

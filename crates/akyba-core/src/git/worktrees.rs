@@ -20,6 +20,7 @@ pub struct Worktree {
 }
 
 /// Reads `git worktree list --porcelain`: blocks of lines, one per worktree, the main one first.
+#[profiling::function]
 pub fn parse_list(porcelain: &str) -> Vec<Worktree> {
     porcelain
         .split("\n\n")
@@ -42,6 +43,7 @@ pub fn parse_list(porcelain: &str) -> Vec<Worktree> {
 }
 
 /// The worktrees of the repository `repo` is in, the main checkout first.
+#[profiling::function]
 pub fn list(repo: &Path) -> Vec<Worktree> {
     run(repo, &["worktree", "list", "--porcelain"]).map(|out| parse_list(&out)).unwrap_or_default()
 }
@@ -84,6 +86,7 @@ pub fn finished(merged: Merged, pull_request: Option<crate::git::pull_request::P
 
 /// Whether `branch` is merged into `base`. A squash merge leaves the branch's commits out of `base`,
 /// so the content counts too: if merging the branch would change nothing, its work is in.
+#[profiling::function]
 pub fn merged(repo: &Path, branch: &str, base: &str) -> Merged {
     let ancestor = crate::git::command(repo)
         .args(["merge-base", "--is-ancestor", branch, base])
@@ -103,11 +106,13 @@ pub fn merged(repo: &Path, branch: &str, base: &str) -> Merged {
 
 /// Files changed or added and not committed, in a worktree. Ignored files (`node_modules`, shared env
 /// links) don't count.
+#[profiling::function]
 pub fn uncommitted(worktree: &Path) -> usize {
     run(worktree, &["--no-optional-locks", "status", "--porcelain"]).map_or(0, |out| out.lines().count())
 }
 
 /// When the worktree's last commit was made, in seconds since 1970.
+#[profiling::function]
 pub fn last_commit(worktree: &Path) -> Option<i64> {
     run(worktree, &["log", "-1", "--format=%ct"]).and_then(|out| out.trim().parse().ok())
 }
@@ -115,6 +120,7 @@ pub fn last_commit(worktree: &Path) -> Option<i64> {
 /// The programs whose working folder is somewhere in each of `folders` (a dev server, an agent, a
 /// shell), by name: what would break if the folder went. Runs `lsof` over every process: off the main
 /// thread.
+#[profiling::function]
 pub fn programs_in(folders: &[PathBuf]) -> HashMap<PathBuf, Vec<String>> {
     let Ok(output) = Command::new("lsof").args(["-nP", "-d", "cwd", "-Fcn"]).output() else {
         return HashMap::new();

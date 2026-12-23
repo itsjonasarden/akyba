@@ -286,6 +286,7 @@ impl Workspace {
     }
 
     /// Starts a shell, in the focused terminal's folder or the project's, and places its tab.
+    #[profiling::function]
     pub fn open_terminal(
         &mut self,
         placement: Placement,
@@ -380,6 +381,7 @@ impl Workspace {
 
     /// Opens the grid as it was: each tab in its folder, with its name, and a Claude session's
     /// agent's session resumed where one was running. False when nothing was saved.
+    #[profiling::function]
     pub fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(saved) = session::load(&self.project) else { return false };
         for project in &saved.projects {
@@ -511,6 +513,7 @@ impl Workspace {
 
     /// Whether the keyboard is in `tab`'s terminal, in the window in front: the pane in front of a
     /// repo out of sight, or one left while you read a file, isn't looked at.
+    #[profiling::function]
     pub(super) fn is_looking_at(&self, tab: TabId, window: &Window, cx: &gpui_kit::App) -> bool {
         (window.is_window_active() || crate::spike::in_front())
             && self.layout.focused_tab() == Some(tab)
@@ -725,6 +728,7 @@ impl Workspace {
 
     /// Tells the Dock and the menu bar how many agents wait for you. Called when states change,
     /// not only on redraw: macOS doesn't redraw a hidden window, which is when these matter.
+    #[profiling::function]
     pub(super) fn report_attention(&mut self, window: &Window, cx: &gpui_kit::App) {
         // The Dock's number, unless Settings → General turned it off.
         let badge = if self.settings.dock_badge { self.unseen.len() } else { 0 };
@@ -969,6 +973,7 @@ impl Workspace {
         self.after_layout_change(window, cx);
     }
 
+    #[profiling::function]
     pub(super) fn render_tab(&self, cell: &Cell, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let tab = cell.tabs[index];
         let cell_id = cell.id;
@@ -1081,7 +1086,13 @@ impl Workspace {
     /// The right of a pane's title: its ticket and pull request, then the pane's menu, which also
     /// opens new terminals and splits. In a narrow pane the chips are cut off, never the buttons:
     /// the menu is where the pane's other features are found.
-    pub(super) fn render_pane_actions(&self, cell: &Cell, cx: &mut Context<Self>) -> impl IntoElement {
+    #[profiling::function]
+    pub(super) fn render_pane_actions(
+        &self,
+        cell: &Cell,
+        tour_pane: Option<CellId>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let cell_id: CellId = cell.id;
 
         // The work's chips (its ticket, pull request, checks) show while an agent runs in the pane.
@@ -1123,7 +1134,7 @@ impl Workspace {
                     // The tour's simulator stop points at the ⋯ of the pane it shows: an agent's, or
                     // the first pane's when none has one yet.
                     .when(
-                        self.tour_pane(cx).or_else(|| self.layout.rows.first()?.cells.first().map(|cell| cell.id))
+                        tour_pane.or_else(|| self.layout.rows.first()?.cells.first().map(|cell| cell.id))
                             == Some(cell_id),
                         |button| button.child(crate::shell::tour::target("pane-menu")),
                     ),

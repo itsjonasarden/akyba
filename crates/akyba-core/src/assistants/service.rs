@@ -524,7 +524,10 @@ impl Service {
     /// Runs `change` with the assistant's file lock held.
     fn with_files<T>(&self, id: &str, change: impl FnOnce(&Home) -> T) -> T {
         let file = lock(&self.files, id);
-        let _held = file.lock().expect("a file lock isn't poisoned");
+        let _held = {
+            profiling::scope!("lock wait: assistant files");
+            file.lock().expect("a file lock isn't poisoned")
+        };
         change(&self.home(id))
     }
 
@@ -1258,10 +1261,14 @@ impl Service {
 
     /// Runs one turn of `kind` for `assistant`, and keeps its session, its log line and its run's
     /// gateway context. Triage has no session and no tools.
+    #[profiling::function]
     fn turn(&self, assistant: &Assistant, kind: RunKind, prompt: &str, said: Option<&Said>, now: i64) -> RunResult {
         let home = self.home(&assistant.id);
         let session_lock = lock(&self.sessions, &assistant.id);
-        let _session = kind.is_turn().then(|| session_lock.lock().expect("a session lock isn't poisoned"));
+        let _session = kind.is_turn().then(|| {
+            profiling::scope!("lock wait: assistant session");
+            session_lock.lock().expect("a session lock isn't poisoned")
+        });
         self.works(assistant, kind, true);
         if let Err(why) = self.may_run(assistant, kind, now) {
             self.works(assistant, kind, false);

@@ -464,6 +464,7 @@ impl Workspace {
     /// with its agents' states and how many panes it has. Picking one shows its panes alone; under
     /// the pointer, a group's ⋯ renames or deletes it (its panes go to Ungrouped), and a group
     /// is dragged to another place in the list.
+    #[profiling::function]
     pub(super) fn render_groups(&self, most: Option<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = Vec::new();
         let groups: Vec<(PathBuf, Vec<AgentState>)> = self

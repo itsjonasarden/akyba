@@ -379,6 +379,7 @@ impl CloneView {
 }
 
 impl Render for CloneView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match github_repos::shows(self.gh(cx), &self.listing, "") {
             Shows::Waiting => return div().into_any_element(),

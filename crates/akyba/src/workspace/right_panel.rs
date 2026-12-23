@@ -159,6 +159,7 @@ impl Workspace {
 
     /// Follows focus: the sidebar switches to the focused pane's simulator when it has one and the
     /// shown one isn't pinned. A pane without one leaves the shown one in place.
+    #[profiling::function]
     pub(super) fn follow_simulator(&mut self, cx: &mut Context<Self>) {
         let shown = &self.sidebar_simulator;
         if shown.pinned || shown.hidden {
@@ -283,6 +284,7 @@ impl Workspace {
 
     /// The right panel: the tickets, or the simulator on its tab, measured as it's drawn for the
     /// simulator's screen.
+    #[profiling::function]
     pub(super) fn render_right_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let content = if self.on_simulator_tab() {
             self.render_simulator_card(window, cx)?

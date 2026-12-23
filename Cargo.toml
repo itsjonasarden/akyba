@@ -34,6 +34,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml_edit = "0.25"
 uuid = { version = "1", features = ["v4"] }
+# Zones for the profiler: GPUI marks its frames with this crate already. Without a backend (the
+# `profiling` feature of `akyba`) every zone compiles to nothing.
+profiling = "1"
+# The Tracy client behind `profiling`, at the protocol Tracy 0.14 speaks (tracy-client-sys 0.29),
+# the newest that `profiling`'s own tracy-client range allows. It only listens on this Mac, and keeps
+# everything from the start until a capture connects, startup included.
+tracy-client = { version = "0.18.5", features = ["only-localhost"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -66,7 +73,8 @@ strip = "symbols"
 
 # A release build that keeps its symbols, for profilers (samply, Instruments) and memory tools,
 # which otherwise see Akyba's own code only as addresses. Same optimisation as what ships, so it
-# measures what ships: `cargo build --profile profiling -p akyba`.
+# measures what ships: `cargo build --profile profiling -p akyba`. With `--features profiling` it
+# also carries Tracy's zones, plots and allocation tracking (`pnpm profile` builds it so).
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"

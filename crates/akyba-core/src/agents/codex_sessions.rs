@@ -16,6 +16,7 @@ use crate::agents::past_sessions::Session;
 
 /// Every rollout under `home`'s sessions, newest first by when it last changed.
 #[must_use]
+#[profiling::function]
 pub fn rollouts(home: &Path) -> Vec<(PathBuf, SystemTime)> {
     let mut found = Vec::new();
     let walk = ignore::WalkBuilder::new(home.join("sessions")).standard_filters(false).build();
@@ -58,6 +59,7 @@ pub(crate) fn typed(payload: &Value) -> Option<String> {
 const KEPT: usize = 16_000;
 
 /// A rollout summed up as a session; `name` is the one you gave the thread, if any.
+#[profiling::function]
 pub fn summarize(lines: impl Iterator<Item = String>, name: Option<&str>) -> Option<Session> {
     let mut session = Session { agent: Agent::Codex, ..Session::default() };
     let mut kept = 0;
@@ -101,6 +103,7 @@ pub fn summarize(lines: impl Iterator<Item = String>, name: Option<&str>) -> Opt
 
 /// The names given to threads, by id: `session_index.jsonl`, the last line for an id winning.
 #[must_use]
+#[profiling::function]
 pub fn names(home: &Path) -> HashMap<String, String> {
     let Ok(text) = std::fs::read_to_string(home.join("session_index.jsonl")) else { return HashMap::new() };
     text.lines()
@@ -122,6 +125,7 @@ pub struct Index {
 impl Index {
     /// Reads what changed under `home`'s sessions, then gives every session, newest first. Slow the
     /// first time: off the main thread.
+    #[profiling::function]
     pub fn refresh(&mut self, home: &Path) -> Vec<Session> {
         let names = names(home);
         let rollouts = rollouts(home);

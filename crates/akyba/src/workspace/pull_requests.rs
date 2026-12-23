@@ -145,6 +145,7 @@ impl Workspace {
     }
 
     /// Makes the Pull requests tab again when it shows another repo's (or none yet).
+    #[profiling::function]
     pub(super) fn refresh_pull_requests_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Made as soon as gh is known to be signed in, so the tab's count shows before it's opened.
         if !crate::git::github::known_ready()

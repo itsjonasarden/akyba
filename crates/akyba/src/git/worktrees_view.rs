@@ -416,6 +416,7 @@ fn merge_mark(pull_request: Option<&PullRequest>, merged: bool, path: &Path) -> 
 }
 
 impl Render for WorktreesView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now();
         let Some(rows) = self.rows.clone() else {

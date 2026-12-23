@@ -155,6 +155,7 @@ impl Learned {
 }
 
 impl Render for Learned {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         // The first heading takes no room over it: the tabs' 16 is the room.

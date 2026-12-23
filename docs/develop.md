@@ -38,6 +38,38 @@ Node is only used for commit hooks and for formatting Markdown and JSON. Commits
 More reading: [the design system](design-system.md) and [the Rust stack](rust-stack.md).
 Want to change something? [AGENTS.md](../AGENTS.md) has the rules, for people and coding agents alike.
 
+## Profiling
+
+Two tools, both kept out of `pnpm health`:
+
+```sh
+pnpm bench                  # akyba-core's hot paths with divan: layout, git and transcript parsing, matching
+pnpm bench fuzzy            # only the benchmarks whose name has "fuzzy"
+pnpm profile                # Akyba with Tracy's zones, idle, busy and interaction runs (45 s each)
+pnpm profile busy 60        # one run, for 60 s
+pnpm profile samply busy    # the same run under samply, for a CPU flame view
+pnpm profile soak busy      # the busy grid for 10 minutes without Tracy: CPU and memory over time
+```
+
+`pnpm profile` builds the `profiling` profile (release with symbols) with the `profiling` feature,
+which turns on Tracy: zones in Akyba's views, the terminal (parse, layout, paint), git, files, the
+editor and diff, transcripts, the assistants, the phone server and language servers, GPUI's frame
+marks and the draw's phases, plots (panes, heap, allocations, terminal output) and allocation
+tracking. Without the feature every zone compiles to nothing. Each run opens behind your windows, over
+the demo projects, with its own settings and a made-up `HOME`, and writes to `target/profile/<date>/`:
+the `.tracy` capture, the zones as CSV, and `<run>.report.md` with frame times, startup, allocations
+and the zones that cost most per frame. With `AKYBA_HIDDEN=1` nothing shows, but a hidden window is
+drawn about 9 times a second on a timer of its own: its frame times hold, its frame rate doesn't.
+
+It needs Tracy 0.14's `tracy-capture` and `tracy-csvexport` on the `PATH` (or `TRACY_CAPTURE` and
+`TRACY_CSVEXPORT`); build them from Tracy's `v0.14.0` tag (`cmake -S capture -B capture/build`,
+the same for `csvexport`). The client speaks Tracy 0.14's protocol, the newest the `profiling`
+crate's Tracy client allows. Open a `.tracy` file in the Tracy app, 0.14 or newer (`brew install
+tracy`, then `tracy file.tracy`), for the timeline, each zone's statistics (Find zone), the plots
+and the Memory view. A build with the feature keeps every event in memory until a capture connects,
+so run it only under `pnpm profile`. `samply` (or `SAMPLY`) records without the feature; open its
+file with `samply load`. A soak writes CPU, memory and CPU time every 30 seconds to `<run>.soak.csv`.
+
 ## Spikes and screenshots
 
 `AKYBA_PANES=12 AKYBA_COMMAND="node scripts/tui-load.mjs 30 14" AKYBA_PERF=1 cargo run -p akyba --release`
