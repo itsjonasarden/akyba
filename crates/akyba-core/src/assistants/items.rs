@@ -205,6 +205,14 @@ pub struct Cursor {
     /// What the last look brought, when that was one block that couldn't be split.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<String>,
+    /// Until when its server is left alone for saying it's asked too often, Unix seconds; 0 when it isn't.
+    #[serde(default, skip_serializing_if = "is_zero_time")]
+    pub resting: i64,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde asks with a reference")]
+fn is_zero_time(time: &i64) -> bool {
+    *time == 0
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde asks with a reference")]
@@ -236,6 +244,7 @@ impl Cursor {
         self.tried = now;
         self.error = None;
         self.failing = 0;
+        self.resting = 0;
         let mut fresh = Vec::new();
         for item in items {
             if self.seen.contains(&item.key) || fresh.iter().any(|known: &Item| known.key == item.key) {
@@ -249,12 +258,24 @@ impl Cursor {
         if first { Vec::new() } else { fresh }
     }
 
-    /// Notes a fetch that failed at `now`.
+    /// Notes a fetch that failed at `now`. One its server refused for being asked too often leaves the
+    /// server alone a while ([`super::watch::rest`]); any other is tried again at the usual pace.
     pub fn failed(&mut self, why: &str, now: i64) {
         self.tried = now;
         self.error = Some(why.to_owned());
         self.failing += 1;
+        self.resting =
+            if super::watch::is_rate_limited(why) { now + super::watch::rest(self.failing, why, jitter()) } else { 0 };
     }
+}
+
+/// A number from 0 to 1, by chance; 0 when there's no chance to be had.
+fn jitter() -> f64 {
+    let mut byte = [0_u8; 1];
+    if getrandom::fill(&mut byte).is_err() {
+        return 0.0;
+    }
+    f64::from(byte[0]) / 255.0
 }
 
 /// A source's arguments with its placeholders filled: `{since}` (Unix seconds of the last fetch

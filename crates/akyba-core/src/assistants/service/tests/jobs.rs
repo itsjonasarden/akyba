@@ -595,7 +595,7 @@ fn what_a_jobs_look_finds_is_told_by_the_assistant_itself_and_nothing_is_sorted_
         let words = set(&world, &run, &job, 1000);
         assert!(words.contains("It watches Chat: direct messages to you and mentions of you."), "{name}: {words}");
         assert!(last(&world).text.ends_with("Watches Chat: direct messages to you and mentions of you"), "{name}");
-        assert!(lines(&world)[0].starts_with("As it comes, checks every 5 minutes"), "{name}");
+        assert!(lines(&world)[0].starts_with("As it comes, checks every 2 minutes"), "{name}");
         *world.mail.written.lock().expect("written") = Some(search(""));
         let (said, turns) = (texts(&world).len(), runs(&world).len());
         // The first look comes within the minute, and only learns what's there.
