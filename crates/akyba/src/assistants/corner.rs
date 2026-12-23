@@ -241,6 +241,16 @@ struct Corners(HashMap<WindowId, WeakEntity<Corner>>);
 
 impl Global for Corners {}
 
+/// Where the assistants stand in `window` now, each its square, for a pane's message box to keep its
+/// words clear of them (`places::clear_of`).
+pub fn standing_in(window: &Window, cx: &App) -> Vec<Rect> {
+    let corners = cx.try_global::<Corners>();
+    let corner = corners.and_then(|corners| corners.0.get(&window.window_handle().window_id())?.upgrade());
+    corner.map_or_else(Vec::new, |corner| {
+        corner.read(cx).standing.iter().map(|one| Rect::at(one.at, [STANDS, STANDS])).collect()
+    })
+}
+
 /// Opens an assistant's chat in `window` for a click on its notification, on screen for it whatever
 /// was chosen; false when it can't: the window has no corner, a dialog is over it, or the assistant is
 /// gone. Before the assistants are read it waits for them.

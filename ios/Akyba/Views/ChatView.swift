@@ -83,7 +83,8 @@ struct ChatView: View {
         var id: String { turns[0].id }
     }
 
-    /// Steps in a row become one group; each message stands alone.
+    /// All the steps between two of the agent's answers become one group, summed up on one line; each
+    /// message stands alone, and an answer with no words parts nothing. As the Mac groups them.
     static func groups(_ turns: [Conversation.Turn]) -> [Group] {
         var groups: [Group] = []
         for turn in turns {
@@ -159,7 +160,12 @@ struct ChatTurns: View {
             switch group.kind {
             case .you: YouTurn(turn: group.turns[0], pictures: pictures)
             case .agent: MarkdownText(text: group.turns[0].text)
-            case .tools: ToolSteps(turns: group.turns, agents: agents, openFile: openFile, openAgent: openAgent, pictures: pictures)
+            case .tools:
+                let key = "\(pane)/\(group.id)"
+                ToolSteps(
+                    turns: group.turns, agents: agents, openFile: openFile, openAgent: openAgent, pictures: pictures,
+                    chosen: session.chosenSteps[key], choose: { session.chosenSteps[key] = $0 }
+                )
             }
         }
     }
@@ -200,46 +206,80 @@ struct YouSaid<Along: View>: View {
     }
 }
 
-/// The agent's steps: an icon and a line each, in the order it took them. Over five, the first
-/// ones fold behind "N earlier steps".
+/// The agent's steps between two of its answers: one quiet line that sums them up, which a tap opens
+/// to every step, an icon and a line each, in the order it took them, and closes again. While it
+/// works the line says what it's doing; it stays as it was opened or closed.
 private struct ToolSteps: View {
-    @Environment(\.theme) private var theme
-    @State private var open = false
+    @AppStorage(StepSummary.shownKey) private var shown = StepSummary.Shown.collapsed.rawValue
     let turns: [Conversation.Turn]
     let agents: [String: Subagent]
     let openFile: (String) -> Void
     let openAgent: (Subagent) -> Void
     let pictures: Pictures
+    /// Opened or closed by hand, kept while the session lives; nil shows it as the setting says.
+    let chosen: Bool?
+    let choose: (Bool) -> Void
 
     var body: some View {
         let scripted = turns.contains { $0.id == Scripted.expandedStep }
-        let hidden = open || scripted ? 0 : max(0, turns.count - 5)
+        let open = scripted || (chosen ?? (shown == StepSummary.Shown.expanded.rawValue))
         VStack(alignment: .leading, spacing: 6) {
-            if hidden > 0 {
-                Button { open = true } label: {
-                    Text("^[\(hidden) earlier step](inflect: true)")
-                        .textStyle(.secondary)
-                        .foregroundStyle(theme.palette.inkFaint.color)
-                }
-                .buttonStyle(.plain)
+            Button { choose(!open) } label: {
+                StepsLine(summary: StepSummary.summary(turns), open: open)
             }
-            ForEach(turns.suffix(turns.count - hidden)) { turn in
-                if let id = turn.subagent, let agent = agents[id] {
-                    // A subagent stands out from the steps: what it's for, and what it's doing.
-                    Button { openAgent(agent) } label: {
-                        SubagentSummary(agent: agent)
-                            .padding(Spacing.row)
-                            .panel()
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("steps")
+            if open {
+                ForEach(turns.filter { $0.who == .tool }) { turn in
+                    if let id = turn.subagent, let agent = agents[id] {
+                        // A subagent stands out from the steps: what it's for, and what it's doing.
+                        Button { openAgent(agent) } label: {
+                            SubagentSummary(agent: agent)
+                                .padding(Spacing.row)
+                                .panel()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("subagent")
+                        .padding(.vertical, 4)
+                    } else {
+                        ToolRow(turn: turn, openFile: openFile)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("subagent")
-                    .padding(.vertical, 4)
-                } else {
-                    ToolRow(turn: turn, openFile: openFile)
+                    if !turn.images.isEmpty { pictures.row(turn.images).padding(.leading, 28) }
                 }
-                if !turn.images.isEmpty { pictures.row(turn.images).padding(.leading, 28) }
             }
         }
+    }
+}
+
+/// A run of steps on one line: a chevron that says whether it's open, what they did, and how many failed.
+private struct StepsLine: View {
+    @Environment(\.theme) private var theme
+    /// The words as Dynamic Type sets them, for where their capitals' middle is.
+    @ScaledMetric(relativeTo: .subheadline) private var wordSize: CGFloat = 13
+    let summary: StepSummary.Summary
+    let open: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.between) {
+            AkybaIcon(name: open ? "chevron-down" : "chevron-right", size: IconSize.inline)
+                .foregroundStyle(theme.palette.inkFaint.color)
+                // Its middle on the middle of the capitals beside it (Oxanium's are 0.69 high).
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + wordSize * 0.69 / 2 }
+            // A space's width between the words and what failed, as if one line.
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.chip) {
+                Text(summary.words)
+                    .foregroundStyle(theme.palette.inkMuted.color)
+                    .lineLimit(1)
+                if summary.failed > 0 {
+                    Text("· \(summary.failed) failed")
+                        .foregroundStyle(theme.palette.red.color)
+                        .fixedSize()
+                }
+            }
+        }
+        .textStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -267,7 +307,7 @@ private struct ToolRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: tapped) {
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.between) {
-                    AkybaIcon(name: Self.icon(turn.tool), size: IconSize.inline)
+                    AkybaIcon(name: Self.icon(StepSummary.kind(of: turn)), size: IconSize.inline)
                         .foregroundStyle(tint)
                         // Its middle on the middle of the capitals beside it (JetBrains Mono's are 0.73 high).
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + middle }
@@ -275,6 +315,8 @@ private struct ToolRow: View {
                         .font(.custom("JetBrainsMonoRoman-Regular", size: 13, relativeTo: .footnote))
                         .foregroundStyle(turn.status == .error ? theme.palette.red.color : theme.palette.inkMuted.color)
                         .lineLimit(expanded ? nil : 1)
+                        // A long path loses its middle, so the file's name still shows.
+                        .truncationMode(turn.path == nil ? .tail : .middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let added = turn.added, let removed = turn.removed {
                         HStack(spacing: 4) {
@@ -313,17 +355,18 @@ private struct ToolRow: View {
         if let path = turn.path, turn.output == nil, turn.diff.isEmpty { openFile(path) } else { expanded.toggle() }
     }
 
-    static func icon(_ tool: String?) -> String {
-        switch tool?.lowercased() {
-        case "read", "view", "notebookread": "file-text"
-        case "edit", "multiedit", "apply_patch", "notebookedit": "pencil"
-        case "write", "create": "file-plus"
-        case "bash", "exec", "shell", "exec_command", "local_shell": "square-terminal"
-        case "grep", "glob", "search", "ls": "search"
-        case "webfetch", "websearch", "web_search": "globe"
-        case "task", "agent": "bot"
-        case "todowrite", "update_plan": "list-checks"
-        default: "wrench"
+    static func icon(_ kind: StepSummary.Kind) -> String {
+        switch kind {
+        case .read: "file-text"
+        case .edit: "pencil"
+        case .write: "file-plus"
+        case .command: "square-terminal"
+        case .search: "search"
+        case .webSearch, .fetch: "globe"
+        case .agent: "bot"
+        case .plan: "list-checks"
+        case .mcp: "plug"
+        case .other: "wrench"
         }
     }
 }

@@ -364,11 +364,14 @@ What a turn may also carry, besides `id`, `who`, `text` and `at`:
 { "id": "u1", "who": "you", "text": "Make the badge match this", "at": 1797724700,
   "images": [{ "name": "Image #1" }] }
 { "id": "a1-0", "who": "tool", "text": "Bash: pnpm test badge", "at": null,
-  "tool": "Bash", "title": "Bash: pnpm test badge", "command": "pnpm test badge",
+  "tool": "Bash", "kind": "command", "title": "Bash: pnpm test badge", "command": "pnpm test badge",
   "status": "error", "output": "FAIL src/badge.test.ts\n  expected blue" }
 { "id": "a2-0", "who": "tool", "text": "Edit: src/badge.tsx", "at": null,
-  "tool": "Edit", "title": "Edit: src/badge.tsx", "path": "src/badge.tsx",
+  "tool": "Edit", "kind": "edit", "title": "Edit: src/badge.tsx", "path": "src/badge.tsx",
   "added": 2, "removed": 1, "status": "ok" }
+{ "id": "a3-0", "who": "tool", "text": "ClickUp: get_task", "at": null,
+  "tool": "mcp__claude_ai_ClickUp__clickup_get_task", "kind": "mcp", "server": "ClickUp",
+  "title": "ClickUp: get_task", "status": "ok" }
 ```
 
 - `images` (you): the pictures given with the prompt, by the name the agent shows them under.
@@ -381,6 +384,13 @@ What a turn may also carry, besides `id`, `who`, `text` and `at`:
   edit's lines (`Edit`, `Write`), at most 40, each `{"kind": "context"|"added"|"removed", "text"}`:
   Claude's old lines then its new ones, Codex's patch hunks with their context.
   Fields with nothing to say are left out.
+- `kind` says what a call did, the same for every agent: `read`, `edit`, `write`, `command`,
+  `search`, `web_search`, `fetch`, `agent`, `plan`, `mcp` or `other`; `server`, for an MCP
+  tool's call (Claude Code's and Codex's `mcp__<server>__<tool>`, Antigravity's `call_mcp_tool`),
+  names its server as people know it. The phone sums up the calls between two of the agent's answers
+  from these on one line ("Read 5 files, ran 3 commands, used ClickUp 2 times · 1 failed"), as the
+  Mac does. An older Mac sends neither: the phone reads the kind from `tool`, and a newer kind it
+  doesn't know is `other`.
 
 ## Dev servers
 

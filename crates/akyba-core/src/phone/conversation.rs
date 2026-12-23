@@ -72,6 +72,12 @@ impl Turn {
             })
             .collect();
         let call = text("tool").map(|tool| Call {
+            // An older Mac sends no kind: it's read from the tool's name, as that Mac would have.
+            kind: text("kind").map_or_else(
+                || crate::agents::steps::Kind::of(&tool).name(),
+                |kind| crate::agents::steps::Kind::named(&kind).name(),
+            ),
+            server: text("server"),
             tool,
             title: text("title").unwrap_or_default(),
             path: text("path"),
@@ -262,6 +268,12 @@ pub struct Call {
     /// `Read`, `Edit`, `Write`, `Bash`, `Grep`, `WebFetch`, `Task`…: Codex's tools by the
     /// same names where they do the same.
     pub tool: String,
+    /// What the step did, as a run's summary counts it (`agents::steps::Kind::name`): `read`,
+    /// `command`, `mcp`…, the same for every agent.
+    pub kind: &'static str,
+    /// The MCP server a tool comes from, as people know it (`ClickUp`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -306,9 +318,18 @@ fn diff_lines(diff: &mut Vec<DiffLine>, kind: &'static str, text: &str) {
 }
 
 impl Call {
+    /// A call of `tool`, its kind read from the name; an MCP tool's line names its server, when
+    /// the line has nothing else to say.
     fn new(tool: &str, title: String) -> Self {
+        let server = crate::agents::steps::mcp(tool);
+        let title = match &server {
+            Some((server, name)) if title == tool => format!("{server}: {name}"),
+            _ => title,
+        };
         Self {
             tool: tool.to_owned(),
+            kind: crate::agents::steps::Kind::of(tool).name(),
+            server: server.map(|(server, _)| server),
             title,
             path: None,
             command: None,
@@ -1023,6 +1044,16 @@ fn antigravity_call(name: &str, arguments: &Value) -> Call {
             call.path = path;
             call
         }
+        // A tool of an MCP server, by the server's name.
+        "call_mcp_tool" => {
+            let server = antigravity_argument(arguments, "ServerName").unwrap_or_default();
+            let tool = antigravity_argument(arguments, "ToolName").unwrap_or_default();
+            let line = if tool.is_empty() { server.clone() } else { format!("{server}: {tool}") };
+            let mut call = Call::new(name, cut(&line, TOOL_CHARS).0);
+            call.kind = crate::agents::steps::Kind::Mcp.name();
+            call.server = Some(crate::agents::steps::server_name(&server));
+            call
+        }
         _ => {
             let mut call = Call::new(name, name.to_owned());
             call.path = path;
@@ -1154,6 +1185,10 @@ mod tests {
             }
             assert_eq!(Turn::from_json(&sent), Some(turn));
         }
+        // An older Mac's turn has no kind: it's read from the tool's name.
+        let older =
+            serde_json::json!({"id": "a1-0", "who": "tool", "text": "Bash: ls", "tool": "Bash", "status": "ok"});
+        assert_eq!(Turn::from_json(&older).and_then(|turn| turn.call).map(|call| call.kind), Some("command"));
     }
 
     #[test]
@@ -1446,7 +1481,8 @@ mod tests {
         let json = serde_json::to_value(&turns[2]).expect("json");
         assert_eq!(json["text"], "Edit: src/badge.tsx");
         assert_eq!(json["tool"], "Edit");
-        assert!(json.get("command").is_none() && json.get("images").is_none());
+        assert_eq!(json["kind"], "edit");
+        assert!(json.get("command").is_none() && json.get("images").is_none() && json.get("server").is_none());
     }
 
     const CODEX_TOOLS: &str = r#"{"timestamp":"2026-12-12T10:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the login redirect"}]}}

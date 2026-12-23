@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime};
 use akyba_core::agents::Agent;
 use akyba_core::agents::conversation::{self as shape, Ask, GroupKind};
 use akyba_core::agents::state::AgentState;
+use akyba_core::agents::steps;
+use akyba_core::assistants::places;
 use akyba_core::grid::layout::TabId;
 use akyba_core::phone::conversation::{self, Turn};
 use akyba_core::phone::delivery::{Showing, State, Tone};
@@ -63,8 +65,10 @@ pub struct ConversationView {
     turns: Vec<Turn>,
     /// The conversation's file has been looked at once: until then it's being read.
     read: bool,
-    /// Runs of steps opened past their first few, by their first turn's id.
-    open_runs: HashSet<String>,
+    /// Runs of steps opened or closed by hand, by their first step's id, kept while the pane lives;
+    /// the rest show as the setting says (`steps_shown`, as last read).
+    chosen_runs: HashMap<String, bool>,
+    steps_shown: steps::Shown,
     /// Steps showing their output or diff, by id.
     expanded: HashSet<String>,
     /// The turns as a list that lays out only what's in sight (a long session has hundreds of
@@ -102,6 +106,9 @@ pub struct ConversationView {
     restore: Option<String>,
     /// Takes the last word about a message away once it has been read.
     forgetting: Option<Task<()>>,
+    /// Where the message box was last laid out, in the window, so its words stay clear of the
+    /// assistants standing over it.
+    box_at: std::rc::Rc<std::cell::Cell<Option<places::Rect>>>,
     _composer: Subscription,
 }
 
@@ -234,7 +241,8 @@ impl ConversationView {
             checking: None,
             turns,
             read: false,
-            open_runs: HashSet::new(),
+            chosen_runs: HashMap::new(),
+            steps_shown: steps::Shown::default(),
             expanded: HashSet::new(),
             list,
             rows: Vec::new(),
@@ -253,6 +261,7 @@ impl ConversationView {
             sent,
             restore: None,
             forgetting: None,
+            box_at: std::rc::Rc::default(),
             _composer: subscription,
         }
     }
@@ -732,6 +741,10 @@ impl Render for ConversationView {
         {
             self.composer.update(cx, |composer, cx| composer.set_value(words, window, cx));
         }
+        self.steps_shown = self
+            .workspace()
+            .and_then(|workspace| workspace.upgrade())
+            .map_or_else(steps::Shown::default, |workspace| workspace.read(cx).settings().tool_steps);
         let ask = self.ask(cx);
         self.follow_ask(&ask, window, cx);
         let working = self.state(cx) == AgentState::Working;
@@ -793,7 +806,7 @@ impl Render for ConversationView {
             }))
             .child(self.render_turns(cx))
             .children(self.render_ask(ask, cx))
-            .child(self.render_composer(working, cx))
+            .child(self.render_composer(working, window, cx))
     }
 }
 
@@ -1010,8 +1023,8 @@ impl ConversationView {
                 0u8.hash(&mut hasher);
                 group.turns.hash(&mut hasher);
                 let turns = &self.turns[group.turns.clone()];
-                if let Some(first) = turns.first() {
-                    self.open_runs.contains(&first.id).hash(&mut hasher);
+                if group.kind == GroupKind::Steps {
+                    self.run_open(turns).hash(&mut hasher);
                 }
                 for turn in turns {
                     turn.id.hash(&mut hasher);
@@ -1122,30 +1135,66 @@ impl ConversationView {
         div().when(!last, |row| row.pb(len(space::SPACE_4))).child(shown).into_any_element()
     }
 
-    /// A run of steps: an icon and a line each, the first ones folded behind "N earlier steps".
+    /// The window this view is in.
+    fn workspace(&self) -> Option<WeakEntity<Workspace>> {
+        self.pane
+            .as_ref()
+            .map(|(_, _, workspace)| workspace.clone())
+            .or_else(|| self.there.as_ref().map(|(_, _, workspace)| workspace.clone()))
+    }
+
+    /// Whether a run of steps shows each of them: as it was opened or closed here, else as the
+    /// setting says.
+    fn run_open(&self, turns: &[Turn]) -> bool {
+        let first = turns.iter().find(|turn| turn.call.is_some()).map(|turn| turn.id.as_str());
+        self.steps_shown.open(first.and_then(|first| self.chosen_runs.get(first).copied()))
+    }
+
+    /// A run of steps: one quiet line that sums them up, with a chevron that opens it to every step,
+    /// an icon and a line each, and closes it again. While the agent works the line says what it's
+    /// doing; it stays as it was opened or closed.
     fn render_steps(&self, turns: &[Turn], cx: &mut Context<Self>) -> AnyElement {
-        let first = turns[0].id.clone();
-        let folded = shape::folded_steps(turns.len(), self.open_runs.contains(&first));
-        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
-        if folded > 0 {
-            let words = if folded == 1 { "1 earlier step".to_owned() } else { format!("{folded} earlier steps") };
-            rows = rows.child(
+        let first = turns.iter().find(|turn| turn.call.is_some()).map_or_else(String::new, |turn| turn.id.clone());
+        let open = self.run_open(turns);
+        let summary = steps::summary(turns);
+        let line = div()
+            .id(gpui_kit::ElementId::Name(format!("steps-{first}").into()))
+            .flex()
+            .items_center()
+            // Chevron to words is 8, as a step's icon to its words.
+            .gap(len(space::SPACE_3))
+            .min_w_0()
+            .cursor_pointer()
+            .text_scale(text::META)
+            .text_color(theme::color(color::INK_MUTED))
+            .hover(|style| style.text_color(theme::color(color::INK)))
+            .child(chrome::fold_chevron(open))
+            .child(
+                // A space's width between the words and what failed, as if one line.
                 div()
-                    .id(gpui_kit::ElementId::Name(format!("open-{first}").into()))
                     .flex()
-                    .cursor_pointer()
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_FAINT))
-                    .hover(|style| style.text_color(theme::color(color::INK_MUTED)))
-                    .child(words)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_runs.insert(first.clone());
-                        cx.notify();
-                    })),
-            );
-        }
-        for turn in &turns[folded..] {
-            rows = rows.child(self.render_step(turn, cx));
+                    .min_w_0()
+                    .gap(len(space::SPACE_1))
+                    .child(div().min_w_0().truncate().child(summary.words))
+                    .when(summary.failed > 0, |words| {
+                        words.child(
+                            div()
+                                .flex_none()
+                                .text_color(theme::color(color::RED))
+                                .child(format!("· {} failed", summary.failed)),
+                        )
+                    }),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let open = this.steps_shown.open(this.chosen_runs.get(&first).copied());
+                this.chosen_runs.insert(first.clone(), !open);
+                cx.notify();
+            }));
+        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1)).child(line);
+        if open {
+            for turn in turns.iter().filter(|turn| turn.who == "tool") {
+                rows = rows.child(self.render_step(turn, cx));
+            }
         }
         rows.into_any_element()
     }
@@ -1184,16 +1233,20 @@ impl ConversationView {
                     cx.notify();
                 }))
             })
-            .child(chrome::icon(
-                shape::step_icon(call.map_or("", |call| call.tool.as_str())),
-                icon::SM,
-                theme::color(tint),
-            ))
+            .child(chrome::icon(shape::step_icon(call.map_or("", |call| call.kind)), icon::SM, theme::color(tint)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .when(!expanded, gpui_kit::Styled::truncate)
+                    // A long path loses its middle, so the file's name still shows.
+                    .when(!expanded, |words| {
+                        let words = words.overflow_hidden().whitespace_nowrap();
+                        if call.is_some_and(|call| call.path.is_some()) {
+                            words.text_ellipsis_middle()
+                        } else {
+                            words.text_ellipsis()
+                        }
+                    })
                     .font_family(akyba_design::font::MONO)
                     .text_scale(text::META)
                     .text_color(theme::color(if status == "error" { color::RED } else { color::INK_MUTED }))
@@ -1326,7 +1379,7 @@ impl ConversationView {
 
     /// The message box: the files to send above it, the paperclip, the words, and send (faint until
     /// there's something to send), or stop while the agent works.
-    fn render_composer(&self, working: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_composer(&self, working: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let written = !self.composer.read(cx).value().trim().is_empty() || !self.attached.is_empty();
         // The files to send, each a chip (a picture's own small thumbnail, its name, ×), 4 from the
         // box's edges, as the buttons under them are.
@@ -1394,7 +1447,36 @@ impl ConversationView {
         let showing = self.sent.as_ref().map(|sent| delivery_line(sent.showing, mac.as_deref().unwrap_or("The Mac")));
         let above = (showing.is_some() || attached.is_some())
             .then(|| div().flex().flex_col().children(showing).children(attached).into_any_element());
-        message_box(above, Some(attach.into_any_element()), &self.composer, action)
+        // Assistants stand on the status bar, over the foot of the panes along it: the box's words
+        // and buttons move in from under them.
+        let clear = self
+            .box_at
+            .get()
+            .map_or(0., |at| places::clear_of(at, &crate::assistants::corner::standing_in(window, cx), CLEAR_AT_MOST));
+        let (box_at, view) = (self.box_at.clone(), cx.weak_entity());
+        let measure = gpui_kit::canvas(
+            move |bounds, window, cx| {
+                let at = places::Rect::at(
+                    [f32::from(bounds.origin.x), f32::from(bounds.origin.y)],
+                    [f32::from(bounds.size.width), f32::from(bounds.size.height)],
+                );
+                if box_at.replace(Some(at)) != Some(at) {
+                    // This frame is being drawn: the next one keeps clear of them.
+                    let _ = view.update(cx, |_, cx| cx.on_next_frame(window, |_, _, cx| cx.notify()));
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div()
+            .relative()
+            .flex_none()
+            .child(message_box_clear(above, Some(attach.into_any_element()), &self.composer, action, clear))
+            .child(measure)
+            .into_any_element()
     }
 }
 
@@ -1477,11 +1559,27 @@ pub fn message_box(
     composer: &Entity<TextareaState>,
     action: impl IntoElement,
 ) -> AnyElement {
+    message_box_clear(above, leading, composer, action, 0.)
+}
+
+/// The most of a message box its words give up to the assistants standing over it.
+const CLEAR_AT_MOST: f32 = 0.6;
+
+/// [`message_box`], its words and buttons `clear` points in from its right edge, out from under
+/// what stands there.
+fn message_box_clear(
+    above: Option<AnyElement>,
+    leading: Option<AnyElement>,
+    composer: &Entity<TextareaState>,
+    action: impl IntoElement,
+    clear: f32,
+) -> AnyElement {
     let row = div()
         .flex()
         .items_center()
         .gap(len(space::SPACE_1))
         .p(len(space::SPACE_1))
+        .when(clear > 0., |row| row.pr(px(clear + space::SPACE_1)))
         .children(leading)
         // As tall as the buttons beside it, its line in their middle; more lines grow it.
         .child(
@@ -1610,6 +1708,8 @@ pub fn sample_turns() -> Vec<Turn> {
         images: Vec::new(),
         call: Some(conversation::Call {
             tool: tool.to_owned(),
+            kind: steps::Kind::of(tool).name(),
+            server: None,
             title: title.to_owned(),
             path: None,
             command: None,

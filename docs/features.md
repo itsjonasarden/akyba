@@ -46,9 +46,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 - **Terminal or conversation**: a pane with an agent shows its terminal, as the agent draws it, or
   its conversation, formatted from the agent's own record, as the iPhone shows it: what you said,
-  the agent's answers in Markdown (selectable), the pictures in a turn (a click opens one), and its steps as one quiet line each (a file read,
-  an edit with the lines it adds and removes, a command), the first of a long run folded behind
-  "N earlier steps"; a click on a step with output or a diff opens it. A long session opens at its
+  the agent's answers in Markdown (selectable), the pictures in a turn (a click opens one), and the steps between two answers as one quiet line that says what they did ("Read 5 files, ran 3
+  commands, edited 2 files", an MCP server's tools by its name, "used ClickUp 2 times", and how many
+  failed, in red), with what the agent is doing while it works ("running a command…"). A click opens
+  it to every step, one quiet line each (a file read, its path cut in the middle so the name shows,
+  an edit with the lines it adds and removes, a command), and closes it again; each run stays as you
+  left it while the pane is open, and Show tool steps in Settings opens them all from the start. A
+  click on a step with output or a diff opens it. A long session opens at its
   end and scrolls back through all of it as smoothly as a terminal, laying out only the turns in
   sight; it follows new turns while it's scrolled to the end. Under it, what the agent asks: a permission, a question or a picker it draws (/model, trust this
   folder, a selection list) as its own answers, one per row, which ↑, ↓ and Return pick too (Yes and
@@ -269,7 +273,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   memory, sign-ins or the commands it may run), or deletes it.
 - **Assistants on screen**: they stand side by side on the status bar, from the window's right edge, drawn in
   pixels, showing what each is doing: working, needs you, a brief to read, caught up, paused, or asleep
-  outside its hours. On screen, in an assistant's Settings, says when: Always, When it has something, or
+  outside its hours. A conversation's message box under them moves its words and buttons out from
+  under their feet, so none stands on what you type. On screen, in an assistant's Settings, says when: Always, When it has something, or
   Never; On screen under the Assistants window's list has them all, and an assistant's menu its own. The one that stood in the corner
   before there was a choice stays, always; the others come when they have something.
   What one has for you shows by itself in a reply card beside it, with the chat's header (its name, ⋯ and ✕), whole, its Markdown drawn as in

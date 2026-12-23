@@ -76,6 +76,9 @@ final class MacSession {
     private(set) var diffs: [String: FileDiff] = [:]
     /// Each pane's conversation so far, its pages joined, oldest first.
     private(set) var conversations: [String: Conversation] = [:]
+    /// Runs of steps opened or closed by hand, by `<pane>/<first step's id>`: kept while the session
+    /// lives, as the Mac keeps them while a pane does.
+    var chosenSteps: [String: Bool] = [:]
     /// Each repo's tickets, by repo id, as last read.
     private(set) var tickets: [String: TicketList] = [:]
     /// An agent's recent touches on simulators, newest last, for the fading rings.

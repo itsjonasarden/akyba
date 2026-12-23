@@ -22,6 +22,7 @@ pub mod routines;
 pub mod session_name;
 pub mod session_usage;
 pub mod state;
+pub mod steps;
 pub mod usage;
 pub mod waiting;
 pub mod workplace;
