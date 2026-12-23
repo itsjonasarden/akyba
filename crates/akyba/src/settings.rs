@@ -464,13 +464,31 @@ fn file() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("settings.json"))
 }
 
+/// The settings last read, and the size and time of the file they were read from.
+type Loaded = (PathBuf, u64, std::time::SystemTime, Settings);
+static LOADED: std::sync::Mutex<Option<Loaded>> = std::sync::Mutex::new(None);
+
+/// The saved settings. Read again only when the file changed (by its size and time) since the last
+/// read: some views ask on every frame they draw, and start asks a dozen times.
 #[profiling::function]
 pub fn load() -> Settings {
-    file()
-        .and_then(|path| std::fs::read_to_string(path).ok())
+    let Some(path) = file() else { return Settings::default() };
+    let stamp = std::fs::metadata(&path).ok().and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
+    let mut loaded = LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let (Some((len, modified)), Some((at, was_len, was_modified, settings))) = (stamp, loaded.as_ref())
+        && *at == path
+        && *was_len == len
+        && *was_modified == modified
+    {
+        return settings.clone();
+    }
+    let settings = std::fs::read_to_string(&path)
+        .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .map(upgrade)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    *loaded = stamp.map(|(len, modified)| (path, len, modified, settings.clone()));
+    settings
 }
 
 /// Settings written by an older Akyba, in today's terms.
@@ -553,6 +571,8 @@ pub fn save(settings: &Settings) {
     {
         let _ = std::fs::write(path, text);
     }
+    // The next load reads what was written.
+    *LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The folder to open straight away: `AKYBA_PROJECT`, else the folder Akyba was started in from
