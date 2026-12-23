@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::on_screen::{self as rules, Fade, Kind, Stack, Stage, When, Words};
+use akyba_core::assistants::persona;
 use akyba_core::assistants::places::{self, Rect, Room, Speaks, Stands};
 use akyba_core::assistants::service::Row;
 use akyba_core::assistants::sounds::Sound;
@@ -292,6 +293,8 @@ pub struct Corner {
     placed: Placed,
     /// Whose notification was clicked before the assistants were read.
     clicked: Option<String>,
+    /// The one the pointer is over: one that napped is awake while it is.
+    pointed: Option<String>,
     pictures: Entity<Pictures>,
     _changed: [Subscription; 2],
     _ticking: Task<()>,
@@ -335,6 +338,7 @@ impl Corner {
             lines: None,
             placed: Placed::default(),
             clicked: None,
+            pointed: None,
             pictures: cx.new(|cx| Pictures::new(window, cx)),
             _changed: changed,
             _ticking: ticking,
@@ -600,6 +604,7 @@ impl Corner {
 
     /// Opens an assistant's chat, the keyboard in its message box; one that's open comes to the front.
     pub fn open_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        super::stir(id, cx);
         if let Some(card) = self.cards.remove(id) {
             // Its reply card becomes its chat, where it is, the keyboard where it was.
             card.conversation.update(cx, Conversation::open_up);
@@ -670,6 +675,8 @@ impl Corner {
 
     /// Puts away what an assistant shows by itself, up to its newest message.
     pub(super) fn put_away(id: &str, cx: &mut Context<Self>) {
+        // It counts again from here before it naps.
+        super::stir(id, cx);
         let newest = super::has_said(id, cx).newest;
         super::on_screen::change(id, |kept| kept.put_away = kept.put_away.max(newest), cx);
         cx.notify();
@@ -783,6 +790,7 @@ impl Corner {
     /// picture is drawn over it ([`Pictures`]).
     fn render_standing(&self, index: usize, one: &Standing, cx: &mut Context<Self>) -> AnyElement {
         let (presses, menus, persona) = (one.row.id.clone(), one.row.id.clone(), one.row.persona.clone());
+        let pointed = one.row.id.clone();
         let quiet = self.press.is_none() && self.menu.is_none() && one.words.is_none();
         let open = self.chats.iter().any(|chat| chat.id == one.row.id) || self.cards.contains_key(&one.row.id);
         let quiet = quiet && !open;
@@ -813,13 +821,17 @@ impl Corner {
             .cursor(gpui_kit::CursorStyle::OpenHand)
             .when(quiet, |standing| standing.tooltip(chrome::tip_saying(one.row.name.clone())))
             // The carrying pictures are read as the pointer comes, so a press shows them at once.
-            .on_hover(move |over, window, cx| {
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
                 if *over {
                     for picture in [Picture::Pickup, Picture::Drag, Picture::Land] {
                         sprites::prepare(&persona, picture, STANDS, window.scale_factor(), cx);
                     }
                 }
-            })
+                // Pointed at, one that napped wakes; it counts again from when the pointer leaves.
+                this.pointed = over.then(|| pointed.clone());
+                super::stir(&pointed, cx);
+                cx.notify();
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event, window, cx| this.pressed(&presses, event, window, cx)),
@@ -940,7 +952,13 @@ impl Corner {
             .iter()
             .map(|one| {
                 let carrying = self.carrying.as_ref().filter(|carrying| carrying.id == one.row.id);
-                let mood = super::has_said(&one.row.id, cx).picture(one.row.mood);
+                let id = one.row.id.as_str();
+                let held = self.pointed.as_deref() == Some(id)
+                    || self.chats.iter().any(|chat| chat.id == id)
+                    || self.cards.contains_key(id)
+                    || self.menu.as_ref().is_some_and(|menu| menu.id == id);
+                let mood = persona::awake(one.row.mood, one.row.napping, held);
+                let mood = super::has_said(id, cx).picture(mood);
                 let (picture, since) =
                     carrying.map_or((Picture::Mood(mood), None), |carrying| (carrying.picture, Some(carrying.since)));
                 Shows { persona: one.row.persona.clone(), picture, at: one.at, since }

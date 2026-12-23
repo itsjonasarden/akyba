@@ -1606,6 +1606,7 @@ mod tests {
             problem: None,
             next_digest: Some(1_797_242_400),
             mood: crate::assistants::persona::Mood::NeedsYou,
+            napping: false,
         };
         assert_eq!(
             sent(&ToPhone::Assistants { items: vec![row] }),

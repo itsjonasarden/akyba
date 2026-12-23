@@ -320,6 +320,7 @@ impl Reach {
         }
         self.watching.borrow_mut().threads.insert(key, Vec::new());
         self.send_thread(client, assistant.clone(), true, cx);
+        crate::assistants::stir(&assistant, cx);
         crate::assistants::read(&assistant, cx);
     }
 

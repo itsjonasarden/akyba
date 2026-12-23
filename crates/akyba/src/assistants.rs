@@ -306,15 +306,46 @@ pub fn refresh(cx: &mut App) {
     let reading = cx.background_spawn(async move {
         let (rows, list) = (service.rows(now()), service.list());
         let said = what_they_said(&service, &rows, &list);
-        Shown { rows, list, said }
+        (Shown { rows, list, said }, service.next_nap())
     });
     cx.spawn(async move |cx| {
-        let shown = reading.await;
+        let (shown, next_nap) = reading.await;
         cx.update(|cx| {
             let ids: Vec<String> = shown.list.iter().map(|assistant| assistant.id.clone()).collect();
             on_screen::settle(&ids, cx);
             cx.set_global(shown);
             cx.refresh_windows();
+            if let Some(at) = next_nap {
+                read_again_at(at, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// When the assistants are next read for one falling asleep, once that's asked for.
+#[derive(Default)]
+struct NapRead(Option<i64>);
+
+impl Global for NapRead {}
+
+/// Reads the assistants again at `at`, when one caught up falls asleep: a nap is shorter than the
+/// minute between ticks. One read is waited for at a time, the soonest.
+fn read_again_at(at: i64, cx: &mut App) {
+    let waiting = cx.default_global::<NapRead>();
+    if waiting.0.is_some_and(|waits| waits <= at) {
+        return;
+    }
+    waiting.0 = Some(at);
+    let wait = Duration::from_secs(u64::try_from(at - now()).unwrap_or(0).max(1));
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(wait).await;
+        cx.update(|cx| {
+            let waiting = cx.default_global::<NapRead>();
+            if waiting.0 == Some(at) {
+                waiting.0 = None;
+                refresh(cx);
+            }
         });
     })
     .detach();
@@ -546,6 +577,14 @@ pub fn say(id: &str, text: &str, reply_to: Option<u64>, failed: impl FnOnce(Stri
         }
     })
     .detach();
+}
+
+/// The person looked at an assistant: pointed at it, or opened its chat or card, here or on the phone.
+/// One that napped wakes at once, the phone's picture too; one awake counts again from now.
+pub fn stir(id: &str, cx: &mut App) {
+    if let Some(service) = service(cx) {
+        service.stir(id, now());
+    }
 }
 
 /// The person has an assistant's thread in front of them: it's read, and may notify their phone
