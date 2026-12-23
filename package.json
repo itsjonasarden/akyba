@@ -23,7 +23,8 @@
     "dist:dmg": "sh scripts/bundle.sh --dmg",
     "release": "sh scripts/release.sh",
     "demo": "sh scripts/demo.sh",
-    "agents-test": "sh scripts/agents-test.sh"
+    "agents-test": "sh scripts/agents-test.sh",
+    "bench": "cargo bench -p akyba-core --bench hot_paths"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.3",

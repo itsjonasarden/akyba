@@ -24,6 +24,12 @@ profiling.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+divan = "0.1.21"
+
+# `pnpm bench`: the hot paths, measured with divan.
+[[bench]]
+name = "hot_paths"
+harness = false
 
 [lints]
 workspace = true
