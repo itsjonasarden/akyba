@@ -837,6 +837,14 @@ impl SettingsView {
             ),
             Row::new(
                 Section::Terminal,
+                "Open links with a click",
+                "Off, links open with ⌘-click.",
+                self.switch("open-links-with-click", settings.terminal.open_links_with_click, |settings, on| {
+                    settings.terminal.open_links_with_click = on;
+                }),
+            ),
+            Row::new(
+                Section::Terminal,
                 "Use Option as Meta",
                 "On, Option can't type @ or { on many layouts.",
                 self.switch("option-as-meta", settings.terminal.option_as_meta, |settings, on| {
