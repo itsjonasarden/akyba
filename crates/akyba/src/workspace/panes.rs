@@ -1087,7 +1087,12 @@ impl Workspace {
     /// opens new terminals and splits. In a narrow pane the chips are cut off, never the buttons:
     /// the menu is where the pane's other features are found.
     #[profiling::function]
-    pub(super) fn render_pane_actions(&self, cell: &Cell, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_pane_actions(
+        &self,
+        cell: &Cell,
+        tour_pane: Option<CellId>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let cell_id: CellId = cell.id;
 
         // The work's chips (its ticket, pull request, checks) show while an agent runs in the pane.
@@ -1129,7 +1134,7 @@ impl Workspace {
                     // The tour's simulator stop points at the ⋯ of the pane it shows: an agent's, or
                     // the first pane's when none has one yet.
                     .when(
-                        self.tour_pane(cx).or_else(|| self.layout.rows.first()?.cells.first().map(|cell| cell.id))
+                        tour_pane.or_else(|| self.layout.rows.first()?.cells.first().map(|cell| cell.id))
                             == Some(cell_id),
                         |button| button.child(crate::shell::tour::target("pane-menu")),
                     ),

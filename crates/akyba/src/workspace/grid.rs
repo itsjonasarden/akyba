@@ -67,7 +67,7 @@ impl Workspace {
     }
 
     #[profiling::function]
-    pub(super) fn render_cell(&self, cell: &Cell, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_cell(&self, cell: &Cell, tour_pane: Option<CellId>, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.layout.focused == Some(cell.id);
         let unseen_states: Vec<AgentState> =
             cell.tabs.iter().filter(|tab| self.unseen.contains(tab)).map(|tab| self.tab_state(*tab, cx)).collect();
@@ -138,7 +138,7 @@ impl Workspace {
                                 this.drop_tab(dragged.tab, cell_id, window, cx);
                             })),
                     )
-                    .child(self.render_pane_actions(cell, cx)),
+                    .child(self.render_pane_actions(cell, tour_pane, cx)),
             )
             .children(self.render_limit_move(cell, cx).or_else(|| self.render_limit_offer(cell, cx)))
             .child(
@@ -175,7 +175,7 @@ impl Workspace {
         let first = self.layout.rows.first().and_then(|row| row.cells.first()).map(|first| first.id) == Some(cell.id);
         let pane = pane
             .when(first, |pane| pane.child(crate::shell::tour::on_panel("pane")))
-            .when(self.tour_pane(cx) == Some(cell.id), |pane| pane.child(crate::shell::tour::on_panel("agent-pane")));
+            .when(tour_pane == Some(cell.id), |pane| pane.child(crate::shell::tour::on_panel("agent-pane")));
         // The ring is lit and still: nothing redraws a pane while it waits for you.
         let typing = focused && self.keyboard_in == Some(cell.active);
         let terminal = self.terminals.get(&cell.active).filter(|_| typing && !conversation).cloned();
@@ -233,6 +233,8 @@ impl Workspace {
                 }
             }),
         );
+        // The pane the tour shows an agent in, found once for every pane's frame: it reads each pane's state.
+        let tour_pane = self.tour_pane(cx);
         // A maximised pane stands back from the edges, so what it covers reads as hidden, not gone.
         if maximized.is_some() {
             grid = grid.p(len(space::SPACE_6));
@@ -267,8 +269,12 @@ impl Workspace {
                     row_element =
                         row_element.child(Self::render_divider(GridDivider::Cells(row_id, cell_index - 1), true, cx));
                 }
-                let mut cell_element =
-                    div().relative().flex().min_w_0().flex_basis(relative(0.)).child(self.render_cell(cell, cx));
+                let mut cell_element = div()
+                    .relative()
+                    .flex()
+                    .min_w_0()
+                    .flex_basis(relative(0.))
+                    .child(self.render_cell(cell, tour_pane, cx));
                 cell_element.style().flex_grow = Some(if maximized.is_some() { 1.0 } else { cell.size });
                 row_element = row_element.child(cell_element);
             }
