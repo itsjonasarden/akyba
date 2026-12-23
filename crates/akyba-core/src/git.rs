@@ -289,9 +289,30 @@ pub fn commits_past_base(repo: &Path) -> usize {
 /// for a linked worktree (`git worktree add`), so a ticket's worktree belongs to its repository.
 #[profiling::function]
 pub fn main_worktree(dir: &Path) -> Option<PathBuf> {
-    let common = run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-    let common = PathBuf::from(common.trim());
+    let common = common_dir(dir).or_else(|| {
+        let common = run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        Some(PathBuf::from(common.trim()))
+    })?;
     common.parent().map(Path::to_path_buf)
+}
+
+/// The repository's own folder, shared by its worktrees, read from `.git` the way git does: the
+/// folder itself, or the one a worktree's `.git` file points to and that folder's `commondir`.
+/// Without running git, which panes and actions ask on the main thread; `None` when it reads
+/// differently, and git is asked.
+fn common_dir(dir: &Path) -> Option<PathBuf> {
+    let top = toplevel(dir)?;
+    let dot_git = top.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let own = top.join(text.strip_prefix("gitdir:")?.trim());
+    let common = match std::fs::read_to_string(own.join("commondir")) {
+        Ok(common) => own.join(common.trim()),
+        Err(_) => own,
+    };
+    common.canonicalize().ok()
 }
 
 /// A branch name for a piece of work, a ticket (`ABC-236`) or words (`Fix login`): `abc-236`,
@@ -566,7 +587,14 @@ mod tests {
         let main = toplevel(dir.path()).expect("a repository");
         let (worktree, _) = work_worktree(dir.path(), "ABC-241").expect("created");
         assert_eq!(main_worktree(&worktree), Some(main.clone()));
-        assert_eq!(main_worktree(&main), Some(main));
+        assert_eq!(main_worktree(&worktree.join(".")), Some(main.clone()));
+        assert_eq!(main_worktree(&main), Some(main.clone()));
+        // The same as git says, for both.
+        for at in [&worktree, &main] {
+            let common = run(at, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).expect("git runs");
+            let common = PathBuf::from(common.trim()).canonicalize().expect("a folder");
+            assert_eq!(main_worktree(at), common.parent().map(Path::to_path_buf));
+        }
         let _ = std::fs::remove_dir_all(&worktree);
     }
 
