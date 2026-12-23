@@ -342,7 +342,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   terminal it will land in lights up while you drag. Pasting works the same: copied files (from
   Finder) and copied images paste as paths. On a linked Mac's terminal they're sent there first
   (see [Other Macs](#other-macs-optional)).
-- ⌘-click a link to open it, a pull request linked as `#123` too.
+- Click a link to open it, a pull request linked as `#123` too; the pointer turns to a hand over
+  it. Drag across a link to select it instead. In a program that takes the mouse (vim, tmux, Claude
+  Code's full-screen view) the click is the program's, and ⌘-click opens the link. Turn plain clicks
+  off in Settings → Terminal → Open links with a click; ⌘-click always works.
 - Each pane lists the servers its agent runs in its ⋯, named after their app and port (`web :5173`);
   click one to open it. The repository's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
 - **Groups**, under the folder's header in the sidebar (it folds under its chevron): put panes together however you like, whatever branch each works
