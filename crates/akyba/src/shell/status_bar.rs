@@ -64,8 +64,10 @@ pub struct StatusBar {
     machine_open: Option<u64>,
     /// Whether this Mac's card is open over the bar.
     this_mac_open: bool,
-    /// Redraws the bar as this Mac's stats come in.
+    /// Redraws the bar as this Mac's stats come in, when what its chip says changed.
     _this_mac: Subscription,
+    /// What this Mac's chip said when last drawn: a new look that says the same redraws nothing.
+    this_mac_chip: Option<ThisMacChip>,
     /// This bar, for the Help menu's buttons to reach.
     this: WeakEntity<Self>,
     /// Whether the Help menu is open.
@@ -73,6 +75,9 @@ pub struct StatusBar {
     /// Whether the near-limit card's other accounts are listed.
     nearing_choosing: bool,
 }
+
+/// What this Mac's chip says: its CPU in words, and its heat.
+type ThisMacChip = (Option<String>, Option<akyba_core::phone::stats::Thermal>);
 
 impl StatusBar {
     pub fn new(
@@ -101,7 +106,16 @@ impl StatusBar {
             // (`AKYBA_MACHINE_CARD=this`).
             machine_open: std::env::var("AKYBA_MACHINE_CARD").ok().filter(|card| card != "this").map(|_| 1),
             this_mac_open: std::env::var("AKYBA_MACHINE_CARD").is_ok_and(|card| card == "this"),
-            _this_mac: cx.observe_global::<crate::machines::this_mac::ThisMac>(|_, cx| cx.notify()),
+            // The stats come every two seconds; the chip shows only the CPU and the heat, and the
+            // card, while it's open, shows them all.
+            _this_mac: cx.observe_global::<crate::machines::this_mac::ThisMac>(|this: &mut Self, cx| {
+                let chip = Self::this_mac_chip(cx);
+                if this.this_mac_open || chip != this.this_mac_chip {
+                    this.this_mac_chip = chip;
+                    cx.notify();
+                }
+            }),
+            this_mac_chip: None,
             this: cx.weak_entity(),
             // A spike opens it (`AKYBA_HELP=1`).
             help_open: std::env::var_os("AKYBA_HELP").is_some(),
@@ -320,6 +334,11 @@ impl StatusBar {
 
     /// This Mac's chip: quiet, its CPU alone, and Hot in orange once it slows itself down; its card
     /// as the pointer comes. Nothing until the first look.
+    fn this_mac_chip(cx: &App) -> Option<ThisMacChip> {
+        let stats = cx.try_global::<crate::machines::this_mac::ThisMac>()?.stats.as_ref()?;
+        Some((crate::machines::card::chip_words(stats), stats.thermal))
+    }
+
     fn render_this_mac(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mac = cx.try_global::<crate::machines::this_mac::ThisMac>()?;
         let stats = mac.stats.as_ref()?;
