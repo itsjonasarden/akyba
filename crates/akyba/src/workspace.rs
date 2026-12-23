@@ -1107,9 +1107,16 @@ fn read_checkouts(
     let mut pull_requests = HashMap::new();
     let mut found: HashMap<PrLookup, Option<PullRequest>> = HashMap::new();
     let mut for_tickets: HashMap<(PathBuf, String), Option<PullRequest>> = HashMap::new();
+    // Panes in one checkout share its branch and commit: git is asked once per checkout, not per
+    // pane.
+    let mut branches: HashMap<PathBuf, Option<String>> = HashMap::new();
+    let mut heads: HashMap<PathBuf, Option<String>> = HashMap::new();
     for sources in tabs {
         let toplevel = git::toplevel(&sources.dir);
-        let checkout = toplevel.clone().and_then(|root| git::branch(&root).map(|branch| Checkout { root, branch }));
+        let checkout = toplevel.clone().and_then(|root| {
+            let branch = branches.entry(root.clone()).or_insert_with(|| git::branch(&root)).clone();
+            branch.map(|branch| Checkout { root, branch })
+        });
         let root = toplevel.clone().unwrap_or_else(|| sources.dir.clone());
         let mut look = |lookup: PrLookup| {
             found
@@ -1135,10 +1142,10 @@ fn read_checkouts(
             continue;
         }
         // A review checked out at the pull request's commit, on no branch.
-        let detached = toplevel
-            .as_ref()
-            .filter(|_| checkout.is_none())
-            .and_then(|root| git::head(root).map(|commit| PrLookup::Commit(root.clone(), commit)));
+        let detached = toplevel.as_ref().filter(|_| checkout.is_none()).and_then(|root| {
+            let head = heads.entry(root.clone()).or_insert_with(|| git::head(root)).clone();
+            head.map(|commit| PrLookup::Commit(root.clone(), commit))
+        });
         // An open pull request that names the tab's ticket (in its title or branch) wins even over a
         // link, so a link to some other pull request the agent mentions in passing doesn't take the
         // tab's chip. A merged or closed one only counts when nothing else is found.
