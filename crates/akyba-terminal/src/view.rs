@@ -135,6 +135,8 @@ pub struct TerminalView {
     /// When new output is drawn (see [`BACKGROUND_FRAME`]).
     redraw: OutputRedraw,
     geometry: Rc<Cell<Option<Geometry>>>,
+    /// The screen's rows as last laid out: the next frame lays out only those that changed.
+    pub(crate) rows: Option<crate::element::Rows>,
     drag: Drag,
     /// The cell a drag the program follows was last reported at, so each cell is reported once.
     reported: Option<(usize, usize)>,
@@ -235,6 +237,7 @@ impl TerminalView {
             scroll_remainder: 0.0,
             redraw: OutputRedraw::default(),
             geometry: Rc::default(),
+            rows: None,
             drag: Drag::None,
             reported: None,
             pointer: None,
@@ -466,6 +469,12 @@ impl TerminalView {
 
     pub fn terminal(&self) -> &Terminal {
         &self.terminal
+    }
+
+    /// The screen rows the program changed since the last frame was laid out (see
+    /// [`Terminal::take_damage`]).
+    pub(crate) fn take_damage(&mut self) -> Option<Vec<usize>> {
+        self.terminal.take_damage()
     }
 
     pub(crate) fn resize(&mut self, size: GridSize) {

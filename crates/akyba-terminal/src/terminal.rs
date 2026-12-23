@@ -13,7 +13,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
+use alacritty_terminal::term::{Config, Term, TermDamage, TermMode, viewport_to_point};
 use alacritty_terminal::vte::ansi::Processor;
 
 use crate::palette;
@@ -251,6 +251,17 @@ impl Terminal {
 
     pub fn term(&self) -> &Term<EngineEvents> {
         &self.term
+    }
+
+    /// The screen rows changed since the last call, or none when every row may have (a resize, a
+    /// scroll, new colours); then it starts counting again.
+    pub fn take_damage(&mut self) -> Option<Vec<usize>> {
+        let rows = match self.term.damage() {
+            TermDamage::Full => None,
+            TermDamage::Partial(lines) => Some(lines.map(|line| line.line).collect()),
+        };
+        self.term.reset_damage();
+        rows
     }
 
     /// The row the cursor is on as the screen shows now, whether or not the program draws one (an agent

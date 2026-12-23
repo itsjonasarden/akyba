@@ -1,10 +1,11 @@
 #!/bin/sh
-# `pnpm profile [idle|busy|interaction|all] [seconds]`: Akyba built with Tracy's zones (the
+# `pnpm profile [idle|busy|agents|interaction|all] [seconds]`: Akyba built with Tracy's zones (the
 # `profiling` feature), run over the demo projects in a scripted spike while tracy-capture records it,
 # then each run's zones exported with tracy-csvexport and summed up by scripts/profile-report.mjs.
 #
 #   idle         4 panes with made-up agents and nothing printing
 #   busy         8 panes printing (scripts/profile-load.mjs: half redraw like an agent, half stream logs)
+#   agents       8 panes like agents at work: a still screen and a spinner line that changes
 #   interaction  4 busy panes while the script switches panes, types, scrolls, opens the editor, a
 #                change's diff, the history and the assistants
 #
@@ -122,6 +123,7 @@ run() {
 
 case "$scenario" in idle | all) run idle AKYBA_PANES=4 ;; esac
 case "$scenario" in busy | all) run busy AKYBA_PANES=8 AKYBA_COMMAND="$load" ;; esac
+case "$scenario" in agents | all) run agents AKYBA_PANES=8 AKYBA_COMMAND="$load agent" ;; esac
 case "$scenario" in
   interaction | all)
     run interaction AKYBA_PANES=4 AKYBA_COMMAND="$load" AKYBA_STEPS="$steps" AKYBA_WHEEL=900,600 \
