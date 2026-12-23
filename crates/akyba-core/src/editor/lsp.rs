@@ -582,11 +582,11 @@ pub fn rank(typed: &str, candidates: &[(&str, &str)], limit: usize) -> Vec<usize
         .filter_map(|(index, (text, sort))| {
             let tier = if typed.is_empty() || text.starts_with(typed) {
                 0
-            } else if text.to_lowercase().starts_with(&typed_lower) {
+            } else if lowercase_starts_with(text, &typed_lower) {
                 1
             } else if starts_words(text, &typed_lower) {
                 2
-            } else if in_order(&text.to_lowercase(), &typed_lower) {
+            } else if lowercase_in_order(text, &typed_lower) {
                 3
             } else {
                 return None;
@@ -598,30 +598,47 @@ pub fn rank(typed: &str, candidates: &[(&str, &str)], limit: usize) -> Vec<usize
     scored.into_iter().take(limit).map(|(.., index)| index).collect()
 }
 
+// Ranking runs over every candidate on each key typed, so these look at a candidate in place. ASCII
+// text, nearly every completion, is lowercased letter by letter; other text the way `str` does it,
+// whose final sigma has a rule of its own.
+
+/// Whether `text`, lowercased, starts with `prefix` (lowercase already).
+fn lowercase_starts_with(text: &str, prefix: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().starts_with(prefix);
+    }
+    text.len() >= prefix.len()
+        && text.bytes().take(prefix.len()).map(|byte| byte.to_ascii_lowercase()).eq(prefix.bytes())
+}
+
+/// Whether `typed` (lowercase) is in `text`, lowercased, letter by letter in order.
+fn lowercase_in_order(text: &str, typed: &str) -> bool {
+    if !text.is_ascii() {
+        return in_order(text.to_lowercase().chars(), typed);
+    }
+    in_order(text.bytes().map(|byte| char::from(byte.to_ascii_lowercase())), typed)
+}
+
+fn in_order(mut chars: impl Iterator<Item = char>, typed: &str) -> bool {
+    typed.chars().all(|c| chars.any(|t| t == c))
+}
+
 /// Whether each typed letter starts a word of `text`, in order (camelCase humps, `_` and `-`
 /// parts), the first letter at the start.
 fn starts_words(text: &str, typed: &str) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    let starts: Vec<char> = chars
-        .iter()
-        .enumerate()
-        .filter(|(at, c)| {
-            *at == 0 || (c.is_uppercase() && !chars[at - 1].is_uppercase()) || matches!(chars[at - 1], '_' | '-' | '$')
-        })
-        .map(|(_, c)| c.to_ascii_lowercase())
-        .collect();
+    let mut before: Option<char> = None;
+    let mut starts = text.chars().filter_map(|c| {
+        let starts = before
+            .is_none_or(|before| (c.is_uppercase() && !before.is_uppercase()) || matches!(before, '_' | '-' | '$'));
+        before = Some(c);
+        starts.then(|| c.to_ascii_lowercase())
+    });
     let mut typed_chars = typed.chars();
     let Some(first) = typed_chars.next() else { return true };
-    if starts.first() != Some(&first) {
+    if starts.next() != Some(first) {
         return false;
     }
-    let mut rest = starts[1..].iter();
-    typed_chars.all(|c| rest.any(|start| *start == c))
-}
-
-fn in_order(text: &str, typed: &str) -> bool {
-    let mut chars = text.chars();
-    typed.chars().all(|c| chars.any(|t| t == c))
+    typed_chars.all(|c| starts.any(|start| start == c))
 }
 
 #[cfg(test)]
@@ -672,6 +689,10 @@ mod tests {
         assert_eq!(names("gEBI"), ["getElementById"]);
         assert_eq!(names("fm"), ["formatMoney", "format", "Format", "reformat"]);
         assert_eq!(rank("", &candidates, 2).len(), 2);
+        // Text that isn't ASCII is lowercased as a whole, as before.
+        let greek = [("ΣΟΦΙΑ", "1"), ("όνομαΣ", "2")];
+        assert_eq!(rank("σοφ", &greek, 10), [0]);
+        assert_eq!(rank("ος", &greek, 10), [1]);
         assert_eq!(word_before("  const x = form", 16), "form");
         assert_eq!(word_before("obj.", 4), "");
     }
