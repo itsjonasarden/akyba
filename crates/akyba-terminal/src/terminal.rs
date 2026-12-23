@@ -174,14 +174,21 @@ impl Terminal {
     /// The colour scheme, light or dark, as programs ask for it: once (`CSI ? 996 n`), or every time
     /// it changes once they turn reports on (`CSI ? 2031 h`). The engine doesn't know these.
     fn answer_scheme_requests(&mut self, bytes: &[u8]) {
-        let has = |sequence: &[u8]| bytes.windows(sequence.len()).any(|window| window == sequence);
-        if has(b"\x1b[?2031h") {
+        // One pass over the escapes, not three over every byte: this runs on all output.
+        let (mut on, mut off, mut asked) = (false, false, false);
+        for (at, _) in bytes.iter().enumerate().filter(|(_, byte)| **byte == 0x1b) {
+            let rest = &bytes[at..];
+            on |= rest.starts_with(b"\x1b[?2031h");
+            off |= rest.starts_with(b"\x1b[?2031l");
+            asked |= rest.starts_with(b"\x1b[?996n");
+        }
+        if on {
             self.scheme_reports = Some(palette::is_dark());
         }
-        if has(b"\x1b[?2031l") {
+        if off {
             self.scheme_reports = None;
         }
-        if has(b"\x1b[?996n") {
+        if asked {
             self.pty.write(scheme_report(palette::is_dark()));
         }
     }
