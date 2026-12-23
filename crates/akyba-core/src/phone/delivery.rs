@@ -66,10 +66,95 @@ impl State {
         }
     }
 
+    /// The state a protocol word names; none for one this Akyba doesn't know.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Delivered, Self::Queued, Self::Waiting, Self::Lost, Self::Elsewhere, Self::Asking, Self::Typed]
+            .into_iter()
+            .find(|state| state.name() == name)
+    }
+
     /// Whether nothing more will be said after it.
     #[must_use]
     pub fn is_final(self) -> bool {
         !matches!(self, Self::Queued | Self::Waiting)
+    }
+}
+
+/// What's shown of a message above the message box it was written in, on the phone and in
+/// conversation mode alike: on its way, what the Mac said came of it, or (from a linked Mac) no word
+/// in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Showing {
+    Sending,
+    Is(State),
+    Unreached,
+}
+
+/// The colour a [`Showing`]'s mark has, by the job colour does: blue while the agent works on it,
+/// orange when it needs you first, red when it didn't go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Quiet,
+    Blue,
+    Orange,
+    Red,
+}
+
+impl Showing {
+    /// Its mark.
+    #[must_use]
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Sending | Self::Is(State::Typed) => "send",
+            Self::Is(State::Queued | State::Waiting) => "inbox",
+            Self::Is(State::Delivered) => "check",
+            Self::Is(State::Lost | State::Elsewhere | State::Asking) | Self::Unreached => "circle-alert",
+        }
+    }
+
+    #[must_use]
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Sending | Self::Is(State::Delivered | State::Typed) => Tone::Quiet,
+            Self::Is(State::Queued | State::Waiting) => Tone::Blue,
+            Self::Is(State::Asking) => Tone::Orange,
+            Self::Is(State::Lost | State::Elsewhere) | Self::Unreached => Tone::Red,
+        }
+    }
+
+    /// A word while it goes well, words when it didn't; `mac` names the Mac that didn't answer.
+    #[must_use]
+    pub fn words(self, mac: &str) -> String {
+        match self {
+            Self::Sending => "Sending".to_owned(),
+            Self::Is(State::Queued | State::Waiting) => "Queued".to_owned(),
+            Self::Is(State::Delivered) => "Delivered".to_owned(),
+            Self::Is(State::Typed) => "Sent".to_owned(),
+            Self::Is(State::Lost) => "It didn't reach the agent. Your message is back in the box.".to_owned(),
+            Self::Is(State::Elsewhere) => {
+                "A subagent the Mac shows got it, not the agent. Your message is back in the box.".to_owned()
+            }
+            Self::Is(State::Asking) => "It's asking you something. Answer it, then send again.".to_owned(),
+            Self::Unreached => format!("{mac} didn't answer. Your message is back in the box."),
+        }
+    }
+
+    /// Whether the agent has it (or, typed into a shell, all there is).
+    #[must_use]
+    pub fn went(self) -> bool {
+        matches!(self, Self::Is(State::Delivered | State::Typed))
+    }
+
+    /// How long it stays once it's the last word: a good end briefly, one that didn't go long
+    /// enough to read. None while it's on its way.
+    #[must_use]
+    pub fn lasts(self) -> Option<Duration> {
+        match self {
+            Self::Sending | Self::Is(State::Queued | State::Waiting) => None,
+            _ if self.went() => Some(Duration::from_secs(2)),
+            _ => Some(Duration::from_secs(8)),
+        }
     }
 }
 
@@ -516,6 +601,28 @@ mod tests {
         assert_eq!(Conversation::after(path.clone(), Agent::Claude, typed).look(&key("Start here")), Heard::Taken);
         let long_after = typed + Duration::from_secs(60);
         assert_eq!(Conversation::after(path, Agent::Claude, long_after).look(&key("Start here")), Heard::Nothing);
+    }
+
+    #[test]
+    fn each_showing_has_its_mark_colour_and_words() {
+        assert_eq!((Showing::Is(State::Queued).icon(), Showing::Is(State::Queued).tone()), ("inbox", Tone::Blue));
+        assert_eq!(Showing::Is(State::Waiting).words("Studio"), Showing::Is(State::Queued).words("Studio"));
+        assert_eq!(
+            (Showing::Is(State::Delivered).icon(), Showing::Is(State::Delivered).tone()),
+            ("check", Tone::Quiet)
+        );
+        assert_eq!(Showing::Is(State::Asking).tone(), Tone::Orange);
+        for showing in [Showing::Is(State::Lost), Showing::Is(State::Elsewhere), Showing::Unreached] {
+            assert_eq!(showing.tone(), Tone::Red);
+            assert!(showing.words("Studio").contains("back in the box"), "{showing:?}");
+        }
+        assert!(Showing::Unreached.words("Studio").starts_with("Studio"));
+        assert_eq!(State::named("elsewhere"), Some(State::Elsewhere));
+        assert_eq!(State::named("teleported"), None);
+        assert_eq!(Showing::Sending.lasts(), None);
+        assert_eq!(Showing::Is(State::Queued).lasts(), None, "a queued message stays until it's taken");
+        assert_eq!(Showing::Is(State::Delivered).lasts(), Some(Duration::from_secs(2)));
+        assert_eq!(Showing::Is(State::Lost).lasts(), Some(Duration::from_secs(8)));
     }
 
     #[test]

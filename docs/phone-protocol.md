@@ -147,8 +147,10 @@ with `unpaired`. Binary frames are ignored.
 Return in a terminal says nothing of where the words went: an agent showing a question takes them
 as its answer, Claude Code showing one of its subagents gives them to that subagent, and a
 connection that dropped delivers nothing. So a message (`paste` with `submit`) to an agent showing
-a permission or a question (`waiting.kind` `permission` or `question`) isn't typed at all: an older
-phone gets `failed`, one that sent an `id` gets `asking`.
+a permission, or a question with answers to pick (`waiting.kind` `permission`, or `question` with
+`choices`), isn't typed at all: an older phone gets `failed`, one that sent an `id` gets `asking`.
+A question without answers on its screen is answered in words, so a message goes to it. A linked
+Mac's message box follows its messages the same way, and reads `delivery` back.
 
 When `welcome` says `"delivery": true`, a phone may give a message an `id` of its own
 (`{"type":"paste","pane","text","submit":true,"id":"m1"}`). The Mac watches the agent's own

@@ -132,6 +132,8 @@ pub enum Step {
         exact: bool,
         /// Whether it can put groups in another order.
         move_group: bool,
+        /// Whether it says what came of a message.
+        delivery: bool,
     },
 }
 
@@ -174,13 +176,14 @@ impl Greeting {
                 self.code = None;
                 vec![Step::Keep(token.clone())]
             }
-            FromMac::Welcome { mac, machine, exact, move_group } => {
+            FromMac::Welcome { mac, machine, exact, move_group, delivery } => {
                 let mut steps = vec![
                     Step::Welcomed {
                         name: mac.clone(),
                         machine: machine.clone(),
                         exact: *exact,
                         move_group: *move_group,
+                        delivery: *delivery,
                     },
                     Step::Stand(Standing::Linked),
                 ];
@@ -273,8 +276,13 @@ mod tests {
         );
         assert_eq!(greeting.heard(&FromMac::Paired { token: "t1".into() }), [Step::Keep("t1".into())]);
         assert_eq!(greeting.opening(), [Step::Send(FromPhone::Hello { token: "t1".into() })]);
-        let welcomed =
-            greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false, move_group: false });
+        let welcomed = greeting.heard(&FromMac::Welcome {
+            mac: "Studio".into(),
+            machine: None,
+            exact: false,
+            move_group: false,
+            delivery: false,
+        });
         assert!(welcomed.contains(&Step::Stand(Standing::Linked)));
         assert!(welcomed.contains(&Step::Send(FromPhone::Stats { watch: true })));
         assert!(welcomed.contains(&Step::Send(FromPhone::Usage { watch: true })));
@@ -285,7 +293,13 @@ mod tests {
         assert!(!greeting.opening().contains(&says));
         assert!(
             greeting
-                .heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false, move_group: false })
+                .heard(&FromMac::Welcome {
+                    mac: "Studio".into(),
+                    machine: None,
+                    exact: false,
+                    move_group: false,
+                    delivery: false
+                })
                 .contains(&says)
         );
     }

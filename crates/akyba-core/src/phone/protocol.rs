@@ -1223,12 +1223,13 @@ impl Waiting {
         self
     }
 
-    /// Whether it asks something the agent's keys answer: a permission or a question on its screen.
-    /// What's typed then is taken as the answer (Codex's approvals take `y`, a picker a digit),
-    /// so a message isn't typed into it.
+    /// Whether it asks something the agent's keys answer: a permission, or a question with answers
+    /// to pick on its screen. What's typed then is taken as the answer (Codex's approvals take `y`,
+    /// a picker a digit), so a message isn't typed into it. A question without answers is answered
+    /// in words, so a message is its answer.
     #[must_use]
     pub fn asks(&self) -> bool {
-        matches!(self.kind, "permission" | "question")
+        self.kind == "permission" || (self.kind == "question" && !self.choices.is_empty())
     }
 
     /// What a pane waits for, as phones and conversation mode show it: what its hooks said, with
@@ -1860,7 +1861,14 @@ mod tests {
         let screen: Vec<String> = Vec::new();
         let asks = |waiting: waiting::Waiting| Waiting::for_pane(Some(&waiting), &screen).is_some_and(|it| it.asks());
         assert!(asks(waiting::Waiting::Permission { tool: "Bash".into(), detail: "ls".into() }));
-        assert!(asks(waiting::Waiting::Question("Which one?".into())));
+        assert!(!asks(waiting::Waiting::Question("Which one?".into())), "answered in words, by the message");
+        let choice = |key: &str, label: &str| Choice { key: key.into(), label: label.into() };
+        let picker = Waiting {
+            kind: "question",
+            text: "Which one?".into(),
+            choices: vec![choice("1", "Postgres"), choice("2", "SQLite")],
+        };
+        assert!(picker.asks(), "a digit would pick one");
         assert!(!asks(waiting::Waiting::Done(Some("Done.".into()))), "a turn's end waits for a message");
         assert!(!asks(waiting::Waiting::Failed("The turn failed.".into())));
     }

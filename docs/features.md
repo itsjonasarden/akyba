@@ -56,7 +56,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   page, a menu of its own) shows in place in the conversation, live: click into it to type, and it
   folds into a one-line step once the agent moves on. The message box types into the terminal: Return sends, Shift-Return starts a new
   line, the paperclip attaches files (a picture is attached as the agent attaches a pasted one), and
-  while the agent works an empty box has Stop. Files dropped on the pane go with the next message. The terminal keeps running underneath, and the pane's
+  while the agent works an empty box has Stop. Files dropped on the pane go with the next message. Above
+  the box, a message says what came of it as the phone's do: Sending, Queued while a busy agent holds
+  it, Delivered once the agent has it, and in words when it didn't go, back in the box. It's never
+  typed into a permission or a picker; answer that first. The terminal keeps running underneath, and the pane's
   rings, states and counts are the same in both. One setting for every pane and every agent
   (Settings → Agents, View → Agents as Conversations or as Terminals); ⌥⌘T, the pane's ⋯ (Show the
   terminal, Show the conversation) and Pane → Show Terminal or Conversation switch one pane. Claude

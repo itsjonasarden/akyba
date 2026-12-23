@@ -66,6 +66,9 @@ pub struct Machine {
     /// Whether its Akyba can put groups in another order, as it said on linking: older ones
     /// can't, so their groups aren't offered for moving.
     pub move_group: bool,
+    /// Whether its Akyba says what came of a message sent there, as it said on linking: an older
+    /// one only takes it.
+    pub delivery: bool,
     /// Files on their way to its panes, by pane, and what's said about them.
     pub transfers: HashMap<String, Transfer>,
     /// Uploads to take back there once it's linked again: the link dropped half way.
@@ -101,6 +104,8 @@ pub enum ChatNews {
     Update(Vec<akyba_core::phone::conversation::Turn>),
     /// A picture asked for: its kind and base64, or none when it can't be had.
     Picture { id: String, mime: Option<String>, data: Option<String> },
+    /// What came of a message sent there with an id.
+    Delivery { id: String, state: akyba_core::phone::delivery::State },
 }
 
 /// A linked Mac's repo's issues, as its tracker gave them.
@@ -356,6 +361,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             assistants: remote::AssistantsThere::default(),
             exact: false,
             move_group: false,
+            delivery: false,
             transfers: HashMap::new(),
             leftovers: Vec::new(),
             usage: None,
@@ -535,12 +541,13 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
                 }
                 set_standing_now(key, standing, cx);
             }
-            Step::Welcomed { name, machine: which, exact, move_group } => {
+            Step::Welcomed { name, machine: which, exact, move_group, delivery } => {
                 let id = which.as_ref().map(|which| which.id.clone());
                 let leftovers = with(key, cx, |machine, _| {
                     machine.saved.name = name;
                     machine.exact = exact;
                     machine.move_group = move_group;
+                    machine.delivery = delivery;
                     machine.model = which.as_ref().and_then(|which| which.model.clone());
                     if let Some(which) = which {
                         machine.saved.id = Some(which.id);
@@ -673,6 +680,12 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         }
         FromMac::Image { pane, id, mime, data } => {
             tell_chats(key, &pane, &ChatNews::Picture { id, mime, data }, cx);
+        }
+        FromMac::Delivery { id, pane, state } => {
+            // A state a newer Akyba knows and this one doesn't says nothing it can show.
+            if let Some(state) = akyba_core::phone::delivery::State::named(&state) {
+                tell_chats(key, &pane, &ChatNews::Delivery { id, state }, cx);
+            }
         }
         FromMac::Failed { message } => {
             // Not tagged with what it answers: whoever listens shows it if it was waiting.

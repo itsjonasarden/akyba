@@ -13,7 +13,7 @@ use akyba_core::phone::protocol::ToPhone;
 use akyba_phone::{ClientId, Server};
 use gpui_kit::{App, AppContext as _, AsyncApp};
 
-use crate::workspace;
+use crate::workspace::{self, SessionFile};
 
 /// How often the conversation is looked at while the message is fresh, when an agent takes it.
 const LOOK_EVERY: Duration = Duration::from_millis(400);
@@ -56,7 +56,8 @@ async fn deliver(server: &Server, message: Message, cx: &mut AsyncApp) {
     // agent wrote since.
     let mut conversation = None;
     if id.is_some() && agent.is_some() {
-        conversation = conversation_of(&pane, None, cx).await;
+        let session = cx.update(|cx| super::session_of(&pane, cx));
+        conversation = conversation_at(session, None, cx).await;
     }
     // Each paste has its moment before the next, and the last before Return: an agent still
     // attaching a picture drops what's typed meanwhile, and Return straight after a paste would be
@@ -78,15 +79,41 @@ async fn deliver(server: &Server, message: Message, cx: &mut AsyncApp) {
         return;
     }
     let Some(agent) = agent else { return tell(State::Typed) };
+    follow(
+        conversation,
+        agent,
+        &words,
+        |cx| super::session_of(&pane, cx),
+        |cx| state_of(&pane, cx),
+        |state, _| tell(state),
+        cx,
+    )
+    .await;
+}
+
+/// Watches for a message typed just now into an agent's terminal, until `tell` has heard the last
+/// of it: in `conversation`, read from before it was typed, or in the one `session` says the agent
+/// keeps once it says. `state` is the agent's, none once its pane has closed. Shared by the phone
+/// and conversation mode's message box.
+pub async fn follow(
+    mut conversation: Option<Conversation>,
+    agent: Agent,
+    words: &str,
+    session: impl Fn(&App) -> Option<SessionFile>,
+    state: impl Fn(&App) -> Option<AgentState>,
+    mut tell: impl FnMut(State, &mut AsyncApp),
+    cx: &mut AsyncApp,
+) {
     let (typed, typed_at) = (Instant::now(), SystemTime::now());
-    let key = delivery::key(&words);
+    let key = delivery::key(words);
     let mut watch = Watch::new(agent);
     loop {
         cx.background_executor().timer(if typed.elapsed() < FRESH_FOR { LOOK_EVERY } else { LOOK_LATER }).await;
         let since = typed.elapsed();
-        let Some(state) = cx.update(|cx| state_of(&pane, cx)) else { return tell(State::Lost) };
+        let Some(now) = cx.update(|cx| state(cx)) else { return tell(State::Lost, cx) };
         if conversation.is_none() {
-            conversation = conversation_of(&pane, Some(typed_at), cx).await;
+            let session = cx.update(|cx| session(cx));
+            conversation = conversation_at(session, Some(typed_at), cx).await;
         }
         let heard = match conversation.take() {
             Some(mut reading) => {
@@ -102,8 +129,8 @@ async fn deliver(server: &Server, message: Message, cx: &mut AsyncApp) {
             }
             None => None,
         };
-        if let Some(said) = watch.look(heard, state == AgentState::Working, since) {
-            tell(said);
+        if let Some(said) = watch.look(heard, now == AgentState::Working, since) {
+            tell(said, cx);
         }
         if watch.done(since) {
             return;
@@ -111,10 +138,14 @@ async fn deliver(server: &Server, message: Message, cx: &mut AsyncApp) {
     }
 }
 
-/// The pane's conversation as it is now, or (`typed`) found after the message was typed; none
-/// while its agent hasn't said where it keeps it.
-async fn conversation_of(pane: &str, typed: Option<SystemTime>, cx: &mut AsyncApp) -> Option<Conversation> {
-    let session = cx.update(|cx| super::session_of(pane, cx))?;
+/// The conversation `session` names as it is now, or (`typed`) found after the message was typed;
+/// none while its agent hasn't said where it keeps it.
+pub async fn conversation_at(
+    session: Option<SessionFile>,
+    typed: Option<SystemTime>,
+    cx: &mut AsyncApp,
+) -> Option<Conversation> {
+    let session = session?;
     cx.background_spawn(async move {
         let (path, agent) = super::data::conversation_file(&session)?;
         Some(match typed {

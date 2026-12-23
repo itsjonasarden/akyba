@@ -131,6 +131,19 @@ pub enum Ask {
     Terminal,
 }
 
+impl Ask {
+    /// Whether the agent's keys answer it, so a message isn't typed into it: a permission, or a
+    /// question with answers to pick. The phone's rule too (`protocol::Waiting::asks`).
+    #[must_use]
+    pub fn takes_keys(&self) -> bool {
+        match self {
+            Self::Permission { .. } => true,
+            Self::Question { choices, .. } => !choices.is_empty(),
+            Self::Nothing | Self::Failed(_) | Self::Terminal => false,
+        }
+    }
+}
+
 /// What to ask, from what the pane waits for as phones see it (`protocol::Waiting::for_pane`),
 /// whether the agent needs you, and whether its turn failed.
 #[must_use]
@@ -209,6 +222,16 @@ mod tests {
             call: None,
             agent: None,
         }
+    }
+
+    #[test]
+    fn a_message_is_not_typed_into_what_keys_answer() {
+        let choice = protocol::Choice { key: "1".into(), label: "Yes".into() };
+        assert!(Ask::Permission { text: "Bash: ls".into(), choices: Vec::new() }.takes_keys());
+        assert!(Ask::Question { text: "Which?".into(), choices: vec![choice] }.takes_keys());
+        assert!(!Ask::Question { text: "Which?".into(), choices: Vec::new() }.takes_keys(), "answered in words");
+        assert!(!Ask::Nothing.takes_keys());
+        assert!(!Ask::Failed(String::new()).takes_keys());
     }
 
     #[test]

@@ -14,6 +14,7 @@ use akyba_core::agents::conversation::{self as shape, Ask, GroupKind};
 use akyba_core::agents::state::AgentState;
 use akyba_core::grid::layout::TabId;
 use akyba_core::phone::conversation::{self, Turn};
+use akyba_core::phone::delivery::{Showing, State, Tone};
 use akyba_core::phone::protocol;
 use akyba_design::{color, icon, radius, shadow, space, text, tone};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
@@ -45,6 +46,8 @@ const OVERDRAW: f32 = 800.; // off-scale: about a screen
 /// attaching a picture drops what's typed meanwhile.
 const PICTURE_SETTLES: Duration = Duration::from_millis(1200);
 const PASTE_SETTLES: Duration = Duration::from_millis(200);
+/// How long a linked Mac has to say a message reached its pane before it's taken as lost.
+const NO_ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
 /// What a pane in conversation mode shows, or onboarding's sample of it.
 pub struct ConversationView {
@@ -92,6 +95,13 @@ pub struct ConversationView {
     /// The whole view's: a click anywhere in it, or the keyboard anywhere in it, is the pane's.
     focus: FocusHandle,
     following: Option<Task<()>>,
+    /// The last message sent from here while it's shown above the message box: on its way, then
+    /// what came of it, as the phone shows it.
+    sent: Option<Sent>,
+    /// Words to put back in the message box, as it's drawn next: a message that didn't go.
+    restore: Option<String>,
+    /// Takes the last word about a message away once it has been read.
+    forgetting: Option<Task<()>>,
     _composer: Subscription,
 }
 
@@ -173,6 +183,7 @@ impl ConversationView {
                 }
                 self.took(turns, cx);
             }
+            crate::machines::ChatNews::Delivery { id, state } => self.heard_sent(&id, Showing::Is(state), cx),
             crate::machines::ChatNews::Picture { .. } => {}
         }
     }
@@ -203,6 +214,16 @@ impl ConversationView {
             composer.update(cx, |composer, cx| composer.set_value(typed, window, cx));
         }
         let attached = std::env::var_os("AKYBA_CONVERSATION_ATTACH").map(PathBuf::from).into_iter().collect();
+        // And show what came of a message (`AKYBA_CONVERSATION_DELIVERY`: a state's protocol word,
+        // `sending` or `unreached`).
+        let sent = std::env::var("AKYBA_CONVERSATION_DELIVERY").ok().and_then(|named| {
+            let showing = match named.as_str() {
+                "sending" => Showing::Sending,
+                "unreached" => Showing::Unreached,
+                named => Showing::Is(State::named(named)?),
+            };
+            Some(Sent { id: String::new(), words: String::new(), showing })
+        });
         // Bottom up, as a chat is, following its end while it's scrolled there.
         let list = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
         list.set_follow_mode(FollowMode::Tail);
@@ -229,6 +250,9 @@ impl ConversationView {
             highlight: 0,
             focus: cx.focus_handle(),
             following: None,
+            sent,
+            restore: None,
+            forgetting: None,
             _composer: subscription,
         }
     }
@@ -403,31 +427,32 @@ impl ConversationView {
 
     /// Sends what's written, with the files attached first, into the agent's terminal as typed
     /// there: each file's path pasted (an agent attaches a pasted picture), then the words, then
-    /// Return once the pastes have settled.
+    /// Return once the pastes have settled. Then follows what came of it, as the phone's messages
+    /// are followed (`crate::phone::delivery`): never typed into a question the agent's keys
+    /// answer, shown as on its way, queued, delivered or lost, and put back here when it didn't go.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let words = self.composer.read(cx).value().trim().to_owned();
         if words.is_empty() && self.attached.is_empty() {
             return;
         }
-        // A linked Mac's pane: its files went over as they were attached; the words are typed there.
-        if let Some((key, pane, _)) = &self.there {
-            let (key, pane) = (*key, pane.clone());
-            if !words.is_empty() {
-                let paste = akyba_core::phone::protocol::FromPhone::Paste {
-                    pane,
-                    text: words,
-                    submit: true,
-                    uploads: Vec::new(),
-                    id: None,
-                };
-                crate::machines::tell(key, &paste, cx);
-            }
-            self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
-            self.show_end();
+        // What's typed into a permission or a picker is taken as its answer: the words stay here.
+        if self.ask(cx).takes_keys() {
+            self.sent = Some(Sent { id: String::new(), words: String::new(), showing: Showing::Is(State::Asking) });
+            self.forget_later(String::new(), Showing::Is(State::Asking), cx);
             cx.notify();
             return;
         }
+        let id = message_id();
+        if let Some((key, pane, _)) = self.there.clone() {
+            self.send_there(key, pane, words, id, window, cx);
+            return;
+        }
         let Some(terminal) = self.terminal(cx) else { return };
+        let Some((tab, _, workspace)) = self.pane.clone() else { return };
+        let (agent, session) = workspace.upgrade().map_or((None, None), |workspace| {
+            let workspace = workspace.read(cx);
+            (workspace.agent_in(tab), workspace.phone_reading(tab, cx).1)
+        });
         let mut pastes: Vec<(String, Duration)> = self
             .attached
             .drain(..)
@@ -440,14 +465,23 @@ impl ConversationView {
                 )
             })
             .collect();
-        if !words.is_empty() {
-            pastes.push((words, PASTE_SETTLES));
+        // Files alone have no words to find in the conversation: they're typed, and that's all.
+        let followed = !words.is_empty();
+        if followed {
+            pastes.push((words.clone(), PASTE_SETTLES));
+            self.sent = Some(Sent { id: id.clone(), words: words.clone(), showing: Showing::Sending });
         }
         self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
         self.show_end();
         self.used(cx);
         let terminal = terminal.downgrade();
-        cx.spawn(async move |_, cx| {
+        // Each message is followed to its end, so one sent after it doesn't stop it half typed:
+        // what's said about an earlier one is only not shown.
+        cx.spawn(async move |this, cx| {
+            let before = match agent {
+                Some(_) if followed => crate::phone::delivery::conversation_at(session, None, cx).await,
+                _ => None,
+            };
             for (text, settle) in pastes {
                 if terminal.update(cx, |terminal, _| terminal.paste(&text)).is_err() {
                     return;
@@ -455,9 +489,107 @@ impl ConversationView {
                 cx.background_executor().timer(settle).await;
             }
             let _ = terminal.update(cx, |terminal, _| terminal.write(b"\r".to_vec()));
+            if !followed {
+                return;
+            }
+            let Some(agent) = agent else {
+                let _ = this.update(cx, |this, cx| this.heard_sent(&id, Showing::Is(State::Typed), cx));
+                return;
+            };
+            let view = this.clone();
+            crate::phone::delivery::follow(
+                before,
+                agent,
+                &words,
+                move |cx| workspace.upgrade()?.read(cx).phone_reading(tab, cx).1,
+                // Gone with the view: nobody is left to tell.
+                move |cx| {
+                    view.upgrade()?;
+                    Some(terminal.upgrade()?.read(cx).state)
+                },
+                |state, cx| {
+                    let _ = this.update(cx, |this, cx| this.heard_sent(&id, Showing::Is(state), cx));
+                },
+                cx,
+            )
+            .await;
         })
         .detach();
         cx.notify();
+    }
+
+    /// Sends what's written to a linked Mac's pane: its files went over as they were attached; the
+    /// words are typed there, and that Mac says what came of them, when it's new enough to.
+    fn send_there(
+        &mut self,
+        key: u64,
+        pane: String,
+        words: String,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !words.is_empty() {
+            let says = crate::machines::get(key, cx).is_some_and(|machine| machine.delivery);
+            let paste = akyba_core::phone::protocol::FromPhone::Paste {
+                pane,
+                text: words.clone(),
+                submit: true,
+                uploads: Vec::new(),
+                id: says.then(|| id.clone()),
+            };
+            crate::machines::tell(key, &paste, cx);
+            let showing = if says { Showing::Sending } else { Showing::Is(State::Typed) };
+            self.sent = Some(Sent { id: id.clone(), words, showing });
+            if says {
+                Self::no_answer_after(id, cx);
+            } else {
+                self.forget_later(id, showing, cx);
+            }
+        }
+        self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.show_end();
+        cx.notify();
+    }
+
+    /// What came of the message `id`, when it's still the one shown: a message that didn't go is
+    /// put back in the message box, and the last word goes once it has been read.
+    fn heard_sent(&mut self, id: &str, showing: Showing, cx: &mut Context<Self>) {
+        let Some(sent) = self.sent.as_mut().filter(|sent| sent.id == id) else { return };
+        sent.showing = showing;
+        if showing.lasts().is_some() && !showing.went() {
+            self.restore = Some(sent.words.clone());
+        }
+        self.forget_later(id.to_owned(), showing, cx);
+        cx.notify();
+    }
+
+    /// Takes `showing` away once it has been read, if it's the last word about `id`.
+    fn forget_later(&mut self, id: String, showing: Showing, cx: &mut Context<Self>) {
+        let Some(after) = showing.lasts() else { return };
+        self.forgetting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.sent.as_ref().is_some_and(|sent| sent.id == id && sent.showing == showing) {
+                    this.sent = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// A linked Mac that says nothing of a message in time didn't get it, as far as anyone here
+    /// can tell: the phone's rule (`MacSession`'s `deliveryAnswer`).
+    fn no_answer_after(id: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NO_ANSWER_WITHIN).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.sent.as_ref().is_some_and(|sent| sent.id == id && sent.showing == Showing::Sending) {
+                    this.heard_sent(&id, Showing::Unreached, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Says the pane was used, as its terminal does when it's typed or clicked in.
@@ -595,6 +727,11 @@ impl Reader {
 impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.read_pictures(cx);
+        if let Some(words) = self.restore.take()
+            && self.composer.read(cx).value().is_empty()
+        {
+            self.composer.update(cx, |composer, cx| composer.set_value(words, window, cx));
+        }
         let ask = self.ask(cx);
         self.follow_ask(&ask, window, cx);
         let working = self.state(cx) == AgentState::Working;
@@ -665,6 +802,14 @@ impl ConversationView {
     fn show_end(&self) {
         self.list.set_follow_mode(FollowMode::Tail);
     }
+}
+
+/// A message sent from here, while what came of it is shown.
+struct Sent {
+    id: String,
+    /// Its words, to put back when it didn't go.
+    words: String,
+    showing: Showing,
 }
 
 /// A picture in a turn, as far as it's been read.
@@ -1240,12 +1385,16 @@ impl ConversationView {
         let attach = chrome::icon_button("attach", "paperclip", true)
             .tooltip(chrome::tip("Attach files"))
             .on_click(cx.listener(|_, _, window, cx| Self::attach(window, cx)));
-        message_box(
-            attached.map(IntoElement::into_any_element),
-            Some(attach.into_any_element()),
-            &self.composer,
-            action,
-        )
+        // What came of the last message, over the files to send with the next.
+        let mac = self
+            .there
+            .as_ref()
+            .and_then(|(key, _, _)| crate::machines::get(*key, cx))
+            .map(|machine| machine.saved.name.clone());
+        let showing = self.sent.as_ref().map(|sent| delivery_line(sent.showing, mac.as_deref().unwrap_or("The Mac")));
+        let above = (showing.is_some() || attached.is_some())
+            .then(|| div().flex().flex_col().children(showing).children(attached).into_any_element());
+        message_box(above, Some(attach.into_any_element()), &self.composer, action)
     }
 }
 
@@ -1265,6 +1414,44 @@ pub fn answer_row(
         .py(len(space::SPACE_1))
         .when(highlighted, |row| row.bg(theme::tone(tone::HOVER)).text_color(theme::color(color::INK)))
         .child(label.into())
+}
+
+/// What came of a message, above the message box it was written in: the phone's mark and words
+/// (`Showing`), the mark coloured for its job and the words ink when something needs reading.
+pub fn delivery_line(showing: Showing, mac: &str) -> gpui_kit::Div {
+    let (mark, words) = match showing.tone() {
+        Tone::Quiet => (color::INK_MUTED, color::INK_MUTED),
+        Tone::Blue => (color::BLUE, color::INK_MUTED),
+        Tone::Orange => (color::ORANGE, color::INK),
+        Tone::Red => (color::RED, color::INK),
+    };
+    // The mark in the paperclip's column below it, the words where the message's start.
+    div()
+        .flex()
+        .items_start()
+        .gap(len(space::SPACE_1))
+        .px(len(space::SPACE_1))
+        .pt(len(space::SPACE_2))
+        .text_scale(text::META)
+        .text_color(theme::color(words))
+        // As tall as the first line of its words, the mark centred in it, as `chrome::problem`'s.
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(len(chrome::CONTROL_HEIGHT))
+                .child(div().w_0().child("\u{200b}"))
+                .child(chrome::icon(showing.icon(), icon::SM, theme::color(mark))),
+        )
+        .child(div().min_w_0().px(len(space::SPACE_1)).child(showing.words(mac)))
+}
+
+/// A message's id, for telling what's said about it from what's said about another.
+fn message_id() -> String {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    format!("{:x}", now.as_nanos())
 }
 
 /// The message box's send button: faint until there's something to send.
