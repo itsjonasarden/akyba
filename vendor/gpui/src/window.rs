@@ -4320,7 +4320,11 @@ impl Window {
 
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
-        self.next_frame.finish(&mut self.rendered_frame);
+        {
+            // Akyba's patch: a profiler zone.
+            profiling::scope!("scene finish");
+            self.next_frame.finish(&mut self.rendered_frame);
+        }
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -4520,20 +4524,33 @@ impl Window {
         let scale_factor = self.scale_factor();
         #[cfg(feature = "profiler")]
         let request_layout_start = Instant::now();
-        let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
-        let root_layout_id = root_element.request_layout(self, cx);
+        // Akyba's patch: the draw's phases as profiler zones (nothing without a profiler backend).
+        let (mut root_element, root_layout_id) = {
+            profiling::scope!("request_layout");
+            let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
+            let root_layout_id = root_element.request_layout(self, cx);
+            (root_element, root_layout_id)
+        };
         #[cfg(feature = "profiler")]
         let prepaint_start = Instant::now();
         self.layout_engine
             .as_mut()
             .unwrap()
             .stretch_auto_size_to_fill(root_layout_id, root_size, scale_factor);
-        root_element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
+        {
+            // Akyba's patch: a profiler zone.
+            profiling::scope!("prepaint");
+            root_element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
+        }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         let inspector_element = self.prepaint_inspector(_inspector_width, cx);
 
-        self.prepaint_deferred_draws(cx);
+        {
+            // Akyba's patch: a profiler zone.
+            profiling::scope!("prepaint deferred");
+            self.prepaint_deferred_draws(cx);
+        }
 
         let mut prompt_element = None;
         let mut active_drag_element = None;
@@ -4564,12 +4581,20 @@ impl Window {
         #[cfg(feature = "profiler")]
         let paint_start = Instant::now();
         self.invalidator.set_phase(DrawPhase::Paint);
-        root_element.paint(self, cx);
+        {
+            // Akyba's patch: a profiler zone.
+            profiling::scope!("paint");
+            root_element.paint(self, cx);
+        }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector(inspector_element, cx);
 
-        self.paint_deferred_draws(cx);
+        {
+            // Akyba's patch: a profiler zone.
+            profiling::scope!("paint deferred");
+            self.paint_deferred_draws(cx);
+        }
 
         if let Some(mut prompt_element) = prompt_element {
             prompt_element.paint(self, cx);

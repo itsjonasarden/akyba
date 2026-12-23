@@ -51,6 +51,10 @@ Every change is marked "Akyba's patch":
   `origin_on_desktop` and `left_button_down` tell a drag from a click once it's over. The card
   beside an assistant is a child window of its window, attached by Akyba itself through the
   window's AppKit handle.
+- `gpui/src/window.rs`, `gpui/src/taffy.rs`: profiler zones (the `profiling` crate GPUI already uses
+  for its frame marks) around the draw's phases (`request_layout`, `prepaint`, `prepaint deferred`,
+  `paint`, `paint deferred`, `scene finish`) and taffy's `compute_layout`, so `pnpm profile` can
+  split a frame. They compile to nothing unless Akyba is built with its `profiling` feature.
 - `gpui-macros/src/derive_inspector_reflection.rs`, `gpui-pre-macros/src/derive_inspector_reflection.rs`:
   `strip_prefix` in place of `str::trim_prefix`, for the same reason. Both of these go when the
   toolchain moves to a Rust that has them.
