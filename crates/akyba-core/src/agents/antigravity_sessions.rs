@@ -45,6 +45,7 @@ pub fn title(home: &Path, id: &str) -> Option<String> {
 
 /// A transcript summed up as a session: `id`, its prompts, when it last did something; `title` and
 /// `cwd` when known.
+#[profiling::function]
 pub fn summarize(
     id: &str,
     lines: impl Iterator<Item = String>,
@@ -84,6 +85,7 @@ pub struct Index {
 impl Index {
     /// Reads what changed under `home`, then gives every session, newest first, each in the folder
     /// `folders` knows it by. Slow the first time: off the main thread.
+    #[profiling::function]
     pub fn refresh(&mut self, home: &Path, folders: &HashMap<String, PathBuf>) -> Vec<Session> {
         let ids: Vec<String> = std::fs::read_dir(home.join("brain"))
             .into_iter()

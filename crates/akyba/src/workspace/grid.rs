@@ -66,6 +66,7 @@ impl Workspace {
         }
     }
 
+    #[profiling::function]
     pub(super) fn render_cell(&self, cell: &Cell, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.layout.focused == Some(cell.id);
         let unseen_states: Vec<AgentState> =
@@ -214,6 +215,7 @@ impl Workspace {
             .into_any_element()
     }
 
+    #[profiling::function]
     pub(super) fn render_grid(&self, cx: &mut Context<Self>) -> AnyElement {
         let maximized = self.layout.maximized;
         let row_sizes: Vec<f32> = self.layout.rows.iter().map(|row| row.size).collect();

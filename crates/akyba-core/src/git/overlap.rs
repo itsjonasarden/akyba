@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 /// The files a checkout changes: since its branch left the default branch, plus anything
 /// uncommitted and new. Relative to the checkout.
+#[profiling::function]
 pub fn changed_files(checkout: &Path) -> BTreeSet<String> {
     let run = |args: &[&str]| {
         crate::git::command(checkout)

@@ -198,8 +198,13 @@ impl Terminal {
 
     /// Feeds program output to the screen and returns what the app should know about.
     pub fn advance(&mut self, bytes: &[u8]) -> Vec<TerminalEvent> {
+        profiling::scope!("terminal parse");
         let mut out = Vec::new();
-        for signal in self.tap.advance(bytes) {
+        let signals = {
+            profiling::scope!("terminal signals");
+            self.tap.advance(bytes)
+        };
+        for signal in signals {
             match signal {
                 Signal::StatusProbe => self.pty.write(PROBE_REPLY),
                 Signal::Status(status) => out.push(TerminalEvent::Status(status)),
@@ -210,7 +215,10 @@ impl Terminal {
         }
         out.extend(self.links.feed(bytes).map(TerminalEvent::PullRequestLink));
         self.answer_scheme_requests(bytes);
-        self.processor.advance(&mut self.term, bytes);
+        {
+            profiling::scope!("terminal alacritty parse");
+            self.processor.advance(&mut self.term, bytes);
+        }
         for event in self.events.drain() {
             match event {
                 // Replies the program asked for: device attributes, cursor position…
@@ -266,6 +274,7 @@ impl Terminal {
     }
 
     /// The screen's text, line by line, as it shows now (not scrolled back), trailing spaces cut.
+    #[profiling::function]
     pub fn screen_text(&self) -> Vec<String> {
         let grid = self.term.grid();
         (0..self.term.screen_lines())

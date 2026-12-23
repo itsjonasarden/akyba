@@ -629,6 +629,7 @@ struct Pushes {
 }
 
 impl Phones {
+    #[profiling::function]
     fn handle(self: &Rc<Self>, event: Event, cx: &mut App) {
         match event {
             Event::Connected(_) => {}
@@ -796,6 +797,7 @@ impl Phones {
     }
 
     /// Another Mac using this Mac's repos: their files, and staging or reverting their changes.
+    #[profiling::function]
     fn answer_files(&self, client: ClientId, message: FromPhone, cx: &mut App) {
         match message {
             FromPhone::ListFiles { root, dir } => {
@@ -1001,6 +1003,7 @@ impl Phones {
         self.welcome(client, id, cx);
     }
 
+    #[profiling::function]
     fn answer(&self, client: ClientId, message: FromPhone, cx: &mut App) {
         match message {
             // Handled before a phone is trusted.
@@ -1104,6 +1107,7 @@ impl Phones {
     }
 
     /// What a phone asks about a repo's groups and pull requests.
+    #[profiling::function]
     fn answer_groups(&self, client: ClientId, message: FromPhone, cx: &mut App) {
         let done = match message {
             FromPhone::NewGroup { repo, name, pane } => {
@@ -1182,6 +1186,7 @@ impl Phones {
 
     /// What a phone reads about a pane besides its terminal (changes, conversation, files,
     /// commands), and the simulators.
+    #[profiling::function]
     fn answer_data(&self, client: ClientId, message: FromPhone, cx: &mut App) {
         match message {
             FromPhone::Changes { pane, scope } => {
@@ -1576,6 +1581,7 @@ impl Phones {
     /// Looks at the panes, and pushes what changed to phones that aren't here. Notifications go
     /// only while the person is away from the Mac, and once per pane until someone has seen it
     /// (`quiet`); the Live Activity keeps up either way.
+    #[profiling::function]
     fn push_tick(self: &Rc<Self>, cx: &mut App) {
         let Some(relay) = relay_url() else { return };
         let views = pane_views(cx);
@@ -1753,6 +1759,7 @@ impl Phones {
     }
 
     /// Sends every allowed phone the list when it changed since it was last sent.
+    #[profiling::function]
     fn send_list_if_changed(&self, cx: &App) {
         if self.trusted.borrow().is_empty() {
             return;
@@ -1796,6 +1803,7 @@ impl Phones {
     }
 
     /// Sizes the pane for the phone, then sends its screen and starts sending its output.
+    #[profiling::function]
     fn attach(&self, client: ClientId, pane: String, size: GridSize, cx: &mut App) {
         let Some((_, _, found)) = find(&pane, cx) else {
             return self.send(client, &ToPhone::Closed { pane });
@@ -1842,6 +1850,7 @@ impl Phones {
     }
 }
 
+#[profiling::function]
 fn send_json(server: &Server, client: ClientId, message: &ToPhone) -> bool {
     serde_json::to_string(message).is_ok_and(|json| server.send_text(client, json))
 }
@@ -1886,6 +1895,7 @@ pub(crate) fn pane_id(window: AnyWindowHandle, tab: TabId) -> String {
 }
 
 /// The repos and panes of every window, as the message phones get.
+#[profiling::function]
 fn list_json(cx: &App) -> Option<String> {
     let mut repos = Vec::new();
     let mut panes = Vec::new();
@@ -2077,6 +2087,7 @@ fn watch_statuses(cx: &mut App) -> Task<()> {
 }
 
 /// Each pane's dev servers, from `lsof` and `ps`, given the panes' shells. Blocks.
+#[profiling::function]
 fn pane_servers(shells: &[(String, u32)]) -> HashMap<String, Vec<u16>> {
     use akyba_core::phone::servers;
     let run = |program: &str, args: &[&str]| {

@@ -555,6 +555,7 @@ fn gh_command(root: &Path) -> Command {
     command
 }
 
+#[profiling::function]
 fn gh(root: &Path, args: &[&str]) -> Option<Output> {
     let output = gh_command(root).args(args).output().ok()?;
     output.status.success().then_some(output)

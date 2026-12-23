@@ -100,6 +100,7 @@ impl FileTree {
     }
 
     /// The visible lines: the root's entries, and those of every open folder beneath them.
+    #[profiling::function]
     pub fn rows(&mut self) -> Vec<Row> {
         let mut rows = Vec::new();
         let root = self.root.clone();
@@ -158,6 +159,7 @@ impl Ignored {
 
 /// One folder's entries, as the tree lists them: each name, whether it's a folder, and whether
 /// git ignores it. For another Mac's Akyba showing this repo's tree (Machines).
+#[profiling::function]
 pub fn entries(root: &Path, dir: &Path) -> Vec<(String, bool, bool)> {
     read_dir(root, dir).into_iter().map(|child| (child.name, child.is_dir, child.ignored)).collect()
 }
@@ -167,6 +169,7 @@ const NEVER: [&str; 2] = [".git", ".DS_Store"];
 
 /// A folder's entries: folders first, then files, each by name ignoring case, marked when the
 /// repository's `.gitignore` files (read from `root` down) ignore them.
+#[profiling::function]
 fn read_dir(root: &Path, dir: &Path) -> Vec<Child> {
     let kept: HashSet<PathBuf> = kept_by_git(root, dir);
     let mut children: Vec<Child> = std::fs::read_dir(dir)
@@ -189,6 +192,7 @@ fn read_dir(root: &Path, dir: &Path) -> Vec<Child> {
 }
 
 /// The entries of `dir` that git doesn't ignore.
+#[profiling::function]
 fn kept_by_git(root: &Path, dir: &Path) -> HashSet<PathBuf> {
     ignore::WalkBuilder::new(dir)
         .max_depth(Some(1))

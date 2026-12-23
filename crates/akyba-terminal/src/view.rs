@@ -246,10 +246,12 @@ impl TerminalView {
     }
 
     fn handle_output(&mut self, batch: Vec<PtyEvent>, cx: &mut Context<Self>) {
+        profiling::scope!("terminal output");
         let mut events = Vec::new();
         for item in batch {
             match item {
                 PtyEvent::Output(bytes) => {
+                    crate::element::stats::output(bytes.len());
                     events.extend(self.terminal.advance(&bytes));
                     self.tell(Tap::Output(&bytes));
                 }
@@ -794,6 +796,7 @@ impl TerminalView {
 }
 
 impl Render for TerminalView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A change of appearance redraws every terminal; programs that asked hear of it here.
         self.terminal.report_scheme();

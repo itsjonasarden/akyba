@@ -72,6 +72,7 @@ struct Shared {
 
 impl Shared {
     fn clients(&self) -> std::sync::MutexGuard<'_, HashMap<ClientId, SyncSender<Message>>> {
+        profiling::scope!("lock wait: phone clients");
         self.clients.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -133,6 +134,7 @@ impl Server {
         self.shared.clients().remove(&client);
     }
 
+    #[profiling::function]
     fn send(&self, client: ClientId, message: Message) -> bool {
         let mut clients = self.shared.clients();
         let Some(queue) = clients.get(&client) else { return false };
@@ -202,6 +204,7 @@ fn serve(mut stream: TcpStream, shared: &Arc<Shared>, events: &async_channel::Se
 }
 
 /// The request's head, up to its blank line, and whatever came after it.
+#[profiling::function]
 fn read_head(stream: &mut impl Read) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0; 4096];

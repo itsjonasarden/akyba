@@ -1926,6 +1926,7 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // What a command asks for is typed in its terminal.
         self.agents.update(cx, |agents, cx| agents.answer(window, cx));

@@ -20,6 +20,7 @@ sha2 = "0.11"
 # The Mac's own stats for Machines; already built for a dependency, so nothing new to compile.
 sysinfo = { version = "0.31", default-features = false, features = ["system", "network", "disk"] }
 toml_edit.workspace = true
+profiling.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

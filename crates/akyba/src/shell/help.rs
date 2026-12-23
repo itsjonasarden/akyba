@@ -162,6 +162,7 @@ fn note_section((index, section): (usize, &whats_new::Section)) -> gpui_kit::Any
 }
 
 impl Render for WhatsNew {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let quiet = |words: &str| {
             div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(words.to_owned())

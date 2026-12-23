@@ -121,7 +121,11 @@ impl SessionsView {
             let sessions = cx
                 .background_spawn(async move {
                     let home = akyba_core::agents::prompts::claude_home();
-                    let mut index = INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    profiling::scope!("sessions refresh");
+                    let mut index = {
+                        profiling::scope!("lock wait: sessions index");
+                        INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                    };
                     let mut sessions = home.map(|home| index.refresh(&home)).unwrap_or_default();
                     if let Some(home) = Agent::Codex.home().filter(|home| home.is_dir()) {
                         let mut codex = CODEX_INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -243,6 +247,7 @@ impl SessionsView {
 }
 
 impl Render for SessionsView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.query.read(cx).value().trim().to_owned();
         let mut list =

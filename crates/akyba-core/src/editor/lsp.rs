@@ -197,6 +197,7 @@ pub fn frame(message: &Value) -> Vec<u8> {
 }
 
 /// Reads the next message, or `None` when the stream has ended.
+#[profiling::function]
 pub fn read_message(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
     let mut length = None;
     loop {
@@ -384,6 +385,7 @@ impl Server {
             .unwrap_or_default()
     }
 
+    #[profiling::function]
     fn send(&self, message: Value) {
         let mut outbox = lock(&self.outbox);
         if outbox.ready {
@@ -394,12 +396,14 @@ impl Server {
         }
     }
 
+    #[profiling::function]
     fn write(&self, message: &Value) {
         if let Some(stdin) = lock(&self.stdin).as_mut() {
             let _ = stdin.write_all(&frame(message)).and_then(|()| stdin.flush());
         }
     }
 
+    #[profiling::function]
     fn receive(&self, message: &Value, on_notification: &impl Fn(&str, Value)) {
         let method = message.get("method").and_then(Value::as_str).map(str::to_owned);
         let id = message.get("id").cloned();
@@ -466,6 +470,7 @@ impl Drop for Server {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    profiling::scope!("lock wait: lsp");
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -568,6 +573,7 @@ pub fn word_before(line: &str, end: usize) -> &str {
 /// match and the server's own sort key. A prefix in the same case beats one in any case, which
 /// beats the typed letters starting words (`gEBI`, `get_by`), which beats them merely in order.
 /// Ties keep the server's order.
+#[profiling::function]
 pub fn rank(typed: &str, candidates: &[(&str, &str)], limit: usize) -> Vec<usize> {
     let typed_lower = typed.to_lowercase();
     let mut scored: Vec<(u8, usize, &str, usize)> = candidates

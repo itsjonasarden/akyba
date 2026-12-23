@@ -1436,6 +1436,7 @@ impl AssistantsView {
 }
 
 impl Render for AssistantsView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = div().flex().w_full().h(chrome::dialog_room(window, px(540.)));
         if cx.try_global::<super::Shown>().is_none() {

@@ -531,6 +531,7 @@ fn edges(view: &LineageView, lit: Option<&[bool]>) -> impl IntoElement {
 }
 
 impl Render for LineageView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let resized = self.bounds.get().is_some_and(|bounds| Some(bounds.size) != self.fitted_size);
         if resized && !self.moved && self.loaded {

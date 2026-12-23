@@ -62,13 +62,17 @@ impl Pictures {
         self.next = change.filter(|_| self.moves(window)).map(|change| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(change).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
+                let _ = this.update(cx, |_, cx| {
+                    profiling::scope!("assistant pictures: next image");
+                    cx.notify();
+                });
             })
         });
     }
 }
 
 impl Render for Pictures {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let still = crate::shell::less_motion();

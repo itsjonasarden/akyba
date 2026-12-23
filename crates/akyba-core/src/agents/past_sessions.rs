@@ -75,6 +75,7 @@ impl Session {
 
 /// Sums up one transcript; `None` when it holds no prompt of yours (a session that never began).
 #[must_use]
+#[profiling::function]
 pub fn summarize(id: &str, lines: impl Iterator<Item = String>) -> Option<Session> {
     let mut session = Session { id: id.to_owned(), ..Session::default() };
     let (mut custom, mut generated) = (None, None);
@@ -128,6 +129,7 @@ pub struct Index {
 impl Index {
     /// Reads what changed under `claude_home`'s projects, then gives every session, newest first.
     /// Slow the first time: off the main thread.
+    #[profiling::function]
     pub fn refresh(&mut self, claude_home: &Path) -> Vec<Session> {
         let mut seen = Vec::new();
         let projects = std::fs::read_dir(claude_home.join("projects")).into_iter().flatten().flatten();

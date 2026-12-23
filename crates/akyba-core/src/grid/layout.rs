@@ -97,6 +97,7 @@ pub struct Layout {
 
 impl Layout {
     /// The grid's shape, for saving. Tabs are listed by `tabs()` in the same order.
+    #[profiling::function]
     pub fn shape(&self) -> Shape {
         let focused = self.focused.and_then(|id| self.position(id)).map(|at| (at.row, at.cell));
         let rows = self
@@ -121,6 +122,7 @@ impl Layout {
     /// A grid of `shape`, filled with `tabs` in order. Cells left without tabs (too few given)
     /// are dropped, and so are rows left without cells. A cell saved with several tabs, from
     /// before each pane held one terminal, becomes as many panes side by side in its place.
+    #[profiling::function]
     pub fn from_shape(shape: &Shape, tabs: &[TabId]) -> Self {
         let mut layout = Self::default();
         let mut next = tabs.iter().copied();

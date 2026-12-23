@@ -14,6 +14,9 @@ capture = ["dep:gpui", "dep:gpui_platform"]
 # Akyba's own Tailscale node, so phones reach it from anywhere: links libtailscale, built first by
 # scripts/libtailscale.sh (needs Go). Without it, phones reach Akyba only on this Mac.
 tailscale = ["akyba-tailscale/embedded"]
+# Tracy's zones, frame marks, plots and allocation tracking, for `pnpm profile`. Off in every
+# build that ships: without it the zones compile to nothing.
+profiling = ["dep:tracy-client", "profiling/profile-with-tracy", "akyba-terminal/profiling"]
 
 [dependencies]
 akyba-core.workspace = true
@@ -100,6 +103,8 @@ gpui_platform = { version = "=0.3.0", features = ["test-support"], optional = tr
 # Decodes the live simulator's frames into pixels GPUI draws at once (and PNG for captures).
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 mdns-sd = "0.22.1"
+profiling.workspace = true
+tracy-client = { workspace = true, optional = true }
 
 [dev-dependencies]
 chrono.workspace = true

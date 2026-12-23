@@ -66,6 +66,7 @@ impl Pty {
         thread::Builder::new().name("pty-read".into()).spawn(move || {
             let mut buffer = vec![0; READ_CHUNK];
             while let Ok(read) = reader.read(&mut buffer) {
+                profiling::scope!("pty read");
                 if read == 0 || output.send_blocking(PtyEvent::Output(buffer[..read].to_vec())).is_err() {
                     break;
                 }

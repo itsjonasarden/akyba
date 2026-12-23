@@ -219,6 +219,7 @@ impl FilesView {
     }
 
     /// The rows again; a linked tree asks for the folders it shows without listings.
+    #[profiling::function]
     fn reflow(&mut self, cx: &mut Context<Self>) {
         self.rows = self.tree.rows();
         let Some((machine, root)) = self.linked.clone() else { return };
@@ -274,6 +275,7 @@ impl FilesView {
     /// Re-reads the folders whose entries changed, and git's view of everything. `changed` holds
     /// only paths git doesn't ignore: the ignored ones builds write by the thousand (`target/`,
     /// `node_modules/`) change nothing the tree shows or git reports.
+    #[profiling::function]
     fn files_changed(&mut self, changed: &[PathBuf], cx: &mut Context<Self>) {
         cx.emit(FilesEvent::Changed(changed.to_vec()));
         let folders: HashSet<PathBuf> = changed
@@ -293,6 +295,7 @@ impl FilesView {
 
     /// Reads which files are changed; `touched` are the ones just written, so an open review of one
     /// follows though it was changed already.
+    #[profiling::function]
     fn refresh_git(&mut self, touched: Vec<PathBuf>, cx: &mut Context<Self>) {
         // A linked tree hears git's word with its listings.
         if self.linked.is_some() {
@@ -669,6 +672,7 @@ impl FilesView {
         Some(crate::shell::menu::render_at("file-menu", items, *position, pick, dismiss, cx))
     }
 
+    #[profiling::function]
     fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = self.rows[index].clone();
         let selected = self.picked.contains(&row.path);
@@ -819,6 +823,7 @@ struct DraggedEntry {
 }
 
 impl Render for DraggedEntry {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         chrome::floating(div())
             .px(len(space::SPACE_3))
@@ -915,6 +920,7 @@ pub fn trash(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Render for FilesView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = self.tree.root().to_owned();
         div()

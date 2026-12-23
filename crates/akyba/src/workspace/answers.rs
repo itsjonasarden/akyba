@@ -302,6 +302,7 @@ impl Workspace {
     /// Makes a conversation view for each pane in front that shows one, and lets go of the rest.
     /// The keyboard follows: a terminal that had it while its conversation shows hands it to the
     /// message box, and a message box that had it hands it back to the terminal.
+    #[profiling::function]
     pub(super) fn sync_conversations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let showing: HashSet<TabId> = self
             .layout

@@ -257,6 +257,7 @@ pub struct EditorView {
 
 impl EditorView {
     /// Opens `path` in a tab, or brings its tab forward if it is already open.
+    #[profiling::function]
     pub fn open(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
         self.front = Front::File;
@@ -325,6 +326,7 @@ impl EditorView {
 
     /// Asks a server that reports problems only when asked (TypeScript 7) for the file's, after
     /// `delay`; a newer change cancels the question.
+    #[profiling::function]
     fn pull_diagnostics(&mut self, index: usize, delay: Duration, cx: &mut Context<Self>) {
         let Some(file) = self.files.get_mut(index) else { return };
         let Some(document) = file
@@ -518,6 +520,7 @@ impl EditorView {
         Some(status)
     }
 
+    #[profiling::function]
     fn server_event(&mut self, event: lsp::Event, cx: &mut Context<Self>) {
         if std::env::var_os("AKYBA_LSP_DEBUG").is_some() {
             match &event {
@@ -975,6 +978,7 @@ impl EditorView {
 
     /// Files changed on disk: an open copy without unsaved changes reloads; one with them asks.
     /// Another Mac's open files among them are read again through the link.
+    #[profiling::function]
     pub fn files_changed(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         for file in &self.files {
             if let Some(linked) = file.linked.as_ref().filter(|_| paths.contains(&file.path)) {
@@ -2444,6 +2448,7 @@ impl EditorView {
 }
 
 impl Render for EditorView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let wanted = cx.try_global::<crate::settings::EditorSettings>().cloned().unwrap_or_default();
         if self.applied.as_ref() != Some(&wanted) {

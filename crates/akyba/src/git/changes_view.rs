@@ -180,6 +180,7 @@ impl ChangesView {
     }
 
     /// Reads the changes again, off the main thread.
+    #[profiling::function]
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if let Some((machine, root)) = self.linked.clone() {
             let ask = akyba_core::phone::protocol::FromPhone::GitState { root, branch: self.reviewing_branch };
@@ -214,6 +215,7 @@ impl ChangesView {
     /// Shows what was read of git, here or on another Mac; an open review is given new files only
     /// when its patch changed.
     #[expect(clippy::too_many_arguments, reason = "what one read of git gives")]
+    #[profiling::function]
     fn take(
         &mut self,
         patch: String,
@@ -264,6 +266,7 @@ impl ChangesView {
         (0..self.files.len()).filter(|index| self.group_of(&self.files[*index]) == group).collect()
     }
 
+    #[profiling::function]
     fn rebuild_items(&mut self) {
         let mut items = Vec::new();
         for group in [Group::Conflicted, Group::Tracked, Group::Untracked] {
@@ -649,6 +652,7 @@ impl ChangesView {
             .into_any_element()
     }
 
+    #[profiling::function]
     fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let file = &self.files[index];
         let path = file.path().to_string();
@@ -762,6 +766,7 @@ pub fn stats(added: usize, removed: usize) -> impl IntoElement {
 }
 
 impl Render for ChangesView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = if self.loaded && self.files.is_empty() {
             div()

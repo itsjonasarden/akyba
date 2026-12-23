@@ -147,6 +147,7 @@ pub struct Habit {
 /// changed, before and after. Only counts and the names of tools they were asked about: never a draft's
 /// words or a call's, which may repeat what came from outside.
 #[must_use]
+#[profiling::function]
 pub fn habits(messages: &[Message], edits: &[(usize, usize)], now: i64) -> Vec<Habit> {
     let mut habits = Vec::new();
     let mut found = |words: String| habits.push(Habit { id: format!("h{}", habits.len() + 1), words });
@@ -214,6 +215,7 @@ pub fn schema() -> Value {
 
 /// What it's asked, over the person's own messages and their habits; none when there's nothing of either.
 #[must_use]
+#[profiling::function]
 pub fn prompt(messages: &[Message], habits: &[Habit], refused: &[String], now: i64) -> Option<String> {
     let theirs = messages.iter().filter(|message| message.from == From::You && message.at > now - LOOKS_BACK);
     let theirs: Vec<String> = theirs

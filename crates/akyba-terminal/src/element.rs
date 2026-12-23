@@ -63,6 +63,24 @@ pub mod stats {
     pub fn take() -> (u64, std::time::Duration) {
         (FRAMES.swap(0, Ordering::Relaxed), std::time::Duration::from_nanos(NANOS.swap(0, Ordering::Relaxed)))
     }
+
+    /// Program output read by every terminal since start, for the profiler's plot. Counted only in
+    /// the profiling build.
+    #[cfg(feature = "profiling")]
+    static OUTPUT: AtomicU64 = AtomicU64::new(0);
+
+    #[inline]
+    #[cfg_attr(not(feature = "profiling"), expect(unused_variables, reason = "counted only when profiling"))]
+    pub(crate) fn output(bytes: usize) {
+        #[cfg(feature = "profiling")]
+        OUTPUT.fetch_add(u64::try_from(bytes).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
+    /// Program output read since start.
+    #[cfg(feature = "profiling")]
+    pub fn output_bytes() -> u64 {
+        OUTPUT.load(Ordering::Relaxed)
+    }
 }
 /// Line height as a multiple of the font size: the design system's `terminal` style, 18 on 12,
 /// whatever size the text is set to.
@@ -181,6 +199,7 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Frame {
+        profiling::scope!("terminal layout");
         let started = std::time::Instant::now();
         let frame = self.layout(bounds, window, cx);
         stats::record(u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX));
@@ -197,6 +216,7 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        profiling::scope!("terminal paint");
         // A terminal sized for a phone can be taller than its pane.
         window.with_content_mask(Some(ContentMask { bounds }), |window| paint_frame(frame, window, cx));
     }

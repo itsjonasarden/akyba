@@ -48,6 +48,7 @@ impl FileState {
 
 /// Changed files by absolute path, from `git status` in `repo`. Empty when `repo` is not a git
 /// repository or git is missing.
+#[profiling::function]
 pub fn status(repo: &Path) -> HashMap<PathBuf, FileState> {
     let Ok(output) = command(repo)
         // A read must not write: without this, `git status` refreshes .git/index, which the file
@@ -75,6 +76,7 @@ pub fn changes_moved<S: std::hash::BuildHasher>(
 }
 
 /// The repository's top folder, which `git status` paths are relative to.
+#[profiling::function]
 pub fn toplevel(dir: &Path) -> Option<PathBuf> {
     let output = command(dir).args(["rev-parse", "--show-toplevel"]).output().ok()?;
     output.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
@@ -82,6 +84,7 @@ pub fn toplevel(dir: &Path) -> Option<PathBuf> {
 
 /// Parses `git status --porcelain=v1 -z`: entries of `XY path`, NUL-separated; a rename or copy
 /// is followed by its old path as one more entry.
+#[profiling::function]
 pub fn parse_porcelain(raw: &[u8]) -> Vec<(PathBuf, FileState)> {
     let mut entries = raw.split(|byte| *byte == 0).filter(|entry| entry.len() > 3);
     let mut files = Vec::new();
@@ -125,6 +128,7 @@ pub struct Change {
 
 /// Reads `git status --porcelain=v1 -z` for staging: the first column is the index (staged), the
 /// second the working tree (not staged yet).
+#[profiling::function]
 pub fn parse_changes(raw: &[u8]) -> Vec<Change> {
     let mut entries = raw.split(|byte| *byte == 0).filter(|entry| entry.len() > 3);
     let mut changes = Vec::new();
@@ -145,6 +149,7 @@ pub fn parse_changes(raw: &[u8]) -> Vec<Change> {
 }
 
 /// The changed files in `repo`, for staging.
+#[profiling::function]
 pub fn changes(repo: &Path) -> Vec<Change> {
     let Some(top) = toplevel(repo) else { return Vec::new() };
     let Ok(output) = git(&top).args(["status", "--porcelain=v1", "-z", "--untracked-files=all"]).output() else {
@@ -210,6 +215,7 @@ pub enum Scope {
 }
 
 /// The unified diff for `scope` in `repo`, new files included. Empty outside a repository.
+#[profiling::function]
 pub fn patch(repo: &Path, scope: Scope) -> String {
     let base = match scope {
         Scope::Uncommitted => "HEAD".to_owned(),
@@ -229,22 +235,26 @@ pub fn patch(repo: &Path, scope: Scope) -> String {
 
 /// What one commit changed: against its first parent (so a merge shows what it brought in), or
 /// everything, for the first commit.
+#[profiling::function]
 pub fn commit_patch(repo: &Path, hash: &str) -> String {
     run(repo, &["show", "--no-color", "--no-ext-diff", "-M", "--first-parent", "--format=", hash]).unwrap_or_default()
 }
 
 /// The commit checked out, in full, or `None` outside a repository.
+#[profiling::function]
 pub fn head(repo: &Path) -> Option<String> {
     run(repo, &["rev-parse", "HEAD"]).map(|sha| sha.trim().to_owned())
 }
 
 /// The checked-out branch, or `None` when detached or outside a repository.
+#[profiling::function]
 pub fn branch(repo: &Path) -> Option<String> {
     run(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map(|name| name.trim().to_owned())
 }
 
 /// How many commits the current branch has that its upstream doesn't, and the other way round:
 /// what a push would send and a pull would bring. `None` without an upstream.
+#[profiling::function]
 pub fn ahead_behind(repo: &Path) -> Option<(usize, usize)> {
     let counts = run(repo, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])?;
     parse_counts(&counts)
@@ -256,6 +266,7 @@ fn parse_counts(counts: &str) -> Option<(usize, usize)> {
 }
 
 /// Where the current branch left the default branch (`origin/HEAD`, else `main` or `master`).
+#[profiling::function]
 pub fn merge_base(repo: &Path) -> Option<String> {
     let default_branch = crate::git::worktrees::default_branch(repo)?;
     run(repo, &["merge-base", "HEAD", &default_branch]).map(|sha| sha.trim().to_owned())
@@ -263,6 +274,7 @@ pub fn merge_base(repo: &Path) -> Option<String> {
 
 /// How many commits the current branch has that the default branch hasn't: 0 on the default
 /// branch itself, or when there's no default branch to compare with.
+#[profiling::function]
 pub fn commits_past_base(repo: &Path) -> usize {
     merge_base(repo)
         .and_then(|base| run(repo, &["rev-list", "--count", &format!("{base}..HEAD")]))
@@ -272,6 +284,7 @@ pub fn commits_past_base(repo: &Path) -> usize {
 
 /// The main checkout of the repository `dir` is in: itself for a normal checkout, the original
 /// for a linked worktree (`git worktree add`), so a ticket's worktree belongs to its repository.
+#[profiling::function]
 pub fn main_worktree(dir: &Path) -> Option<PathBuf> {
     let common = run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
     let common = PathBuf::from(common.trim());
@@ -383,6 +396,7 @@ pub fn origin_url(repo: &Path) -> Option<String> {
     run(repo, &["remote", "get-url", "origin"]).map(|url| url.trim().to_owned()).filter(|url| !url.is_empty())
 }
 
+#[profiling::function]
 fn run(repo: &Path, args: &[&str]) -> Option<String> {
     let output = git(repo).args(args).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())

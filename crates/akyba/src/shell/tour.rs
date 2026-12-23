@@ -171,6 +171,7 @@ fn showing_in(window: &Window) -> Option<Showing> {
 }
 
 /// Whether the tour shows in `window`.
+#[profiling::function]
 pub fn is_showing(window: &Window) -> bool {
     showing_in(window).is_some()
 }
@@ -341,6 +342,7 @@ pub fn workspace_drawn(window: &Window) {
 
 /// The tour's layer over the whole window while it shows there; else a hint, if one is due, with
 /// nothing dimmed. The tour owns the screen: a hint never shows with it.
+#[profiling::function]
 pub fn overlay(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = window.window_handle().window_id();
     // The parts were noted as the workspace was last drawn, before this frame.

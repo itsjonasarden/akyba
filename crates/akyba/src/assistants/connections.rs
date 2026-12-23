@@ -667,6 +667,7 @@ impl Connections {
 }
 
 impl Render for Connections {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(assistant) = self.settings(cx) else { return div().into_any_element() };
         let agent = assistant.engine.agent;

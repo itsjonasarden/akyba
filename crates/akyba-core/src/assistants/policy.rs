@@ -147,6 +147,7 @@ pub type Known = BTreeMap<String, BTreeMap<String, Met>>;
 
 /// Meets the tools of the servers in `given` that haven't been met yet, and stops believing one that
 /// now says it changes things. Answers whether anything changed.
+#[profiling::function]
 pub fn meet(known: &mut Known, given: &[String], servers: &[Found]) -> bool {
     let mut changed = false;
     for server in servers.iter().filter(|server| given.contains(&server.key) && !server.tools.is_empty()) {
@@ -254,6 +255,7 @@ impl Leaves<'_> {
 
     /// A server's tools as its permissions show them, by name in each group.
     #[must_use]
+    #[profiling::function]
     pub fn rows(&self, server: &Found) -> Vec<ToolRow> {
         let mut rows: Vec<ToolRow> = server
             .tools

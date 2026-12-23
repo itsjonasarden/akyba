@@ -618,6 +618,7 @@ impl StatusBar {
 }
 
 impl Render for StatusBar {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // While a linked Mac's repository shows, its editor; what this Mac's has (problems, services,
         // its branch) is hidden with it.

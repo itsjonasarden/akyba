@@ -62,6 +62,7 @@ impl Hunk {
 }
 
 /// Every hunk of a `git diff` patch, in order.
+#[profiling::function]
 pub fn parse(diff: &str) -> Vec<Hunk> {
     let mut hunks = Vec::new();
     let mut header = String::new();

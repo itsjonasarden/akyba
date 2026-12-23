@@ -827,6 +827,7 @@ impl Conversation {
 }
 
 impl Render for Conversation {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let written = !self.composer.read(cx).value().trim().is_empty();
         let send = send_button(written).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));

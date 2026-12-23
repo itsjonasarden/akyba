@@ -669,6 +669,7 @@ fn repository_row(project: &Path) -> gpui_kit::Div {
 }
 
 impl Render for Setup {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(offer) = self.offer.clone() {
             return self.render_offer(&offer, window, cx);

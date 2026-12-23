@@ -405,6 +405,7 @@ impl Jobs {
 }
 
 impl Render for Jobs {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = crate::git::worktrees_view::now();
         let rows: Vec<AnyElement> = self.shown.iter().map(|shown| self.render_job(shown, now, cx)).collect();

@@ -243,6 +243,7 @@ impl Service {
     ///
     /// # Errors
     /// Why it can't be, in words for the person.
+    #[profiling::function]
     pub fn begin(&self, mut assistant: Assistant, talks: &Personality, now: i64) -> Result<Assistant, String> {
         let talks = talks.checked()?;
         assistant.notify.status = None;
@@ -268,6 +269,7 @@ impl Service {
     ///
     /// # Errors
     /// Why it can't be, in words.
+    #[profiling::function]
     pub fn rewrite(&self, id: &str, text: &str, now: i64) -> Result<Option<Message>, String> {
         let text = text.trim();
         if self.get(id).is_none() {
@@ -304,6 +306,7 @@ impl Service {
     /// Has the assistant take in what the person wrote that it does: one turn sets its jobs up and says
     /// so. Those that came from the old words and aren't in the new ones go. Blocks for as long as that
     /// takes.
+    #[profiling::function]
     pub fn take_in(&self, id: &str, message: &Message, now: i64) {
         let Some(assistant) = self.get(id) else { return };
         let _answering = Answering::of(self, id);
@@ -407,6 +410,7 @@ impl Service {
         }
     }
 
+    #[profiling::function]
     fn try_set_job(
         &self,
         assistant: &Assistant,
@@ -876,6 +880,7 @@ impl Service {
         });
     }
 
+    #[profiling::function]
     fn finish(&self, assistant: &Assistant, job: &Job, now: i64) {
         let message = self.with_files(&assistant.id, |home| {
             Thread::at(&home.thread()).messages().last().map_or(1, |last| last.id + 1)

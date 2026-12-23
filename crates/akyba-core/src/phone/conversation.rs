@@ -246,6 +246,7 @@ fn codex_images(payload: &Value, id: &str, pictures: &mut Reading) -> Vec<Image>
 
 /// The picture `id` (an [`Image`]'s) in a conversation's lines: Codex's rollout when `codex`, else
 /// Claude Code's transcript.
+#[profiling::function]
 pub fn picture(lines: impl Iterator<Item = String>, codex: bool, id: &str) -> Option<Picture> {
     let mut pictures = Reading { wanted: Some(id.to_owned()), ..Reading::default() };
     if codex {
@@ -427,6 +428,7 @@ pub fn claude(lines: impl Iterator<Item = String>) -> Vec<Turn> {
 }
 
 /// [`claude`], with the model that answered last (`claude-opus-5-5`), when the transcript says.
+#[profiling::function]
 pub fn claude_with_model(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<String>) {
     let mut reading = Reading::none();
     let turns = claude_reading(lines, &mut reading);
@@ -471,6 +473,7 @@ impl TranscriptFile {
     /// Reads what was appended to `path` since the last read. A line still being written is left
     /// for the next. Answers the first turn that's new or changed (0 when it started over), or none
     /// when nothing is. Blocks.
+    #[profiling::function]
     pub fn read(&mut self, path: &std::path::Path) -> std::io::Result<Option<usize>> {
         use std::io::{Read as _, Seek as _};
         use std::os::unix::fs::MetadataExt as _;
@@ -551,6 +554,7 @@ pub fn subagent(lines: impl Iterator<Item = String>) -> Vec<Turn> {
 
 /// Marks each subagent's call in the conversation with its id: `links` maps the call's tool use
 /// to the subagent.
+#[profiling::function]
 pub fn link_agents<S: std::hash::BuildHasher>(
     turns: &mut [Turn],
     links: &std::collections::HashMap<String, String, S>,
@@ -807,6 +811,7 @@ pub fn codex(lines: impl Iterator<Item = String>) -> Vec<Turn> {
 }
 
 /// A Codex conversation's turns, and the model its last turn ran on.
+#[profiling::function]
 pub fn codex_with_model(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<String>) {
     let mut reading = Reading::none();
     let turns = codex_reading(lines, &mut reading);
@@ -1039,6 +1044,7 @@ fn antigravity_output(content: &str) -> String {
 /// An Antigravity conversation, from its `transcript.jsonl`: what you asked (inside
 /// `<USER_REQUEST>`), the agent's answers and its tool steps, each finished by the result that
 /// follows it; and the model it last ran on.
+#[profiling::function]
 pub fn antigravity(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<String>) {
     let mut turns: Vec<Turn> = Vec::new();
     let mut model = None;
@@ -1118,6 +1124,7 @@ pub fn trimmed(mut turn: Turn) -> (Turn, bool) {
 
 /// The page of `turns` that ends just before the turn `before` (the newest page without one),
 /// at most `PAGE` turns, with long texts cut.
+#[profiling::function]
 pub fn page(turns: Vec<Turn>, before: Option<&str>) -> Page {
     let end = before.and_then(|id| turns.iter().position(|turn| turn.id == id)).unwrap_or(turns.len());
     let start = end.saturating_sub(PAGE);

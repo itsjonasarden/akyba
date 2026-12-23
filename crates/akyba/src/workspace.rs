@@ -495,6 +495,7 @@ struct DraggedTab {
 }
 
 impl Render for DraggedTab {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .px(len(space::SPACE_3))
@@ -522,6 +523,7 @@ struct DraggedGroup {
 
 impl Render for DraggedGroup {
     /// The row lifted off the list, on the surface of what floats, under the pointer.
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         chrome::floating(div())
             .px(len(space::SPACE_2))
@@ -587,6 +589,7 @@ enum GridDivider {
 struct DividerPreview;
 
 impl Render for DividerPreview {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
@@ -2806,6 +2809,7 @@ impl Workspace {
     /// The sidebar: the folder's header, its groups, the files or changes, then the pull requests
     /// under them when gh is signed in. Another Mac's repo shows its panes there instead: its files
     /// stay on that Mac.
+    #[profiling::function]
     fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let switch = self.render_sidebar_switch(cx);
         let heights = self.sidebar_heights(cx);
@@ -2863,6 +2867,7 @@ impl Workspace {
 
     /// Sidebar | (editor / grid) | tickets, with draggable dividers. The panels stay in the same
     /// place in the tree when toggled, so terminals never restart. A maximised pane covers them all.
+    #[profiling::function]
     fn render_workbench(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panels = self.panels.on_screen(self.covered());
         // Another Mac's repo has an editor of its own, its files read and saved through the link.
@@ -3054,6 +3059,7 @@ impl Workspace {
     /// Copy and paste: in the focused terminal, unless the keyboard is in a text field (the editor,
     /// a dialog's input), which gets them instead. ⌘V and ⌘C reach Akyba first, through the Edit
     /// menu, so without this a token pasted into `.env` would be typed into the agent's pane.
+    #[profiling::function]
     fn clipboard_actions(element: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
         element
             .offer(
@@ -3117,6 +3123,7 @@ impl Workspace {
     /// The palettes, and the views the command palette opens by name.
     #[expect(clippy::too_many_lines, reason = "the actions, one after the other")]
     fn palette_actions(element: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
+        profiling::function_scope!();
         element
             .offer(linked, cx.listener(|this, _: &ToggleTickets, window, cx| this.toggle_tickets(window, cx)))
             .offer(
@@ -3327,6 +3334,8 @@ impl Workspace {
 impl Render for Workspace {
     #[expect(clippy::too_many_lines, reason = "the window's actions, one to a line")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        profiling::function_scope!();
+        crate::profiler::panes(self.layout.tabs().count());
         crate::shell::menu::note_window(window);
         crate::shell::tour::workspace_drawn(window);
         // Its Mac was removed in Settings: back to this Mac's, rather than a sidebar with no name. Unsaved

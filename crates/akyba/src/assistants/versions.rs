@@ -155,6 +155,7 @@ impl Versions {
 }
 
 impl Render for Versions {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = super::now();
         let rows: Vec<AnyElement> = (self.shown.versions.iter().enumerate())

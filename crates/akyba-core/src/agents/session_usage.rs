@@ -41,6 +41,7 @@ pub fn iso_to_unix(text: &str) -> Option<i64> {
 
 /// The tokens of the replies in a transcript since `since` (Unix seconds; `None` for all of them).
 /// A reply is written once per part, each with the same usage, so each counts once.
+#[profiling::function]
 pub fn read(lines: impl Iterator<Item = String>, since: Option<i64>) -> Tokens {
     let mut tally = Tally::default();
     for line in lines {
@@ -63,6 +64,7 @@ pub struct Tally {
 impl Tally {
     /// Reads what `path` gained since the last read: a line still being written waits for the
     /// next one. A different file, or one that shrank, is read from the start.
+    #[profiling::function]
     pub fn read_new(&mut self, path: &std::path::Path) {
         use std::io::{BufRead as _, Seek as _};
         let Ok(mut file) = std::fs::File::open(path) else { return };

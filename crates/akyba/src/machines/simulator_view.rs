@@ -473,6 +473,7 @@ impl Focusable for SimulatorView {
 }
 
 impl Render for SimulatorView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(simulator) = self.simulator.clone() else {
             return div()

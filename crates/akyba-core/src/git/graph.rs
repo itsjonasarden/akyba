@@ -33,6 +33,7 @@ impl Commit {
 }
 
 /// The newest `limit` commits of every branch in `repo`.
+#[profiling::function]
 pub fn log(repo: &Path, limit: usize) -> Vec<Commit> {
     let output = crate::git::command(repo)
         .args(["--no-optional-locks", "log", "--all", "--topo-order", FORMAT, &format!("-n{limit}")])
@@ -43,6 +44,7 @@ pub fn log(repo: &Path, limit: usize) -> Vec<Commit> {
     }
 }
 
+#[profiling::function]
 pub fn parse(raw: &str) -> Vec<Commit> {
     raw.split('\u{1e}')
         .filter_map(|record| {
@@ -88,6 +90,7 @@ pub struct Row {
     pub width: usize,
 }
 
+#[profiling::function]
 pub fn layout(commits: &[Commit]) -> Vec<Row> {
     let mut lanes: Vec<Option<&str>> = Vec::new();
     let mut rows = Vec::with_capacity(commits.len());

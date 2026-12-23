@@ -523,6 +523,7 @@ fn panels() -> impl IntoElement {
 }
 
 impl Render for GalleryView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = chrome::look();
         let column = || div().flex().flex_col().flex_1().min_w_0().gap(len(chrome::pane_gap()));

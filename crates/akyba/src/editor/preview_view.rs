@@ -130,6 +130,7 @@ impl PreviewView {
 pub const TOOL_WIDTH: f32 = 168.;
 
 impl Render for PreviewView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let names: Vec<chrome::Choice> = self
             .servers

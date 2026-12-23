@@ -196,6 +196,7 @@ impl Palette {
 }
 
 impl Render for Palette {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<AnyElement> = self
             .shown

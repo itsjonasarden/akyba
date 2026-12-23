@@ -55,6 +55,7 @@ pub fn score(query: &str, text: &str) -> Option<i64> {
 
 /// The indices of `texts` that match `query`, best first, at most `limit`. Matches scoring under
 /// half the best are left out: they only share scattered letters.
+#[profiling::function]
 pub fn rank<'a>(query: &str, texts: impl IntoIterator<Item = &'a str>, limit: usize) -> Vec<usize> {
     let mut scored: Vec<(i64, usize)> = texts
         .into_iter()

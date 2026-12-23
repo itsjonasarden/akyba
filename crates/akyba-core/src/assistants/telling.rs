@@ -114,6 +114,7 @@ pub fn service_name(label: &str) -> String {
 /// line, with who they came from when that can be read. `None` when anything may need words: a
 /// longer message, a question, or a block only a model can read what's new in.
 #[must_use]
+#[profiling::function]
 pub fn only_small_things(texts: &[(&str, &str)]) -> Option<Telling> {
     let mut names: Vec<&str> = Vec::new();
     for (text, before) in texts {
@@ -180,6 +181,7 @@ fn for_akyba(line: &str, telling: &mut Telling, links: &mut Vec<Link>) -> bool {
 /// Reads a telling: the message, then its lines for Akyba (`Also:`, `From:`, `Link:`, `Needs you:`), in
 /// any order. Lines before the message are read too, as a telling wrote them before its prose came first.
 #[must_use]
+#[profiling::function]
 pub fn read(words: &str) -> Telling {
     let mut telling = Telling::default();
     let mut lines: Vec<&str> = words.trim().lines().collect();

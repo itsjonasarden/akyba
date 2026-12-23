@@ -486,6 +486,7 @@ fn relations(view: &SchemaView, related: Option<&[bool]>) -> impl IntoElement {
 }
 
 impl Render for SchemaView {
+    #[profiling::function]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.fit_pending && self.bounds.get().is_some() && self.loaded {
             self.fit();

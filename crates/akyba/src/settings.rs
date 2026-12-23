@@ -464,6 +464,7 @@ fn file() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("settings.json"))
 }
 
+#[profiling::function]
 pub fn load() -> Settings {
     file()
         .and_then(|path| std::fs::read_to_string(path).ok())
@@ -543,6 +544,7 @@ pub fn remember_project(project: &Path) {
     save(&settings);
 }
 
+#[profiling::function]
 pub fn save(settings: &Settings) {
     let Some(path) = file() else { return };
     if let Some(dir) = path.parent()

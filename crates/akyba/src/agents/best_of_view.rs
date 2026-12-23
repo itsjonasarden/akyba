@@ -152,6 +152,7 @@ impl StartView {
 }
 
 impl Render for StartView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -403,6 +404,7 @@ impl CompareView {
 }
 
 impl Render for CompareView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = |text: &str| {
             div()

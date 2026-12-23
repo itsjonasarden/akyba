@@ -89,6 +89,7 @@ impl PrBodyView {
 }
 
 impl Render for PrBodyView {
+    #[profiling::function]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let gaps = self
             .template
