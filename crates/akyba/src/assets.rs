@@ -53,6 +53,8 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/square-minus.svg", include_bytes!("../assets/icons/square-minus.svg")),
     ("icons/square-arrow-right.svg", include_bytes!("../assets/icons/square-arrow-right.svg")),
     ("icons/square-x.svg", include_bytes!("../assets/icons/square-x.svg")),
+    // Lucide's circle-alert drawn in a square, as the iPhone draws every alert in Cyberdeck.
+    ("icons/square-alert.svg", include_bytes!("../assets/icons/square-alert.svg")),
     ("icons/git-branch.svg", include_bytes!("../assets/icons/git-branch.svg")),
     ("icons/git-pull-request.svg", include_bytes!("../assets/icons/git-pull-request.svg")),
     ("icons/git-pull-request-draft.svg", include_bytes!("../assets/icons/git-pull-request-draft.svg")),
