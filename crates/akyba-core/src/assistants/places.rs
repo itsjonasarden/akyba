@@ -77,6 +77,15 @@ pub fn seats(ground: Rect, feet: &[Rect], side: f32, gap: f32) -> Vec<[f32; 2]> 
     seats
 }
 
+/// How far in from a message box's right edge its words and buttons stay, clear of the assistants
+/// standing over it (their `squares`): to the left of the leftmost one over it, and never more than
+/// `most` of the box, so a narrow one keeps room to type. Zero when none stands over it.
+#[must_use]
+pub fn clear_of(message_box: Rect, squares: &[Rect], most: f32) -> f32 {
+    let over = squares.iter().filter(|square| square.overlaps(&message_box));
+    over.map(|square| message_box.right() - square.left).fold(0., f32::max).min(message_box.width * most)
+}
+
 /// One assistant to place.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stands {
@@ -392,6 +401,20 @@ mod tests {
         let over: Vec<&[f32; 2]> = seats.iter().filter(|at| at[1] < 852.).collect();
         assert!(!over.is_empty() && over.iter().all(|at| square(**at).free_of(&feet)));
         assert!(seats.iter().any(|at| at[1] < 402.), "the panes over them have places too");
+    }
+
+    #[test]
+    fn a_message_box_keeps_its_words_clear_of_those_standing_over_it() {
+        // The bottom pane's message box, 36 tall, and two standing on the status bar from the corner.
+        let message_box = Rect { left: 804., top: 920., width: 788., height: 36. };
+        let row = seats(GROUND, &FEET, SIDE, 8.);
+        let two = [square(row[0]), square(row[1])];
+        assert_eq!(clear_of(message_box, &two, 0.6), message_box.right() - row[1][0]);
+        // One that stands higher up, over the pane's lines but not its box, takes nothing.
+        assert_eq!(clear_of(message_box, &[square([1484., 700.])], 0.6), 0.);
+        // A narrow box keeps most of itself.
+        let narrow = Rect { width: 300., left: 1292., ..message_box };
+        assert_eq!(clear_of(narrow, &two, 0.6), 180.);
     }
 
     #[test]

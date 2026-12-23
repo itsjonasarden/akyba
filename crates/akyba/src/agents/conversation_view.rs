@@ -13,6 +13,7 @@ use akyba_core::agents::Agent;
 use akyba_core::agents::conversation::{self as shape, Ask, GroupKind};
 use akyba_core::agents::state::AgentState;
 use akyba_core::agents::steps;
+use akyba_core::assistants::places;
 use akyba_core::grid::layout::TabId;
 use akyba_core::phone::conversation::{self, Turn};
 use akyba_core::phone::protocol;
@@ -95,6 +96,9 @@ pub struct ConversationView {
     /// The whole view's: a click anywhere in it, or the keyboard anywhere in it, is the pane's.
     focus: FocusHandle,
     following: Option<Task<()>>,
+    /// Where the message box was last laid out, in the window, so its words stay clear of the
+    /// assistants standing over it.
+    box_at: std::rc::Rc<std::cell::Cell<Option<places::Rect>>>,
     _composer: Subscription,
 }
 
@@ -233,6 +237,7 @@ impl ConversationView {
             highlight: 0,
             focus: cx.focus_handle(),
             following: None,
+            box_at: std::rc::Rc::default(),
             _composer: subscription,
         }
     }
@@ -663,7 +668,7 @@ impl Render for ConversationView {
             }))
             .child(self.render_turns(cx))
             .children(self.render_ask(ask, cx))
-            .child(self.render_composer(working, cx))
+            .child(self.render_composer(working, window, cx))
     }
 }
 
@@ -1228,7 +1233,7 @@ impl ConversationView {
 
     /// The message box: the files to send above it, the paperclip, the words, and send (faint until
     /// there's something to send), or stop while the agent works.
-    fn render_composer(&self, working: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_composer(&self, working: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let written = !self.composer.read(cx).value().trim().is_empty() || !self.attached.is_empty();
         // The files to send, each a chip (a picture's own small thumbnail, its name, ×), 4 from the
         // box's edges, as the buttons under them are.
@@ -1287,12 +1292,42 @@ impl ConversationView {
         let attach = chrome::icon_button("attach", "paperclip", true)
             .tooltip(chrome::tip("Attach files"))
             .on_click(cx.listener(|_, _, window, cx| Self::attach(window, cx)));
-        message_box(
-            attached.map(IntoElement::into_any_element),
-            Some(attach.into_any_element()),
-            &self.composer,
-            action,
+        // Assistants stand on the status bar, over the foot of the panes along it: the box's words
+        // and buttons move in from under them.
+        let clear = self
+            .box_at
+            .get()
+            .map_or(0., |at| places::clear_of(at, &crate::assistants::corner::standing_in(window, cx), CLEAR_AT_MOST));
+        let (box_at, view) = (self.box_at.clone(), cx.weak_entity());
+        let measure = gpui_kit::canvas(
+            move |bounds, window, cx| {
+                let at = places::Rect::at(
+                    [f32::from(bounds.origin.x), f32::from(bounds.origin.y)],
+                    [f32::from(bounds.size.width), f32::from(bounds.size.height)],
+                );
+                if box_at.replace(Some(at)) != Some(at) {
+                    // This frame is being drawn: the next one keeps clear of them.
+                    let _ = view.update(cx, |_, cx| cx.on_next_frame(window, |_, _, cx| cx.notify()));
+                }
+            },
+            |_, (), _, _| {},
         )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div()
+            .relative()
+            .flex_none()
+            .child(message_box_clear(
+                attached.map(IntoElement::into_any_element),
+                Some(attach.into_any_element()),
+                &self.composer,
+                action,
+                clear,
+            ))
+            .child(measure)
+            .into_any_element()
     }
 }
 
@@ -1337,11 +1372,27 @@ pub fn message_box(
     composer: &Entity<TextareaState>,
     action: impl IntoElement,
 ) -> AnyElement {
+    message_box_clear(above, leading, composer, action, 0.)
+}
+
+/// The most of a message box its words give up to the assistants standing over it.
+const CLEAR_AT_MOST: f32 = 0.6;
+
+/// [`message_box`], its words and buttons `clear` points in from its right edge, out from under
+/// what stands there.
+fn message_box_clear(
+    above: Option<AnyElement>,
+    leading: Option<AnyElement>,
+    composer: &Entity<TextareaState>,
+    action: impl IntoElement,
+    clear: f32,
+) -> AnyElement {
     let row = div()
         .flex()
         .items_center()
         .gap(len(space::SPACE_1))
         .p(len(space::SPACE_1))
+        .when(clear > 0., |row| row.pr(px(clear + space::SPACE_1)))
         .children(leading)
         // As tall as the buttons beside it, its line in their middle; more lines grow it.
         .child(
