@@ -384,7 +384,21 @@ pub fn render_at(
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> AnyElement {
-    let list = lines(id, items, pick, dismiss, cx);
+    render_at_off(id, items, &[], position, pick, dismiss, cx)
+}
+
+/// The same, with the lines at `off` (their places among `items`) drawn off: there, so the menu
+/// keeps its shape, but faint, still under the pointer, and doing nothing.
+pub fn render_at_off(
+    id: &'static str,
+    items: Vec<Item>,
+    off: &[usize],
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    cx: &gpui_kit::App,
+) -> AnyElement {
+    let list = lines_off(id, None, Vec::new(), items, off, pick, dismiss, cx);
     deferred(anchored().position(position).snap_to_window_with_margin(px(8.)).child(list))
         .with_priority(MENU_LAYER)
         .into_any_element()
@@ -453,6 +467,21 @@ pub fn lines_with(
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    lines_off(id, label, facts, items, &[], pick, dismiss, cx)
+}
+
+/// `lines_with`, the lines at `off` drawn off (`render_at_off`).
+#[allow(clippy::too_many_arguments)] // one menu's whole description, as `lines_with` takes it, and what's off
+fn lines_off(
+    id: &'static str,
+    label: Option<&'static str>,
+    facts: Vec<Fact>,
+    items: Vec<Item>,
+    off: &[usize],
+    pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    cx: &gpui_kit::App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let pick = std::rc::Rc::new(pick);
     let dismiss: Close = std::rc::Rc::new(dismiss);
     let outside = dismiss.clone();
@@ -488,23 +517,29 @@ pub fn lines_with(
             continue;
         };
         let pick = pick.clone();
+        let is_off = off.contains(&index);
+        // A line that's off is read only: nothing lights under the pointer, its words and icon faint.
+        let (line, ink, icon_ink) = if is_off {
+            (chrome::menu_line(("menu-item", index)), color::INK_FAINT, color::INK_FAINT)
+        } else {
+            (chrome::menu_row(("menu-item", index), false), color::INK, color::INK_MUTED)
+        };
         list = list.child(
-            chrome::menu_row(("menu-item", index), false)
-                .text_color(theme::color(color::INK))
+            line.text_color(theme::color(ink))
                 // An empty icon, or a check (drawn at the right), keeps the line's words in step with
                 // the others' beside their icons.
                 .when(!choices_only, |line| {
                     line.child(if icon.is_empty() || icon == CHECK {
                         div().size(px(icon::MD)).flex_none().into_any_element()
                     } else {
-                        chrome::icon(icon, icon::MD, theme::color(color::INK_MUTED)).into_any_element()
+                        chrome::icon(icon, icon::MD, theme::color(icon_ink)).into_any_element()
                     })
                 })
                 .child(chrome::row_words(div().flex_1()).child(label))
                 // Its shortcut, as macOS menus show it, so the keys are learned by using the menu.
                 .children(shortcut(action.as_ref(), cx).map(chrome::menu_shortcut))
                 .when(icon == CHECK, |line| line.child(chrome::menu_check()))
-                .on_click(move |_, window, cx| pick(action.boxed_clone(), window, cx)),
+                .when(!is_off, |line| line.on_click(move |_, window, cx| pick(action.boxed_clone(), window, cx))),
         );
     }
     card.child(div().id("menu-scroll").flex().flex_col().min_h_0().overflow_y_scroll().child(list))

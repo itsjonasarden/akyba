@@ -30,6 +30,8 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         | "OpenTicketPicker" | "StartOnIssue" | "BestOfN" | "CompareAttempts"
         // Its files, pull requests and path.
         | "NewFile" | "NewFolder" | "SaveFile" | "ShowPullRequests" | "CopyRepoPath"
+        // Its open files, closed from their tabs' menu or its shortcuts.
+        | "CloseOtherFiles" | "CloseFilesToTheRight" | "CloseFilesToTheLeft" | "CloseSavedFiles" | "CloseAllFiles"
         // Its pane's ⋯.
         | "RemoteAllow" | "RemoteDeny" | "RemoteMaximize" | "RemoteClose" | "RemoteNewGroup" | "RemoteNewTerminal" => {
             OnLinked::There
