@@ -56,7 +56,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   page, a menu of its own) shows in place in the conversation, live: click into it to type, and it
   folds into a one-line step once the agent moves on. The message box types into the terminal: Return sends, Shift-Return starts a new
   line, the paperclip attaches files (a picture is attached as the agent attaches a pasted one), and
-  while the agent works an empty box has Stop. Files dropped on the pane go with the next message. The terminal keeps running underneath, and the pane's
+  while the agent works an empty box has Stop. Files dropped on the pane go with the next message. Above
+  the box, a message says what came of it as the phone's do: Sending, Queued while a busy agent holds
+  it, Delivered once the agent has it, and in words when it didn't go, back in the box. It's never
+  typed into a permission or a picker; answer that first. The terminal keeps running underneath, and the pane's
   rings, states and counts are the same in both. One setting for every pane and every agent
   (Settings → Agents, View → Agents as Conversations or as Terminals); ⌥⌘T, the pane's ⋯ (Show the
   terminal, Show the conversation) and Pane → Show Terminal or Conversation switch one pane. Claude
@@ -610,6 +613,11 @@ a few at a time, and keeps them current as the agents work, sending only what's 
 once, as it is now. Back from another app, the phone checks its connection and makes it again at once
 when it's gone; Tailscale stays up for 25 seconds after the app leaves the screen, so a quick switch
 finds it still there.
+A message from the phone says what came of it, read in the agent's own conversation, the same for Claude
+Code, Codex and Antigravity: Delivered once the agent has it, Queued while a busy agent holds it for later,
+and in words when it didn't go: nothing took it, a subagent the Mac shows got it, or the Mac didn't answer.
+Then it's back in the message box. A message to an agent that asks you something isn't typed into the
+question; answer it first. A Mac with an older Akyba can only say Sent.
 The Mac's assistants are on its page, under Stats, with the square and the words of whoever needs you, has news,
 works or can't read a source; its ⋯ has them too. The list shows each one's portrait, its name, when its next
 digest comes (or what went wrong) and its state's square; holding one pauses it or has it go on. A tap opens its

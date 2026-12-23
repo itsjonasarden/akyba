@@ -14,7 +14,8 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case resize(pane: String, cols: Int, rows: Int)
     case release(pane: String)
     /// With `uploads`, files sent before go first, in that order.
-    case paste(pane: String, text: String, submit: Bool = false, uploads: [String] = [])
+    /// With an `id`, the Mac says what came of it (`delivery`).
+    case paste(pane: String, text: String, submit: Bool = false, uploads: [String] = [], id: String? = nil)
     case answer(pane: String, allow: Bool)
     case fixCI(pane: String)
     case sendReviewComments(pane: String)
@@ -154,12 +155,13 @@ nonisolated extension PhoneMessage: Encodable {
         case .release(let pane):
             try container.encode("release", forKey: .type)
             try container.encode(pane, forKey: .pane)
-        case .paste(let pane, let text, let submit, let uploads):
+        case .paste(let pane, let text, let submit, let uploads, let id):
             try container.encode("paste", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(text, forKey: .text)
             if submit { try container.encode(true, forKey: .submit) }
             if !uploads.isEmpty { try container.encode(uploads, forKey: .uploads) }
+            if let id { try container.encode(id, forKey: .id) }
         case .answer(let pane, let allow):
             try container.encode("answer", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -339,8 +341,9 @@ nonisolated enum MacMessage: Equatable, Sendable {
     /// The Mac's name, and which machine it is when it says.
     /// `movesGroups`: the Mac takes `move_group`; older ones don't say, and their groups stay put.
     /// `answersPings`: the Mac answers a ping (`pong`), so one left unanswered means the connection
-    /// is gone; older ones drop pings. `followsChats`: it takes `chats`.
-    case welcome(mac: String, machine: Machine? = nil, movesGroups: Bool = false, answersPings: Bool = false, followsChats: Bool = false)
+    /// is gone; older ones drop pings. `followsChats`: it takes `chats`. `confirmsDelivery`: it says
+    /// what came of a message with an id (`delivery`); with an older one, a message is only sent.
+    case welcome(mac: String, machine: Machine? = nil, movesGroups: Bool = false, answersPings: Bool = false, followsChats: Bool = false, confirmsDelivery: Bool = false)
     case paired(token: String)
     case refused
     case unpaired
@@ -350,6 +353,8 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case closed(pane: String)
     case opened(pane: String)
     case failed(message: String)
+    /// What came of a message sent with an id, as the agent's own conversation shows it.
+    case delivery(id: String, pane: String, state: DeliveryState)
     case changes(Changes)
     case diff(FileDiff)
     case conversation(Conversation)
@@ -385,7 +390,7 @@ nonisolated extension MacMessage: Decodable {
         case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents, machine, accounts
         case defaultAgent = "default_agent"
         case moveGroup = "move_group"
-        case pong, chats
+        case pong, chats, delivery, id, state
     }
 
     init(from decoder: Decoder) throws {
@@ -395,7 +400,8 @@ nonisolated extension MacMessage: Decodable {
             self = .welcome(mac: try container.decode(String.self, forKey: .mac), machine: try? container.decodeIfPresent(Machine.self, forKey: .machine),
                             movesGroups: (try? container.decodeIfPresent(Bool.self, forKey: .moveGroup)) ?? false,
                             answersPings: (try? container.decodeIfPresent(Bool.self, forKey: .pong)) ?? false,
-                            followsChats: (try? container.decodeIfPresent(Bool.self, forKey: .chats)) ?? false)
+                            followsChats: (try? container.decodeIfPresent(Bool.self, forKey: .chats)) ?? false,
+                            confirmsDelivery: (try? container.decodeIfPresent(Bool.self, forKey: .delivery)) ?? false)
         case "paired":
             self = .paired(token: try container.decode(String.self, forKey: .token))
         case "refused":
@@ -431,6 +437,13 @@ nonisolated extension MacMessage: Decodable {
             self = .opened(pane: try container.decode(String.self, forKey: .pane))
         case "failed":
             self = .failed(message: try container.decode(String.self, forKey: .message))
+        case "delivery":
+            // A state a newer Mac knows and this app doesn't says nothing it can show.
+            guard let state = DeliveryState(rawValue: try container.decode(String.self, forKey: .state)) else {
+                self = .unknown
+                return
+            }
+            self = .delivery(id: try container.decode(String.self, forKey: .id), pane: try container.decode(String.self, forKey: .pane), state: state)
         case "changes":
             self = .changes(try Changes(from: decoder))
         case "diff":
@@ -475,6 +488,14 @@ nonisolated extension MacMessage: Decodable {
             self = .unknown
         }
     }
+}
+
+/// What came of a message, as the Mac read it in the agent's own conversation: it took it; it has
+/// it queued, or will take it when its turn allows, while it works; nothing took it; one of its
+/// subagents got it, which the pane on the Mac shows; it wasn't typed, as the agent shows a question
+/// its keys would answer; or it was typed where nothing can say more (a shell).
+nonisolated enum DeliveryState: String, Equatable, Sendable {
+    case delivered, queued, waiting, lost, elsewhere, asking, typed
 }
 
 /// An agent Akyba knows.

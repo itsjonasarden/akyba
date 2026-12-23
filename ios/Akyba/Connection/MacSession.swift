@@ -32,6 +32,9 @@ final class MacSession {
         static let returnAnswer = Duration.milliseconds(1500)
         /// How many panes' pages are asked for ahead at once.
         static let aheadAtOnce = 3
+        /// How long a Mac that confirms messages has to say anything of one before it counts as not
+        /// reached: it answers within a second when the message got there.
+        static let deliveryAnswer = Duration.seconds(10)
     }
 
     let mac: SavedMac
@@ -48,6 +51,24 @@ final class MacSession {
     private(set) var listed = false
     /// Whether this Mac puts groups in another order (`move_group`).
     private(set) var movesGroups = false
+    /// Whether the Mac says what came of a message (`delivery`); an older one only takes it.
+    private(set) var confirmsDelivery = false
+    /// The last message sent to each pane and what came of it, while there's something to show.
+    private(set) var deliveries: [String: Delivery] = [:]
+
+    /// A message on its way to a pane's agent: sent, then what the Mac says of it, or not reached
+    /// when the Mac says nothing in time.
+    struct Delivery: Equatable {
+        enum State: Equatable {
+            case sending
+            case answered(DeliveryState)
+            case unreached
+        }
+
+        let id: String
+        let text: String
+        var state: State
+    }
     private(set) var sizes: [String: PaneSize] = [:]
     /// Each pane's changed files, as last asked for.
     private(set) var changes: [String: Changes] = [:]
@@ -334,9 +355,10 @@ final class MacSession {
 
     private func handle(_ message: MacMessage) {
         switch message {
-        case .welcome(let name, let machine, let movesGroups, let answersPings, let followsChats):
+        case .welcome(let name, let machine, let movesGroups, let answersPings, let followsChats, let confirmsDelivery):
             macName = name
             self.movesGroups = movesGroups
+            self.confirmsDelivery = confirmsDelivery
             self.followsChats = followsChats
             if answersPings, let socket { Task { await socket.answersPings() } }
             named?(name)
@@ -421,6 +443,8 @@ final class MacSession {
         case .failed(let message):
             notice = message
             assistants.forgetAsked()
+        case .delivery(let id, let pane, let state):
+            if deliveries[pane]?.id == id { deliveries[pane]?.state = .answered(state) }
         case .changes(let changes):
             self.changes[changes.pane] = changes
         case .diff(let diff):
@@ -879,8 +903,29 @@ final class MacSession {
     /// Sends what was written as a message to the pane's agent (or a command to its shell).
     /// What you write to the agent, with the pictures attached since: the Mac pastes it and
     /// presses Return, from the conversation as from the terminal.
-    func message(_ text: String, to pane: String) {
-        send(.paste(pane: pane, text: text, submit: true, uploads: attachments.take(for: pane)))
+    /// A Mac that confirms messages says what came of it (`deliveries`), and one that says nothing
+    /// in time didn't get it. Whether it went: not while the Mac can't be reached.
+    @discardableResult
+    func message(_ text: String, to pane: String) -> Bool {
+        guard whenConnected({}) else { return false }
+        guard confirmsDelivery else {
+            send(.paste(pane: pane, text: text, submit: true, uploads: attachments.take(for: pane)))
+            return true
+        }
+        let id = UUID().uuidString
+        deliveries[pane] = Delivery(id: id, text: text, state: .sending)
+        send(.paste(pane: pane, text: text, submit: true, uploads: attachments.take(for: pane), id: id))
+        Task { [weak self] in
+            try? await Task.sleep(for: Constants.deliveryAnswer)
+            guard let self, self.deliveries[pane]?.id == id, self.deliveries[pane]?.state == .sending else { return }
+            self.deliveries[pane]?.state = .unreached
+        }
+        return true
+    }
+
+    /// Stops showing what came of a pane's last message.
+    func forgetDelivery(_ pane: String, id: String) {
+        if deliveries[pane]?.id == id { deliveries[pane] = nil }
     }
 
     /// Starts the pane's agent again on another account of the same agent.

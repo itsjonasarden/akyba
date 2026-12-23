@@ -46,6 +46,9 @@ pub enum FromMac {
         /// Whether it can put groups in another order (`move_group`).
         #[serde(default)]
         move_group: bool,
+        /// Whether it says what came of a message with an id (`delivery`).
+        #[serde(default)]
+        delivery: bool,
     },
     /// The other Mac is ready for a file this one declared.
     UploadReady {
@@ -106,6 +109,13 @@ pub enum FromMac {
     /// Something couldn't be done, in words to show.
     Failed {
         message: String,
+    },
+    /// What came of a message this Mac sent with an id, as the agent there wrote it down
+    /// (`delivery::State::name`).
+    Delivery {
+        id: String,
+        pane: String,
+        state: String,
     },
     Stats(Report),
     /// A pane's changed files, uncommitted.
@@ -753,11 +763,25 @@ mod tests {
             move_group: true,
             pong: true,
             chats: true,
+            delivery: true,
         })
         .expect("json");
         assert_eq!(
             read(&welcome),
-            Some(FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false, move_group: true })
+            Some(FromMac::Welcome {
+                mac: "Studio".into(),
+                machine: None,
+                exact: false,
+                move_group: true,
+                delivery: true
+            })
+        );
+        let delivery =
+            serde_json::to_string(&ToPhone::Delivery { id: "m1".into(), pane: "1-2".into(), state: "queued" })
+                .expect("json");
+        assert_eq!(
+            read(&delivery),
+            Some(FromMac::Delivery { id: "m1".into(), pane: "1-2".into(), state: "queued".into() })
         );
         let report = Report::new(super::super::stats::Stats { cpu: Some(23), ..Default::default() });
         let stats = serde_json::to_string(&ToPhone::Stats(report.clone())).expect("serialises");

@@ -870,6 +870,7 @@ impl Workspace {
                     text: event.message.clone(),
                     submit: true,
                     uploads: Vec::new(),
+                    id: None,
                 };
                 crate::machines::tell(machine, &paste, cx);
             }

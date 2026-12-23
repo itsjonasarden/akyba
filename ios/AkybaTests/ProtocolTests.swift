@@ -36,6 +36,10 @@ struct ProtocolTests {
         #expect(try read(#"{"type":"welcome","mac":"Studio"}"#) == .welcome(mac: "Studio"))
         #expect(try read(#"{"type":"welcome","mac":"Studio","pong":true}"#) == .welcome(mac: "Studio", answersPings: true))
         #expect(try read(#"{"type":"welcome","mac":"Studio","pong":true,"chats":true}"#) == .welcome(mac: "Studio", answersPings: true, followsChats: true))
+        #expect(try read(#"{"type":"welcome","mac":"Studio","delivery":true}"#) == .welcome(mac: "Studio", confirmsDelivery: true))
+        #expect(try read(#"{"type":"delivery","id":"m1","pane":"1-2","state":"queued"}"#) == .delivery(id: "m1", pane: "1-2", state: .queued))
+        #expect(try read(#"{"type":"delivery","id":"m1","pane":"1-2","state":"elsewhere"}"#) == .delivery(id: "m1", pane: "1-2", state: .elsewhere))
+        #expect(try read(#"{"type":"delivery","id":"m1","pane":"1-2","state":"teleported"}"#) == .unknown)
         #expect(try read(#"{"type":"paired","token":"ab12"}"#) == .paired(token: "ab12"))
         #expect(try read(#"{"type":"unpaired"}"#) == .unpaired)
         #expect(try read(#"{"type":"attached","pane":"1-2","cols":44,"rows":30,"yours":true}"#)
@@ -68,6 +72,7 @@ struct ProtocolTests {
         }
         #expect(try write(.paste(pane: "1-2", text: "fix it", submit: true)) == #"{"pane":"1-2","submit":true,"text":"fix it","type":"paste"}"#)
         #expect(try write(.paste(pane: "1-2", text: "read these", submit: true, uploads: ["u2", "u1"])) == #"{"pane":"1-2","submit":true,"text":"read these","type":"paste","uploads":["u2","u1"]}"#)
+        #expect(try write(.paste(pane: "1-2", text: "fix it", submit: true, id: "m1")) == #"{"id":"m1","pane":"1-2","submit":true,"text":"fix it","type":"paste"}"#)
         #expect(try write(.uploadRemove(upload: "u1")) == #"{"type":"upload_remove","upload":"u1"}"#)
     }
 

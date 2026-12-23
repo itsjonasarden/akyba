@@ -10,7 +10,8 @@ import Foundation
 /// its screen's field for typing, `-akybaExpandStep t4` opens that step of its conversation, and
 /// `-akybaFakeTailnet starting|login|approval|alone|running|failed` stands in for Tailscale, which
 /// then never starts. `-akybaAskNothing YES` leaves out iOS's question about notifications, which no
-/// script can answer, `-akybaDraft "words"` writes them in a pane's message box,
+/// script can answer, `-akybaDraft "words"` writes them in a pane's message box (`-akybaSendDraft YES`
+/// sends them, and `-akybaFakeDelivery queued|lost|elsewhere|asking` is what the demo Mac says came of it),
 /// `-akybaFakeTickets` and `-akybaFakePullRequests loading|empty|failed` have those lists be so (and
 /// `-akybaFakePullRequests YES` unfolds them, `-akybaSearchPullRequests text` searches them),
 /// `-akybaFakeAssistants older|empty|failed` has the demo Mac's assistants be so,
@@ -57,6 +58,9 @@ nonisolated enum Scripted {
     static var asksNothing: Bool { word("akybaAskNothing") == "YES" }
     static var notice: Bool { word("akybaShowNotice") == "YES" }
     static var draft: String? { word("akybaDraft") }
+    static var sendsDraft: Bool { word("akybaSendDraft") == "YES" }
+    /// What the demo Mac says came of a message, instead of delivered.
+    static var delivery: String? { word("akybaFakeDelivery") }
     /// A pane link to follow a few seconds after launch, as a notification's tap does.
     static var link: URL? { word("akybaOpenLink").flatMap(URL.init(string:)) }
     /// How many seconds the demo Mac takes to send a conversation, as a long session's can.

@@ -125,14 +125,14 @@ with `unpaired`. Binary frames are ignored.
 
 ## A pane, live
 
-| Phone sends                     | What happens                                                                                                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `attach` `{pane, cols, rows}`   | the pane takes the phone's size; `attached`, then the screen, then live output                                                                               |
-| `resize` `{pane, cols, rows}`   | the pane takes the new size (turned, keyboard shown, back in front)                                                                                          |
-| `release` `{pane}`              | the phone went to the background: the pane has the Mac's size again                                                                                          |
-| `detach` `{pane}`               | no more output; the Mac's size again                                                                                                                         |
-| binary frame                    | typed into a pane the phone has attached                                                                                                                     |
-| `paste` `{pane, text, submit?}` | pasted, as a bracketed paste when the program asked for one; with `submit`, Return after it. Into a pane the phone has open or whose conversation it follows |
+| Phone sends                          | What happens                                                                                                                                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `attach` `{pane, cols, rows}`        | the pane takes the phone's size; `attached`, then the screen, then live output                                                                                                                                |
+| `resize` `{pane, cols, rows}`        | the pane takes the new size (turned, keyboard shown, back in front)                                                                                                                                           |
+| `release` `{pane}`                   | the phone went to the background: the pane has the Mac's size again                                                                                                                                           |
+| `detach` `{pane}`                    | no more output; the Mac's size again                                                                                                                                                                          |
+| binary frame                         | typed into a pane the phone has attached                                                                                                                                                                      |
+| `paste` `{pane, text, submit?, id?}` | pasted, as a bracketed paste when the program asked for one; with `submit`, Return after it. Into a pane the phone has open or whose conversation it follows; with `id`, the Mac says what came of it (below) |
 
 - `attached` carries `cols`, `rows` and `yours`, then one binary frame that draws the whole
   screen and scrollback (it starts with a reset), then output as it comes.
@@ -141,6 +141,38 @@ with `unpaired`. Binary frames are ignored.
 - `closed` `{pane}`: the pane closed, or never was.
 - **Who sets the size:** a phone with a pane open and in front sets it, even while someone types at
   the Mac. Send `release` when the app leaves the front and `resize` when it comes back.
+
+### What came of a message
+
+Return in a terminal says nothing of where the words went: an agent showing a question takes them
+as its answer, Claude Code showing one of its subagents gives them to that subagent, and a
+connection that dropped delivers nothing. So a message (`paste` with `submit`) to an agent showing
+a permission, or a question with answers to pick (`waiting.kind` `permission`, or `question` with
+`choices`), isn't typed at all: an older phone gets `failed`, one that sent an `id` gets `asking`.
+A question without answers on its screen is answered in words, so a message goes to it. A linked
+Mac's message box follows its messages the same way, and reads `delivery` back.
+
+When `welcome` says `"delivery": true`, a phone may give a message an `id` of its own
+(`{"type":"paste","pane","text","submit":true,"id":"m1"}`). The Mac watches the agent's own
+conversation from just before it types, and says what came of it:
+
+```json
+{ "type": "delivery", "id": "m1", "pane": "4294967297-2", "state": "delivered" }
+```
+
+| `state`     | What it means                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `delivered` | the agent took it: it's a "you" turn in its conversation                                         |
+| `queued`    | the agent works and has it in its queue (Claude Code writes its queue down); `delivered` follows |
+| `waiting`   | the agent works and keeps typed messages to itself until it takes them (Codex, Antigravity)      |
+| `lost`      | typed, but the agent never wrote it down                                                         |
+| `elsewhere` | one of the agent's subagents got it: the pane on the Mac shows that subagent                     |
+| `asking`    | not typed: the agent shows a question its keys would answer                                      |
+| `typed`     | typed where nothing can say more: a shell, or an agent whose conversation can't be found         |
+
+`queued` and `waiting` are followed by what came of it; the others are the last word. A message
+without an `id` (an older phone) is typed as before and nothing is said back. An older Akyba leaves
+`delivery` out of `welcome`, and its phone can only say a message was sent.
 
 ## Doing things
 

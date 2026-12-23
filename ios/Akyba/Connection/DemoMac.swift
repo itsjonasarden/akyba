@@ -77,14 +77,17 @@ actor DemoMac: MacLink {
         switch message {
         case .hello, .pair:
             emit(["type": "paired", "token": "demo"])
-            emit(["type": "welcome", "mac": String(localized: "Demo Mac"), "machine": ["id": "demo", "model": "MacBook Pro", "os": "macOS 26.2"], "move_group": true])
+            emit(["type": "welcome", "mac": String(localized: "Demo Mac"), "machine": ["id": "demo", "model": "MacBook Pro", "os": "macOS 26.2"], "move_group": true, "delivery": true])
             sendPanes()
         case .list:
             sendPanes()
         case .attach(let pane, let cols, let rows):
             emit(["type": "attached", "pane": pane, "cols": cols, "rows": rows, "yours": true])
             continuation.yield(.bytes(pane: pane, Data(Self.screen(pane).utf8)))
-        case .paste(let pane, let text, _, _):
+        case .paste(let pane, let text, _, _, let id):
+            if let id { emit(["type": "delivery", "id": id, "pane": pane, "state": Scripted.delivery ?? "delivered"]) }
+            // A message that didn't go stays out of the demo's conversation.
+            if let fake = Scripted.delivery, fake != "delivered", fake != "queued" { return }
             said[pane, default: []].append(Conversation.Turn(id: "you-\(UUID().uuidString)", who: .you, text: text))
             set(pane, state: "working", waiting: nil)
             if following.contains(pane) { sendConversation(pane) }
