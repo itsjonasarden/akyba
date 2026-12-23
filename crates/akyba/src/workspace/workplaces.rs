@@ -2,7 +2,7 @@
 //! session leads to (`akyba_core::agents::workplace`). The one answer the sidebar's Follow, the
 //! pane's branch and pull request, Undo, Overlaps, Worktrees, Clean up and the phone go by.
 
-use akyba_core::agents::workplace::{self, Place, Trail};
+use akyba_core::agents::workplace::{self, Place, Trail, Worktrees};
 
 use super::*;
 
@@ -53,7 +53,7 @@ struct Look {
 impl Trails {
     /// Where a pane's work is now. Reads the session's new lines, and asks git only when they say
     /// something new or the checkout it had is gone. Blocks.
-    fn look(&mut self, look: &Look) -> Place {
+    fn look(&mut self, look: &Look, worktrees: &mut Worktrees) -> Place {
         let followed = look.from.session.as_ref().map(|session| {
             if self.0.get(&look.tab).is_none_or(|followed| followed.from != look.from) {
                 let agent = match session {
@@ -76,7 +76,7 @@ impl Trails {
         let (news, trail) = followed.map_or((false, None), |(news, trail)| (news, Some(trail)));
         match &look.before {
             Some(before) if !news && before.repo.is_some() && before.checkout.is_dir() => before.clone(),
-            _ => workplace::place(&look.from.folder, trail),
+            _ => workplace::place_among(&look.from.folder, trail, worktrees),
         }
     }
 }
@@ -147,10 +147,12 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let (found, trails) = cx
                 .background_spawn(async move {
+                    // Panes of one repository share its list of worktrees.
+                    let mut worktrees = Worktrees::default();
                     let found: Vec<(Look, Place)> = looks
                         .into_iter()
                         .map(|look| {
-                            let place = trails.look(&look);
+                            let place = trails.look(&look, &mut worktrees);
                             (look, place)
                         })
                         .collect();
