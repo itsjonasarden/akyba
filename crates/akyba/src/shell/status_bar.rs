@@ -54,6 +54,8 @@ pub struct StatusBar {
     workspace: WeakEntity<Workspace>,
     root: PathBuf,
     branch: Option<Branch>,
+    /// A read of the branch is under way, and whether it was asked for again meanwhile.
+    reading_branch: (bool, bool),
     /// The file in front, watched so the cursor's place stays current.
     watched: Option<EntityId>,
     editor_changes: Subscription,
@@ -95,6 +97,7 @@ impl StatusBar {
             workspace,
             root: root.to_owned(),
             branch: None,
+            reading_branch: (false, false),
             watched: None,
             editor_changes: observed,
             file_watch: None,
@@ -158,20 +161,34 @@ impl StatusBar {
         }
     }
 
-    /// Reads the branch again, off the main thread: after a checkout, a commit, a pull.
+    /// Reads the branch again, off the main thread: after a checkout, a commit, a pull. Asked again
+    /// while a read is under way (at start every repo's tree and the groups ask at once), it reads
+    /// once more when that one ends, rather than running git for each ask side by side.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.reading_branch.0 {
+            self.reading_branch.1 = true;
+            return;
+        }
+        self.reading_branch = (true, false);
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
+            let folder = root.clone();
             let branch = cx
                 .background_spawn(async move {
-                    let name = git::branch(&root)?;
-                    Some(Branch { name, ahead_behind: git::ahead_behind(&root) })
+                    let name = git::branch(&folder)?;
+                    Some(Branch { name, ahead_behind: git::ahead_behind(&folder) })
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.branch != branch {
+                let again = this.reading_branch.1;
+                this.reading_branch = (false, false);
+                // Another folder's branch, when the bar moved on meanwhile: the next read is its own.
+                if this.root == root && this.branch != branch {
                     this.branch = branch;
                     cx.notify();
+                }
+                if again {
+                    this.refresh(cx);
                 }
             });
         })
