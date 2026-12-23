@@ -4,3 +4,4 @@ pub mod dbt;
 pub mod elbow;
 pub mod lsp;
 pub mod schema;
+pub mod tabs;

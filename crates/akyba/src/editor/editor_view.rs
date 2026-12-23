@@ -1483,7 +1483,7 @@ impl EditorView {
         let Some(index) = self.position(file) else { return };
         let typed_in = self.typed_in(window, cx) == Some(file);
         self.files.remove(index);
-        self.active = akyba_core::files::unsaved::front_after(self.active, index, self.files.len());
+        self.active = akyba_core::editor::tabs::front_after(self.active, &[index], self.files.len()).unwrap_or(0);
         if typed_in && let Some(next) = self.files.get(self.active) {
             next.state.update(cx, |state, cx| state.focus(window, cx));
         }
