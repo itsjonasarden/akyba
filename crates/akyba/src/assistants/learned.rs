@@ -1,10 +1,11 @@
 //! What an assistant learned, in its window's last tab: the rules it took from your words (each
-//! on or off, changed or deleted), what it remembers, and what its runs used this week. Every change
-//! is also what the phone shows: it's the same files.
+//! on or off, changed or deleted), what it remembers, the commands it ran on this Mac, and what its runs
+//! used this week. Every change is also what the phone shows: it's the same files.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use akyba_core::assistants::commands::Line;
 use akyba_core::assistants::engine::Usage;
 use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::shape;
@@ -28,6 +29,8 @@ pub struct Learned {
     rules: Vec<Rule>,
     facts: Vec<Fact>,
     usage: BTreeMap<String, Usage>,
+    /// The commands it ran last, the newest first.
+    commands: Vec<Line>,
     read: bool,
     /// The rule or fact being reworded, and its words.
     editing: Option<(String, Entity<InputState>)>,
@@ -43,6 +46,7 @@ impl Learned {
             rules: Vec::new(),
             facts: Vec::new(),
             usage: BTreeMap::new(),
+            commands: Vec::new(),
             read: false,
             editing: None,
             reading: None,
@@ -62,10 +66,11 @@ impl Learned {
         let learned = super::learned(&self.assistant, cx);
         let since = crate::git::worktrees_view::now() - WEEK;
         let usage = super::usage(&self.assistant, since, cx);
+        let commands = super::command_history(&self.assistant, cx);
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let ((rules, facts), usage) = (learned.await, usage.await);
+            let ((rules, facts), usage, commands) = (learned.await, usage.await, commands.await);
             let _ = this.update(cx, |this, cx| {
-                (this.rules, this.facts, this.usage, this.read) = (rules, facts, usage, true);
+                (this.rules, this.facts, this.usage, this.commands, this.read) = (rules, facts, usage, commands, true);
                 cx.notify();
             });
         }));
@@ -173,6 +178,14 @@ impl Render for Learned {
         for fact in self.facts.clone() {
             rows = rows.child(self.render_item(&fact.id, &fact.text, fact.date.clone(), fact.on, cx));
         }
+        rows = rows.child(chrome::heading("Commands it ran", Some(self.commands.len())).px_0());
+        if self.read && self.commands.is_empty() {
+            rows = rows.child(note("None yet. Settings has what it may run without asking, and what never."));
+        }
+        let now = crate::git::worktrees_view::now();
+        for line in &self.commands {
+            rows = rows.child(command_line(line, now));
+        }
         rows = rows.child(chrome::heading("Runs this week", None).px_0());
         if self.read && self.usage.is_empty() {
             rows = rows.child(note("It hasn't run this week."));
@@ -187,6 +200,28 @@ impl Render for Learned {
         }
         rows
     }
+}
+
+/// A command it ran: the command, when, what came of it and whether you said yes first, and the end of
+/// what it said.
+pub fn command_line(line: &Line, now: i64) -> AnyElement {
+    let mut detail = format!("{} · {}", shape::when_here(line.at, now), line.outcome());
+    if line.asked {
+        detail.push_str(" · after your yes");
+    }
+    chrome::slab(false)
+        .flex()
+        .flex_col()
+        .gap(len(space::SPACE_2))
+        .child(super::window::slab_title(line.command.clone(), Some(detail)))
+        .children((!line.output.is_empty()).then(|| {
+            div()
+                .text_scale(text::META)
+                .line_height(px(text::META.line_height))
+                .text_color(theme::color(color::INK_FAINT))
+                .child(line.output.clone())
+        }))
+        .into_any_element()
 }
 
 /// Words in a slab of their own, where a list is empty.

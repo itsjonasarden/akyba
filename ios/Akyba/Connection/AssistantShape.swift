@@ -99,7 +99,7 @@ nonisolated enum AssistantShape: Equatable, Sendable {
             // Only small things: their line is the message.
             let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines) == also.trimmingCharacters(in: .whitespacesAndNewlines) ? "" : message.text
             self = .telling(place: place, source: service, needsYou: needsYou, links: links, text: text, also: also)
-        case .job(_, let text), .personality(let text):
+        case .job(_, let text), .personality(let text), .commands(let text):
             self = .job(text: text, outcome: state.map { $0 == "dropped" ? String(localized: "Changed since") : Self.outcome($0) })
         case .noticed(let noticed):
             let open = state == nil

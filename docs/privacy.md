@@ -48,8 +48,10 @@ under your account with that agent's provider, like anything else you give an ag
 sign-in of its own to those services and never sees the agent's: it asks the agent for its servers and
 keeps their names, their tools and what those are for on your Mac. An assistant's thread, what it learned and what it did stay in Akyba's folder
 on your Mac; nothing it does changes anything in those services without your yes, unless you've
-allowed that tool. Shared with someone else, an assistant carries only its settings, instructions
-and rules: not its thread, what it remembers of you, or your words its rules came from.
+allowed that tool. A command it runs on your Mac runs as you, only when you allowed it or said yes, and
+what it printed goes to the agent's provider like anything else the agent reads. Shared with someone else,
+an assistant carries only its settings, instructions and rules: not its thread, what it remembers of you,
+your words its rules came from, or the commands it may run.
 
 ## Camera and local network
 

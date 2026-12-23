@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use akyba_core::agents::Agent;
 use akyba_core::agents::models;
 use akyba_core::agents::state::AgentState;
+use akyba_core::assistants::commands::Commands;
 use akyba_core::assistants::examples::COUNT;
 use akyba_core::assistants::length::{self, Length};
 use akyba_core::assistants::persona::{self, Mood};
@@ -93,6 +94,11 @@ pub struct AssistantsView {
     own_talk: Entity<TextareaState>,
     /// How long it writes, in the person's own words.
     own_length: Entity<TextareaState>,
+    /// The commands it may run without asking, and those it never runs, a line each.
+    allowed: Entity<TextareaState>,
+    never: Entity<TextareaState>,
+    /// Where its commands run.
+    folder: Entity<InputState>,
     form: Form,
     /// What each box holds as it's kept, once it's read: other words in it wait for Save.
     kept_words: HashMap<(String, Words), String>,
@@ -137,13 +143,22 @@ impl AssistantsView {
         let own_length = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("e.g. Bullet points, at most five lines").auto_grow(3, 14)
         });
+        let allowed = cx.new(|cx| TextareaState::new(window, cx).placeholder("docker system df").auto_grow(3, 14));
+        let never = cx.new(|cx| TextareaState::new(window, cx).placeholder("docker volume prune").auto_grow(3, 14));
+        let folder = field(window, cx, "", "~");
         let mut subscriptions = vec![cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.edited(cx);
             }
         })];
+        // Return or leaving the field keeps the folder.
+        subscriptions.push(cx.subscribe(&folder, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.save_folder(cx);
+            }
+        }));
         // What it does waits for Save: each saved change is read by a model.
-        for field in [&instructions, &own_talk, &own_length] {
+        for field in [&instructions, &own_talk, &own_length, &allowed, &never] {
             subscriptions.push(cx.subscribe(field, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.set_aside_words(cx);
@@ -170,6 +185,9 @@ impl AssistantsView {
             instructions,
             own_talk,
             own_length,
+            allowed,
+            never,
+            folder,
             kept_words: HashMap::new(),
             examples: Vec::new(),
             more: false,
@@ -305,6 +323,14 @@ impl AssistantsView {
             }
         }
         if let Some(assistant) = &assistant {
+            // Its commands are in its settings already, read with the list.
+            let commands = &assistant.commands;
+            self.fill(Words::Allowed, &assistant.id, commands.allowed.join("\n"), window, cx);
+            self.fill(Words::Never, &assistant.id, commands.never.join("\n"), window, cx);
+            let folder = commands.folder.clone();
+            self.folder.update(cx, |field, cx| field.set_value(folder, window, cx));
+        }
+        if let Some(assistant) = &assistant {
             let reading = super::told(&assistant.id, cx);
             let id = assistant.id.clone();
             cx.spawn_in(window, async move |this, cx| {
@@ -371,6 +397,8 @@ impl AssistantsView {
             Words::Does => &self.instructions,
             Words::Talks => &self.own_talk,
             Words::Length => &self.own_length,
+            Words::Allowed => &self.allowed,
+            Words::Never => &self.never,
         }
     }
 
@@ -403,7 +431,7 @@ impl AssistantsView {
     /// Keeps what's typed and not saved, for when its assistant is shown again.
     fn set_aside_words(&self, cx: &mut Context<Self>) {
         let Some(id) = self.shown_id() else { return };
-        for words in [Words::Does, Words::Talks, Words::Length] {
+        for words in [Words::Does, Words::Talks, Words::Length, Words::Allowed, Words::Never] {
             let key = (id.clone(), words);
             if !self.kept_words.contains_key(&key) {
                 continue;
@@ -444,8 +472,29 @@ impl AssistantsView {
             }
             Words::Talks => super::talk_as(&id, Personality { level: self.form.level, own: words }, saved, cx),
             Words::Length => super::write_as(&id, Length { level: self.form.length, own: words }, saved, cx),
+            Words::Allowed | Words::Never => {
+                let mut commands = Self::assistant(&id, cx).map(|assistant| assistant.commands).unwrap_or_default();
+                let lines = Commands::lines(&words);
+                if which == Words::Allowed {
+                    commands.allowed = lines;
+                } else {
+                    commands.never = lines;
+                }
+                super::set_commands(&id, commands, saved, cx);
+            }
         }
         cx.notify();
+    }
+
+    /// Keeps the folder its commands run in, when it changed.
+    fn save_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(assistant) = self.picked(cx) else { return };
+        let typed = self.folder.read(cx).value().trim().to_owned();
+        if self.filling || typed == assistant.commands.folder {
+            return;
+        }
+        let commands = Commands { folder: typed, ..assistant.commands };
+        super::set_commands(&assistant.id, commands, Self::told(cx), cx);
     }
 
     /// Picks how much of its character it shows, or the person's own words; those stay with any level.
@@ -926,6 +975,8 @@ impl AssistantsView {
                 cx,
             ))
             .children(self.jobs.clone())
+            .child(chrome::heading("Commands on this Mac", None).px_0())
+            .children(self.render_commands(cx))
             .child(chrome::heading("Its character", None).px_0())
             .children(self.render_personality(cx))
             .children(self.render_length(cx))
@@ -1059,6 +1110,8 @@ impl AssistantsView {
             Words::Does => ("assistant-words-back", "assistant-words-save"),
             Words::Talks => ("assistant-talk-back", "assistant-talk-save"),
             Words::Length => ("assistant-length-back", "assistant-length-save"),
+            Words::Allowed => ("assistant-allowed-back", "assistant-allowed-save"),
+            Words::Never => ("assistant-never-back", "assistant-never-save"),
         };
         let buttons = (made && self.changed_words(which, cx).is_some()).then(|| {
             div().flex().justify_end().child(chrome::button_group(
@@ -1095,6 +1148,33 @@ impl AssistantsView {
             .child(chrome::text_area(self.field(which), None))
             .children(buttons)
             .into_any_element()
+    }
+
+    /// The commands it may run without asking, those it never runs, and where they run. Anything else it
+    /// asks you first, in the conversation.
+    fn render_commands(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
+        // off-scale: a folder's path fits, as the name's field does.
+        let folder = div().flex_none().w(px(240.)).child(chrome::input(&self.folder).px(len(space::SPACE_2)));
+        [
+            self.render_box(
+                Words::Allowed,
+                "Commands it may run",
+                "A line each, as you'd type it; * is any value in a word. Anything else asks you first.",
+                cx,
+            ),
+            self.render_box(
+                Words::Never,
+                "Never",
+                "A line each, also with more after it. Refused even when you say yes.",
+                cx,
+            ),
+            slab(
+                "Folder",
+                Some("Where they run. Empty for your home folder.".to_owned()),
+                folder.into_any_element(),
+                false,
+            ),
+        ]
     }
 
     /// The fold over what few change.

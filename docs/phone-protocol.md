@@ -699,7 +699,9 @@ text}`, `job` `{change, text}`, `connect` `{server, name}` and `telling` `{sourc
   and `deny` leaves it off. A `telling` is what a job tells in the assistant's own words, the message's
   `text`: `source` is what it watched, `from` who it's from, `links` where to open it, `needs_you`
   whether it asks something of the person, and `also` what else came with it. `personality` `{before, after, text}` says that it changed its level, with
-  `undo`. `noticed` `{noticed: [{id, text, why, answer?}]}` asks what to remember: `remember` and
+  `undo`. `commands` `{line, never, text}` says that the command `line` now runs without asking, or never
+  when `never`, as the person asked, with `undo`. A command held for a yes is an `approval` of `server`
+  `akyba` and `tool` `run_command`, its `arguments` the `command` and the `folder` it runs in. `noticed` `{noticed: [{id, text, why, answer?}]}` asks what to remember: `remember` and
   `refuse` answer the line whose `id` is in `text`, or without `text` every line that waits; `answer` is
   then `kept` or `refused`. A line whose `keeps` is `job` is set as a job, so its yes reads "Do it", and the one
   for all "Yes to all". It needs no reply and isn't counted in `waiting`. A card of a kind the

@@ -31,7 +31,9 @@ down, when something it ran is done, when it tells you something, when something
 when a digest is ready. While Akyba is in front they play in the app; behind it they come with the
 notification, so Focus and Do Not Disturb silence them as they do any notification. None play in an
 assistant's quiet hours, except for what you do to it yourself, and none for small things (a
-reaction, a thanks). An assistant's own Settings has Sounds: As in Settings, On or Off.
+reaction, a thanks). An assistant's own Settings has Sounds: As in Settings, On or Off, and Commands
+on this Mac: what it may run without asking, what it never runs, and the folder they run in (see
+[Features](features.md)).
 
 ## Permissions
 

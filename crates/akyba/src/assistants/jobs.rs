@@ -444,6 +444,22 @@ fn render_runs(shown: &ShownJob, now: i64) -> AnyElement {
                 )
                 .child(div().flex_1().min_w_0().text_color(theme::color(color::INK_MUTED)).child(ran.came.words())),
         );
+        // The commands it ran, each with what came of it, under the run.
+        for line in &ran.commands {
+            lines = lines.child(
+                div()
+                    .flex()
+                    .gap(len(space::SPACE_4))
+                    .text_scale(text::META)
+                    .line_height(px(text::META.line_height))
+                    .child(div().flex_none().w(px(132.))) // off-scale: under the run's time, as above
+                    .child(div().flex_1().min_w_0().text_color(theme::color(color::INK_FAINT)).child(format!(
+                        "{} · {}",
+                        line.command,
+                        line.outcome()
+                    ))),
+            );
+        }
     }
     lines.into_any_element()
 }

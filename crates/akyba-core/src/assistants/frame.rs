@@ -46,7 +46,8 @@ tool answers that a call was held, don't retry it; say in one line what you held
 - To write a reply the person may send, use akyba__draft with the tool and the exact arguments that \
 would send it; it is sent only when they say so.\n\
 - Akyba's own tools (akyba__…) are always there, whatever servers you have. Look them up by name if \
-you don't see them. You have no browser, shell or files.";
+you don't see them. You have no browser, shell or files of your own: a command on the person's Mac runs only \
+through akyba__run_command, by their rules.";
 
 /// What of the frame stays as it is through a session, for an agent that hears it louder than its frame
 /// (Codex, whose frame reaches the model as one more message of the person's): the rules above, and how it
@@ -157,7 +158,10 @@ pub fn recap(messages: &[Message]) -> Option<String> {
                 From::Akyba => "Akyba",
             };
             let card = match &message.card {
-                None | Some(Card::Job { .. } | Card::Personality { .. } | Card::Connect { .. }) => String::new(),
+                None
+                | Some(Card::Job { .. } | Card::Personality { .. } | Card::Connect { .. } | Card::Commands { .. }) => {
+                    String::new()
+                }
                 Some(Card::Noticed { noticed }) => {
                     let lines: Vec<&str> = noticed.iter().map(|one| one.text.as_str()).collect();
                     format!(" ({})", lines.join("; "))

@@ -16,6 +16,7 @@
 pub mod bundle;
 pub mod canary;
 pub mod catalogue;
+pub mod commands;
 pub mod desk;
 pub mod engine;
 pub mod examples;
@@ -91,6 +92,9 @@ pub struct Assistant {
     /// What it does on a schedule of its own.
     #[serde(default)]
     pub tasks: Vec<Task>,
+    /// The commands it may run on this Mac without asking, those it never runs, and where.
+    #[serde(default, skip_serializing_if = "commands::Commands::is_empty")]
+    pub commands: commands::Commands,
     /// When it was made, Unix seconds.
     #[serde(default)]
     pub created: i64,
@@ -302,6 +306,7 @@ impl Assistant {
             tools: Vec::new(),
             notify: NotifyPolicy::default(),
             tasks: Vec::new(),
+            commands: commands::Commands::default(),
             created: now,
         }
     }

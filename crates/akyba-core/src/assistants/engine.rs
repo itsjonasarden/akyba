@@ -564,6 +564,9 @@ pub struct RunResult {
     /// isn't what's there.
     #[serde(skip)]
     pub unseen: Option<String>,
+    /// The commands it ran on this Mac, for the job's runs.
+    #[serde(skip)]
+    pub commands: Vec<super::commands::Line>,
 }
 
 /// Reads an agent's whole stream (its stdout) into a [`RunResult`].

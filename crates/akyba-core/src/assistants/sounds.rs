@@ -62,7 +62,7 @@ impl Sound {
             }
             Some(Card::Brief { .. }) => Some(Self::BriefReady),
             Some(Card::Telling { needs_you: true, .. }) => Some(Self::NeedsYou),
-            Some(Card::Learned { .. } | Card::Job { .. } | Card::Personality { .. }) => None,
+            Some(Card::Learned { .. } | Card::Job { .. } | Card::Personality { .. } | Card::Commands { .. }) => None,
             Some(Card::Telling { .. }) if message.text.trim().is_empty() => None,
             None if message.reply_to.is_some() => Some(Self::Done),
             Some(Card::Telling { .. } | Card::Reminder { .. } | Card::Noticed { .. }) | None => {

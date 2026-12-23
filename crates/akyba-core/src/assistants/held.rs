@@ -53,8 +53,14 @@ impl HeldCall {
             Value::Object(fields) => inputs(fields, 1),
             _ => vec![Input { name: None, value: shown(arguments, 1) }],
         };
+        // A command on the Mac is Akyba's own call, not a server's.
+        let question = if server == super::gateway::OWN && tool == super::commands::TOOL {
+            "Run this command?".to_owned()
+        } else {
+            format!("{} on {}?", spoken(tool), spoken(server))
+        };
         Self {
-            question: format!("{} on {}?", spoken(tool), spoken(server)),
+            question,
             tool: visible_strictly(tool),
             exact: if inputs.is_empty() { String::new() } else { written(arguments) },
             inputs,

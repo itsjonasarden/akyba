@@ -291,6 +291,8 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
     case job(change: Int, text: String)
     /// Its personality was set to another level, as the person asked; Undo sets it back.
     case personality(text: String)
+    /// A command it may now run without asking, or never, as the person asked; Undo takes it out again.
+    case commands(text: String)
     /// What it noticed and asks once a week to remember; each line is answered, or every one at once.
     case noticed([Noticed])
     /// A job needs a server that's off: Allow switches it on.
@@ -378,6 +380,8 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
             self = .job(change: try container.decode(Int.self, forKey: .change), text: try container.decode(String.self, forKey: .text))
         case "personality":
             self = .personality(text: try container.decode(String.self, forKey: .text))
+        case "commands":
+            self = .commands(text: try container.decode(String.self, forKey: .text))
         case "noticed":
             self = .noticed((try container.decode([Lenient<Noticed>].self, forKey: .noticed)).compactMap(\.value))
         case "connect":

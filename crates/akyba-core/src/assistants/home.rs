@@ -184,6 +184,12 @@ impl Home {
         self.dir.join("log/calls.jsonl")
     }
 
+    /// The commands it ran on this Mac ([`super::commands::Line`]).
+    #[must_use]
+    pub fn commands(&self) -> PathBuf {
+        self.dir.join("log/commands.jsonl")
+    }
+
     /// The empty folder its turns start in, where the frame is written as `AGENTS.md`.
     #[must_use]
     pub fn work(&self) -> PathBuf {

@@ -142,7 +142,10 @@ Akyba, after the yes. How that's done differs:
 | A structured answer          | `--json-schema`                                                              | `--output-schema`                                     | `--json-schema`                                                            |
 
 Akyba's own tools (post a message, draft a reply, set, list and stop a job or a reminder, learn a rule
-or a fact) are the same on all three, from Akyba's MCP server, whatever servers the assistant was given.
+or a fact, run a command on the Mac and let one run without asking) are the same on all three, from Akyba's
+MCP server, whatever servers the assistant was given. A command never goes through the agent's own shell,
+which stays off as the table says: `akyba__run_command` puts it to the person's lists in Akyba, runs what
+they allowed itself, as one program and its words, and holds the rest for their yes like any other call.
 Akyba keeps a job's or a reminder's time itself, so no agent waits for one, and a job's turn that has
 nothing to tell says so with one word all three are told, `NOTHING`, which Akyba keeps back. One that couldn't
 look says `FAILED`; when every call to a server failed, Akyba takes `NOTHING` for that too. Stop ends
