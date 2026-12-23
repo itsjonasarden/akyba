@@ -360,6 +360,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   a pane's edge, so none is left cut at the side; going to a pane out of sight scrolls it into view. Turn it off and on with the status bar's toggle or Terminal → Scroll Panes
   Sideways; off, every pane is squeezed into the window.
 - A real terminal underneath (alacritty's engine), so TUIs, colours and the mouse work as they should.
+  Lines sit close together, so more fits in a pane; Settings → Terminal → Line spacing → Comfortable
+  puts them further apart.
 - Drop a file, a screenshot say, on a terminal to type its path, so the agent attaches it; the
   terminal it will land in lights up while you drag. Pasting works the same: copied files (from
   Finder) and copied images paste as paths. On a linked Mac's terminal they're sent there first
