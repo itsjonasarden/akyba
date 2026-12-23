@@ -16,8 +16,13 @@ pub fn set_badge(count: usize) {
 
 /// Follows Akyba's windows as they close: with the last one, the Dock icon goes.
 pub fn follow_windows(cx: &mut App) {
-    // Once the closing is over, so the window is no longer among the open ones.
-    cx.on_window_closed(|cx, _| cx.defer(|cx| set_in_dock(any_window(cx)))).detach();
+    cx.on_window_closed(|cx, _| {
+        // What the window saved as it closed is on the disk before anything else can go wrong.
+        crate::settings::flush();
+        // Once the closing is over, so the window is no longer among the open ones.
+        cx.defer(|cx| set_in_dock(any_window(cx)));
+    })
+    .detach();
 }
 
 /// Whether a window of Akyba's own is open: an assistant's on the Mac isn't one.

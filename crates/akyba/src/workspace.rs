@@ -1984,6 +1984,8 @@ impl Workspace {
             this.save_session(cx);
             this.remember_panels(cx);
             session::remember_open_window(&this.projects[0]);
+            // Saves are written in the background: the last ones land before the app goes.
+            settings::flush();
             async {}
         })
         .detach();
