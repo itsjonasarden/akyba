@@ -235,11 +235,38 @@ pub struct TerminalSettings {
     /// How many characters wide a pane stays at least, while the grid scrolls. Zero, as an
     /// earlier Akyba wrote "Fit", squeezes them all in.
     pub narrowest_pane: u16,
+    /// How far apart a terminal's lines are.
+    pub line_spacing: LineSpacing,
 }
 
 impl Default for TerminalSettings {
     fn default() -> Self {
-        Self { option_as_meta: false, copy_on_select: false, scroll_grid: true, narrowest_pane: NARROWEST_PANE }
+        Self {
+            option_as_meta: false,
+            copy_on_select: false,
+            scroll_grid: true,
+            narrowest_pane: NARROWEST_PANE,
+            line_spacing: LineSpacing::Compact,
+        }
+    }
+}
+
+/// How far apart a terminal's lines are: compact, 14 on 12, or comfortable, 18 on 12.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineSpacing {
+    #[default]
+    Compact,
+    Comfortable,
+}
+
+impl LineSpacing {
+    /// The line height as a multiple of the text size.
+    pub fn multiple(self) -> f32 {
+        match self {
+            Self::Compact => akyba_terminal::element::COMPACT_LINES,
+            Self::Comfortable => akyba_terminal::element::COMFORTABLE_LINES,
+        }
     }
 }
 

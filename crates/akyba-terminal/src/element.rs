@@ -85,9 +85,26 @@ pub mod stats {
         OUTPUT.load(Ordering::Relaxed)
     }
 }
-/// Line height as a multiple of the font size: the design system's `terminal` style, 18 on 12,
-/// whatever size the text is set to.
-const LINE_HEIGHT: f32 = 1.5;
+/// Compact lines, a fifth taller than the text: the design system's `terminal` style, 14 on 12.
+pub const COMPACT_LINES: f32 = 1.2;
+
+/// Comfortable lines, half again the text size: 18 on 12.
+pub const COMFORTABLE_LINES: f32 = 1.5;
+
+/// Line height as a multiple of the font size (Settings → Terminal), as `f32` bits: compact until
+/// it's set.
+static LINE_HEIGHT_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F99_999A);
+
+/// Line height as a multiple of the font size, whatever size the text is set to.
+fn line_spacing() -> f32 {
+    f32::from_bits(LINE_HEIGHT_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Sets the line height of every terminal, as a multiple of its text size; each draws with it on
+/// its next frame.
+pub fn set_line_spacing(multiple: f32) {
+    LINE_HEIGHT_BITS.store(multiple.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
 
 pub fn hsla(color: Rgb, alpha: f32) -> Hsla {
     Rgba { r: f32::from(color.r) / 255.0, g: f32::from(color.g) / 255.0, b: f32::from(color.b) / 255.0, a: alpha }
@@ -270,7 +287,7 @@ impl TerminalElement {
         let font_size = px(points);
         let font_id = window.text_system().resolve_font(&font(fonts::MONO));
         let cell_width = window.text_system().em_advance(font_id, font_size).unwrap_or(px(points * 0.6));
-        let line_height = px((points * LINE_HEIGHT).round());
+        let line_height = px((points * line_spacing()).round());
 
         let cols = (f32::from(bounds.size.width) / f32::from(cell_width)).floor().max(2.0) as u16;
         let rows = (f32::from(bounds.size.height) / f32::from(line_height)).floor().max(1.0) as u16;

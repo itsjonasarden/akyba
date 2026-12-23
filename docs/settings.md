@@ -85,6 +85,7 @@ Click a repository's name for its settings.
 | ----------------------------------------- | ------- | ----------------------------------------- |
 | Scroll panes sideways when they don't fit | On      | Off squeezes every pane into the window   |
 | Narrowest pane, in characters             | 80      | Before the grid scrolls                   |
+| Line spacing                              | Compact | Comfortable puts the lines further apart  |
 | Copy on select                            | Off     |                                           |
 | Use Option as Meta                        | Off     | ⌥B jumps a word back; ⌥ can't type @ or { |
 
