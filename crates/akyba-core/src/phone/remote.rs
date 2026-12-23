@@ -753,6 +753,7 @@ mod tests {
             move_group: true,
             pong: true,
             chats: true,
+            delivery: true,
         })
         .expect("json");
         assert_eq!(

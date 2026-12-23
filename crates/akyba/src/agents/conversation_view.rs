@@ -418,6 +418,7 @@ impl ConversationView {
                     text: words,
                     submit: true,
                     uploads: Vec::new(),
+                    id: None,
                 };
                 crate::machines::tell(key, &paste, cx);
             }

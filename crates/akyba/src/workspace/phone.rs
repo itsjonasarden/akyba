@@ -128,6 +128,12 @@ impl Workspace {
     }
 
     /// Every pane in this window, repo by repo in the sidebar's order.
+    /// A pane's agent state alone, for a phone's message on its way: cheaper than `phone_panes`,
+    /// which reads every pane's chips.
+    pub fn phone_state(&self, tab: TabId, cx: &gpui_kit::App) -> Option<AgentState> {
+        self.terminals.get(&tab).map(|view| view.read(cx).state)
+    }
+
     /// What a phone reads about a pane besides its terminal: the folder its work is in (the worktree
     /// its agent went to, as Follow shows it), and its agent's session.
     pub fn phone_reading(&self, tab: TabId, cx: &gpui_kit::App) -> (Option<PathBuf>, Option<SessionFile>) {

@@ -610,6 +610,11 @@ a few at a time, and keeps them current as the agents work, sending only what's 
 once, as it is now. Back from another app, the phone checks its connection and makes it again at once
 when it's gone; Tailscale stays up for 25 seconds after the app leaves the screen, so a quick switch
 finds it still there.
+A message from the phone says what came of it, read in the agent's own conversation, the same for Claude
+Code, Codex and Antigravity: Delivered once the agent has it, Queued while a busy agent holds it for later,
+and in words when it didn't go: nothing took it, a subagent the Mac shows got it, or the Mac didn't answer.
+Then it's back in the message box. A message to an agent that asks you something isn't typed into the
+question; answer it first. A Mac with an older Akyba can only say Sent.
 The Mac's assistants are on its page, under Stats, with the square and the words of whoever needs you, has news,
 works or can't read a source; its ⋯ has them too. The list shows each one's portrait, its name, when its next
 digest comes (or what went wrong) and its state's square; holding one pauses it or has it go on. A tap opens its

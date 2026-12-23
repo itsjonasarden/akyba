@@ -287,7 +287,8 @@ impl Sending<'_> {
             })
         });
         for (text, settles) in transfer::pastes(&paths, agent) {
-            let paste = FromPhone::Paste { pane: self.pane.to_owned(), text, submit: false, uploads: Vec::new() };
+            let paste =
+                FromPhone::Paste { pane: self.pane.to_owned(), text, submit: false, uploads: Vec::new(), id: None };
             if !cx.update(|cx| machines::say(self.key, &paste, cx)) {
                 return Err(Some(self.dropped.clone()));
             }

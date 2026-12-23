@@ -899,7 +899,7 @@ pub fn message(key: u64, pane: &str, text: String, cx: &App) {
     if !open {
         follow(true);
     }
-    send(key, &FromPhone::Paste { pane: pane.to_owned(), text, submit: true, uploads: Vec::new() }, cx);
+    send(key, &FromPhone::Paste { pane: pane.to_owned(), text, submit: true, uploads: Vec::new(), id: None }, cx);
     if !open {
         follow(false);
     }

@@ -114,7 +114,7 @@ struct PaneScreen: View {
                     .padding(.bottom, Spacing.between)
                     .accessibilityLabel(Text("Opening \(receiving.name)"))
             }
-            if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-alert", words: $0, tint: .red) }) {
+            if let banner = deliveryBanner ?? model.banner ?? session.notice.map({ Model.Banner(icon: "circle-alert", words: $0, tint: .red) }) {
                 BannerLine(banner: banner)
                     .framesScreen()
                     .padding(.horizontal, Spacing.edge)
@@ -155,6 +155,7 @@ struct PaneScreen: View {
             menus.openOnAppear = Scripted.menu
             if menus.openOnAppear == "agents" { listsAgents = true }
             if let draft = Scripted.draft { model.draft = draft }
+            if Scripted.sendsDraft { send() }
             if Scripted.notice { askAboutSending() }
             if let url = Scripted.page { page = PageLink(url: url) }
             if Scripted.picture, let data = ScriptedMac.simulatorFrame(), let file = OpenedFiles.write(data, name: "Uploads.jpg") {
@@ -223,6 +224,22 @@ struct PaneScreen: View {
         .onChange(of: session.notice) { _, notice in
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
         }
+        .onChange(of: session.deliveries[model.paneID]) { _, delivery in
+            guard let delivery, let lasts = Model.Banner.lasts(delivery.state) else { return }
+            let pane = model.paneID
+            // A message that didn't go is back in the box, unless something new was written there.
+            let went = delivery.state == .answered(.delivered) || delivery.state == .answered(.typed)
+            if !went, model.draft.isEmpty { model.draft = delivery.text }
+            Task {
+                try? await Task.sleep(for: lasts)
+                session.forgetDelivery(pane, id: delivery.id)
+            }
+        }
+    }
+
+    /// What came of the last message to this pane, while there's something to say.
+    private var deliveryBanner: Model.Banner? {
+        session.deliveries[model.paneID].map { Model.Banner.of($0, mac: session.macName ?? session.mac.name) }
     }
 
     /// What the agent asks, with its answers.
@@ -429,9 +446,9 @@ struct PaneScreen: View {
         let pane = model.paneID
         guard !attachments.sending(in: pane), !text.isEmpty || attachments.ready(in: pane) else { return }
         explained {
-            session.message(text, to: pane)
+            guard session.message(text, to: pane) else { return }
             model.draft = ""
-            model.sent()
+            model.sent(says: !session.confirmsDelivery)
         }
     }
 
@@ -776,11 +793,12 @@ struct BannerLine: View {
             } else {
                 HStack(spacing: Spacing.iconGap) {
                     AkybaIcon(name: banner.icon, size: IconSize.inline)
-                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .foregroundStyle(mark)
                     // A sentence a line, so a notice of two reads as two short lines, not one that wraps.
                     Text(banner.words.replacingOccurrences(of: ". ", with: ".\n"))
                         .textStyle(.secondary)
-                        .foregroundStyle(theme.palette.inkMuted.color)
+                        // What needs you reads as plainly as an error; a notice stays quiet.
+                        .foregroundStyle(banner.tint == .orange ? theme.palette.ink.color : theme.palette.inkMuted.color)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -793,6 +811,16 @@ struct BannerLine: View {
         .background(banner.tint == .red ? Color.clear : Color.tone(Tone.faint))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    /// The mark's colour has the job its tint names: blue while the agent works on it, orange when
+    /// it needs you first.
+    private var mark: Color {
+        switch banner.tint {
+        case .blue: theme.palette.blue.color
+        case .orange: theme.palette.orange.color
+        case .quiet, .red: theme.palette.inkMuted.color
+        }
     }
 }
 

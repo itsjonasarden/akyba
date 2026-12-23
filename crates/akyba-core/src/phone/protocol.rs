@@ -73,7 +73,8 @@ pub enum FromPhone {
     /// Text pasted into a pane it has open or whose conversation it follows, marked as a paste
     /// when the program asked for that; with `submit`, Return after it, so the agent gets it as a
     /// message. `uploads` are files the phone sent before (with `insert` `none`), handed to the
-    /// agent before the text in the order given.
+    /// agent before the text in the order given. With an `id` (the phone's own, for one message),
+    /// the Mac says what came of it in `delivery`; older phones send none and hear nothing.
     Paste {
         pane: String,
         text: String,
@@ -81,6 +82,8 @@ pub enum FromPhone {
         submit: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         uploads: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
     },
     /// The phone's size changed (it turned, its keyboard showed), or it came back to the front;
     /// the pane takes it.
@@ -462,6 +465,10 @@ pub enum ToPhone {
         /// Whether it takes `chats`, following panes that aren't open; left out by older Akybas.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         chats: bool,
+        /// Whether it answers a message with an `id` with `delivery`; left out by older Akybas,
+        /// whose phones can only say a message was sent.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        delivery: bool,
     },
     /// The person at the Mac allowed the phone: its token, to keep and show every time.
     Paired { token: String },
@@ -496,6 +503,12 @@ pub enum ToPhone {
     Opened { pane: String },
     /// What the phone asked for didn't happen, and why, in words for the person.
     Failed { message: String },
+    /// What came of a message the phone sent with an `id` (`paste`), as the agent's own
+    /// conversation shows it (`delivery::State::name`): `delivered`; `queued` or `waiting` while
+    /// the agent works, followed by what came of it; `lost`, `elsewhere` (a subagent the pane on
+    /// the Mac shows got it), `asking` (not typed: the agent shows a question), or `typed` (a
+    /// shell, or no conversation to read).
+    Delivery { id: String, pane: String, state: &'static str },
     /// A pane's changed files, at most `changes::MOST_FILES`; `truncated` when there were more.
     Changes {
         pane: String,
@@ -1210,6 +1223,14 @@ impl Waiting {
         self
     }
 
+    /// Whether it asks something the agent's keys answer: a permission or a question on its screen.
+    /// What's typed then is taken as the answer (Codex's approvals take `y`, a picker a digit),
+    /// so a message isn't typed into it.
+    #[must_use]
+    pub fn asks(&self) -> bool {
+        matches!(self.kind, "permission" | "question")
+    }
+
     /// What a pane waits for, as phones and conversation mode show it: what its hooks said, with
     /// the answers on its `screen`; else, when a selector is on the screen without a hook having
     /// said so (a question, a plan to approve, an older plugin, a subagent asking after the turn
@@ -1805,14 +1826,6 @@ mod tests {
             Some(FromPhone::Chat { pane: "1-2".into(), follow: true })
         );
         assert_eq!(
-            read(r#"{"type":"paste","pane":"1-2","text":"fix it"}"#),
-            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into(), submit: false, uploads: Vec::new() })
-        );
-        assert_eq!(
-            read(r#"{"type":"paste","pane":"1-2","text":"fix it","submit":true}"#),
-            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into(), submit: true, uploads: Vec::new() })
-        );
-        assert_eq!(
             read(r#"{"type":"resize","pane":"1-2","cols":60,"rows":20}"#),
             Some(FromPhone::Resize { pane: "1-2".into(), cols: 60, rows: 20 })
         );
@@ -1843,15 +1856,45 @@ mod tests {
     }
 
     #[test]
+    fn only_a_permission_or_a_question_asks() {
+        let screen: Vec<String> = Vec::new();
+        let asks = |waiting: waiting::Waiting| Waiting::for_pane(Some(&waiting), &screen).is_some_and(|it| it.asks());
+        assert!(asks(waiting::Waiting::Permission { tool: "Bash".into(), detail: "ls".into() }));
+        assert!(asks(waiting::Waiting::Question("Which one?".into())));
+        assert!(!asks(waiting::Waiting::Done(Some("Done.".into()))), "a turn's end waits for a message");
+        assert!(!asks(waiting::Waiting::Failed("The turn failed.".into())));
+    }
+
+    #[test]
     fn reads_messages_with_uploads_in_their_order() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        let paste = |submit, id: Option<&str>| FromPhone::Paste {
+            pane: "1-2".into(),
+            text: "fix it".into(),
+            submit,
+            uploads: Vec::new(),
+            id: id.map(str::to_owned),
+        };
+        assert_eq!(read(r#"{"type":"paste","pane":"1-2","text":"fix it"}"#), Some(paste(false, None)));
+        assert_eq!(read(r#"{"type":"paste","pane":"1-2","text":"fix it","submit":true}"#), Some(paste(true, None)));
+        // A message the phone wants to hear about.
+        assert_eq!(
+            read(r#"{"type":"paste","pane":"1-2","text":"fix it","submit":true,"id":"m1"}"#),
+            Some(paste(true, Some("m1")))
+        );
+        assert_eq!(
+            serde_json::to_string(&ToPhone::Delivery { id: "m1".into(), pane: "1-2".into(), state: "queued" })
+                .expect("json"),
+            r#"{"type":"delivery","id":"m1","pane":"1-2","state":"queued"}"#
+        );
         assert_eq!(
             read(r#"{"type":"paste","pane":"1-2","text":"read these","submit":true,"uploads":["u2","u1"]}"#),
             Some(FromPhone::Paste {
                 pane: "1-2".into(),
                 text: "read these".into(),
                 submit: true,
-                uploads: vec!["u2".into(), "u1".into()]
+                uploads: vec!["u2".into(), "u1".into()],
+                id: None
             })
         );
         assert_eq!(
@@ -1918,7 +1961,8 @@ mod tests {
                 exact: false,
                 move_group: false,
                 pong: false,
-                chats: false
+                chats: false,
+                delivery: false
             })
             .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio"}"#
@@ -1930,7 +1974,8 @@ mod tests {
                 exact: false,
                 move_group: false,
                 pong: true,
-                chats: true
+                chats: true,
+                delivery: false
             })
             .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio","pong":true,"chats":true}"#
@@ -1947,7 +1992,8 @@ mod tests {
                 exact: false,
                 move_group: false,
                 pong: false,
-                chats: false
+                chats: false,
+                delivery: false
             })
             .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio","machine":{"id":"a1b2c3d4e5f60718","model":"Mac mini","os":"macOS 26.1"}}"#

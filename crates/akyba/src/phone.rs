@@ -10,6 +10,7 @@ pub mod agents;
 pub mod assistants;
 pub mod bonjour;
 pub mod data;
+pub mod delivery;
 pub mod files;
 pub mod presence;
 pub mod simulators;
@@ -774,6 +775,7 @@ impl Phones {
                 move_group: true,
                 pong: true,
                 chats: true,
+                delivery: true,
             },
         );
         if let Some(json) = list_json(cx) {
@@ -1036,9 +1038,9 @@ impl Phones {
                 }
             }
             FromPhone::Release { pane } => self.release(client, &pane, cx),
-            FromPhone::Paste { pane, text, submit, uploads } => {
+            FromPhone::Paste { pane, text, submit, uploads, id } => {
                 self.seen(&pane);
-                self.paste(client, pane, text, submit, &uploads, cx);
+                self.paste(client, pane, text, submit, &uploads, id, cx);
             }
             FromPhone::Answer { pane, allow } => {
                 self.seen(&pane);
@@ -1297,31 +1299,64 @@ impl Phones {
     }
 
     /// Passes a chunk or the end to an upload; one that has stopped is told so once.
-    /// Text from a phone into a pane, with the files it named first; with `submit`, Return after.
-    fn paste(&self, client: ClientId, pane: String, text: String, submit: bool, uploads: &[String], cx: &mut App) {
+    /// Text from a phone into a pane, with the files it named first (each file's paste, in the
+    /// order the phone gave them: an agent attaches a pasted photo only when it's a paste of its
+    /// own), then the words; with `submit`, Return after. A message (`submit`) to an agent that
+    /// shows a question isn't typed: its keys would answer it. With an `id`, the phone hears what
+    /// came of it (`delivery`).
+    #[allow(clippy::too_many_arguments)]
+    fn paste(
+        &self,
+        client: ClientId,
+        pane: String,
+        text: String,
+        submit: bool,
+        uploads: &[String],
+        id: Option<String>,
+        cx: &mut App,
+    ) {
+        let refuse = |message: &str, state: akyba_core::phone::delivery::State| {
+            let said = match &id {
+                Some(id) => ToPhone::Delivery { id: id.clone(), pane: pane.clone(), state: state.name() },
+                None => ToPhone::Failed { message: message.into() },
+            };
+            self.send(client, &said);
+        };
         // A phone writes from the pane's terminal or from its conversation, which follows
         // the pane without opening its terminal.
         let key = (client, pane.clone());
         let open = self.watching.borrow().contains(&key) || self.follows.borrow().contains_key(&key);
-        if !open {
-            self.send(client, &ToPhone::Failed { message: "That pane isn't open here.".into() });
-        } else if !uploads.is_empty() {
-            self.paste_with_uploads(client, pane, text, submit, uploads, cx);
-        } else if let Some((_, _, found)) = find(&pane, cx) {
-            if !text.is_empty() {
-                found.view.update(cx, |view, _| view.paste(&text));
-            }
-            if submit {
-                // Return a moment after the paste, so the agent takes it as Return and not
-                // as part of what was pasted.
-                let view = found.view.downgrade();
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(Duration::from_millis(80)).await;
-                    let _ = view.update(cx, |view, _| view.write(b"\r".to_vec()));
-                })
-                .detach();
+        let found = find(&pane, cx).filter(|_| open);
+        let Some((_, _, found)) = found else {
+            return refuse("That pane isn't open here.", akyba_core::phone::delivery::State::Lost);
+        };
+        if submit && found.agent.is_some() && waiting_for(&found, cx).is_some_and(|waiting| waiting.asks()) {
+            return refuse("It's asking you something. Answer it first.", akyba_core::phone::delivery::State::Asking);
+        }
+        let mut pastes = Vec::new();
+        let mut missing = false;
+        {
+            let mut waitings = self.waitings.borrow_mut();
+            for upload in uploads {
+                match waitings.remove(upload).filter(|waiting| waiting.pane == pane) {
+                    Some(waiting) => {
+                        let settle = if waiting.pictures { PICTURE_SETTLES } else { PASTE_SETTLES };
+                        pastes.extend(waiting.pastes.into_iter().map(|paste| (paste, settle)));
+                    }
+                    None => missing = true,
+                }
             }
         }
+        if missing {
+            self.send(client, &ToPhone::Failed { message: "A file didn't reach the Mac. Attach it again.".into() });
+        }
+        if !text.is_empty() {
+            // Words alone get Return a moment after them, so the agent takes it as Return and not
+            // as part of what was pasted; after files, the moment a paste takes to land.
+            pastes.push((text.clone(), if uploads.is_empty() { RETURN_AFTER } else { PASTE_SETTLES }));
+        }
+        let message = delivery::Message { client, pane, id, agent: found.agent, words: text, pastes, submit };
+        delivery::send(Rc::clone(&self.server), message, cx);
     }
 
     /// A file a phone declared (`FromPhone::Upload`): into Akyba's cache for the pane, once it's
@@ -1344,58 +1379,6 @@ impl Phones {
         if let Some(waiting) = self.waitings.borrow_mut().remove(upload) {
             cx.background_spawn(async move { crate::phone::upload::remove(&waiting.folder) }).detach();
         }
-    }
-
-    /// A message with files the phone sent before: each file's paste, in the order the phone gave
-    /// them (an agent attaches a pasted photo only when it's a paste of its own), then the words,
-    /// then Return.
-    fn paste_with_uploads(
-        &self,
-        client: ClientId,
-        pane: String,
-        text: String,
-        submit: bool,
-        uploads: &[String],
-        cx: &mut App,
-    ) {
-        let mut pastes = Vec::new();
-        let mut missing = false;
-        {
-            let mut waitings = self.waitings.borrow_mut();
-            for upload in uploads {
-                match waitings.remove(upload).filter(|waiting| waiting.pane == pane) {
-                    Some(waiting) => {
-                        let settle = if waiting.pictures { PICTURE_SETTLES } else { PASTE_SETTLES };
-                        pastes.extend(waiting.pastes.into_iter().map(|paste| (paste, settle)));
-                    }
-                    None => missing = true,
-                }
-            }
-        }
-        if missing {
-            self.send(client, &ToPhone::Failed { message: "A file didn't reach the Mac. Attach it again.".into() });
-        }
-        if !text.is_empty() {
-            pastes.push((text, PASTE_SETTLES));
-        }
-        cx.spawn(async move |cx| {
-            // Each paste has its moment before the next, and the last before Return: an agent
-            // still attaching a picture drops what's typed meanwhile.
-            for (text, settle) in &pastes {
-                if !cx.update(|cx| paste_into(&pane, text, cx)) {
-                    return;
-                }
-                cx.background_executor().timer(*settle).await;
-            }
-            if submit {
-                cx.update(|cx| {
-                    if let Some((_, _, found)) = find(&pane, cx) {
-                        found.view.update(cx, |view, _| view.write(b"\r".to_vec()));
-                    }
-                });
-            }
-        })
-        .detach();
     }
 
     fn upload_piece(&self, client: ClientId, upload: &str, piece: crate::phone::upload::Piece) {
@@ -2149,6 +2132,8 @@ fn find(pane: &str, cx: &App) -> Option<(AnyWindowHandle, Entity<Workspace>, Pho
 const PICTURE_SETTLES: Duration = Duration::from_millis(1200);
 /// How long any other paste takes to land.
 const PASTE_SETTLES: Duration = Duration::from_millis(200);
+/// How long after a message's words Return is pressed.
+const RETURN_AFTER: Duration = Duration::from_millis(80);
 
 /// Pastes `text` into a pane as if dropped there; `false` when the pane has gone.
 pub(crate) fn paste_into(pane: &str, text: &str, cx: &mut App) -> bool {
