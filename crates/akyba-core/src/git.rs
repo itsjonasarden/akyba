@@ -75,11 +75,14 @@ pub fn changes_moved<S: std::hash::BuildHasher>(
     before != now || touched.iter().any(|path| now.contains_key(path))
 }
 
-/// The repository's top folder, which `git status` paths are relative to.
+/// The repository's top folder, which `git status` paths are relative to: the nearest folder up
+/// from `dir` with a `.git` in it (a folder, or a worktree's or submodule's file), with its links
+/// resolved, as `git rev-parse --show-toplevel` says. Found without running git: it's asked for
+/// every pane opened, on the main thread, and for every pane and repo at start.
 #[profiling::function]
 pub fn toplevel(dir: &Path) -> Option<PathBuf> {
-    let output = command(dir).args(["rev-parse", "--show-toplevel"]).output().ok()?;
-    output.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+    let dir = dir.canonicalize().ok().filter(|dir| dir.is_dir())?;
+    dir.ancestors().find(|folder| folder.join(".git").exists()).map(Path::to_path_buf)
 }
 
 /// Parses `git status --porcelain=v1 -z`: entries of `XY path`, NUL-separated; a rename or copy
@@ -486,6 +489,28 @@ mod tests {
         std::fs::write(dir.path().join("orders.ts"), "export const a = 10;\n").expect("write");
         std::fs::write(dir.path().join(".env"), "PORT=4000\n").expect("write");
         dir
+    }
+
+    #[test]
+    fn the_top_folder_is_the_one_git_names() {
+        let dir = repo();
+        let nested = dir.path().join("apps/api");
+        std::fs::create_dir_all(&nested).expect("folders");
+        let git_says = |at: &Path| {
+            let output = command(at).args(["rev-parse", "--show-toplevel"]).output().expect("git runs");
+            output.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+        };
+        assert_eq!(toplevel(&nested), git_says(&nested));
+        assert_eq!(toplevel(dir.path()), git_says(dir.path()));
+        // A worktree's top folder has a `.git` file.
+        let worktree = dir.path().join("wt");
+        let added = command(dir.path()).args(["worktree", "add", "--quiet", "-b", "wt-branch"]).arg(&worktree).status();
+        assert!(added.expect("git runs").success());
+        assert_eq!(toplevel(&worktree.join(".")), git_says(&worktree));
+        // Outside any repository, and a folder that's gone.
+        let outside = tempfile::tempdir().expect("a temp dir");
+        assert_eq!(toplevel(outside.path()), git_says(outside.path()));
+        assert_eq!(toplevel(&dir.path().join("gone")), None);
     }
 
     #[test]
