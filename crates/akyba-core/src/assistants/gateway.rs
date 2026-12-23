@@ -73,6 +73,31 @@ fn job_tools() -> [Value; 2] {
     ]
 }
 
+/// What runs a command on the person's Mac, by their rules ([`super::commands`]).
+fn command_tool() -> Value {
+    json!({
+        "name": tool_name(OWN, super::commands::TOOL),
+        "description": "Run a command on the person's Mac, as them, in the folder they chose: one program and its words, as you'd type it (docker system df). What they allowed runs at once and you get its output; anything else waits for their yes, so don't retry it; what they never allow is refused. No ; && | $( ) backticks or redirects, and nothing is expanded: quote * ~ and the like. Say in your answer, in words, what you ran and what came of it.",
+        "inputSchema": {"type": "object", "properties": {
+            "command": {"type": "string", "description": "The command, exactly."}
+        }, "required": ["command"]},
+        "annotations": {"readOnlyHint": false, "destructiveHint": true},
+    })
+}
+
+/// What lets a command run without asking, or never, as the person's message asks.
+fn allow_command_tool() -> Value {
+    json!({
+        "name": tool_name(OWN, "allow_command"),
+        "description": "Let a command run from now on without asking, or never, as the person just asked in their message (\"you may run docker system df\", \"never run docker volume prune\"). The command must be written out in their message, exactly; a * in it stands for any value in one word. Quote their words exactly.",
+        "inputSchema": {"type": "object", "properties": {
+            "command": {"type": "string", "description": "The command as they wrote it."},
+            "never": {"type": "boolean", "description": "true: it's never run, even after a yes."},
+            "quote": {"type": "string", "description": "The person's words that ask for it, exactly."}
+        }, "required": ["command", "quote"]},
+    })
+}
+
 fn own_tools(context: &RunContext) -> Vec<Value> {
     let mut tools = vec![
         json!({
@@ -97,6 +122,7 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true},
         }),
+        command_tool(),
         json!({
             "name": tool_name(OWN, "list_jobs"),
             "description": "List your jobs, everything you do on your own, with their ids and what came of the last runs of each (told them, had nothing to say, didn't work), and the servers a job can need: on, off, or not signed in. Look here before you say whether you checked something.",
@@ -148,6 +174,7 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
                 "replaces": {"type": "string", "description": "The id of a rule this one changes."}
             }, "required": ["text", "kind", "quiet_hours", "quote"]},
         }));
+        tools.push(allow_command_tool());
         tools.push(json!({
             "name": tool_name(OWN, "remember"),
             "description": "Remember a fact the person just told you. Quote their words exactly.",
@@ -232,6 +259,8 @@ pub enum Own {
     ListJobs,
     StopJob { id: String, quote: String },
     SetLevel { level: String, quote: String },
+    RunCommand { command: String },
+    AllowCommand { command: String, never: bool, quote: String },
 }
 
 /// What becomes of one call.
@@ -338,6 +367,18 @@ fn own(tool: &str, arguments: Value, servers: &[Found], leaves: &Leaves, context
         "set_level" if context.said.is_some() => {
             Route::Own(Own::SetLevel { level: string(&arguments, "level"), quote: string(&arguments, "quote") })
         }
+        super::commands::TOOL => match string(&arguments, "command") {
+            command if command.is_empty() => Route::Refuse("Give the command to run.".to_owned()),
+            command => Route::Own(Own::RunCommand { command }),
+        },
+        "allow_command" if context.said.is_some() => Route::Own(Own::AllowCommand {
+            command: string(&arguments, "command"),
+            never: arguments.get("never").and_then(Value::as_bool).unwrap_or(false),
+            quote: string(&arguments, "quote"),
+        }),
+        "allow_command" => Route::Refuse(
+            "What runs without asking changes only in answer to the person's own message. Don't retry.".to_owned(),
+        ),
         "set_job" | "stop_job" => Route::Refuse(
             "Jobs are set, changed and stopped only in answer to the person's own message. Don't retry.".to_owned(),
         ),
@@ -443,6 +484,7 @@ mod tests {
                 "akyba__post",
                 "akyba__draft",
                 "akyba__list_reminders",
+                "akyba__run_command",
                 "akyba__list_jobs",
                 "akyba__set_job",
                 "akyba__stop_job",
@@ -450,6 +492,7 @@ mod tests {
                 "akyba__cancel_reminder",
                 "akyba__set_level",
                 "akyba__propose_rule",
+                "akyba__allow_command",
                 "akyba__remember",
                 "mail__list_messages",
                 "mail__send_reply"
@@ -458,6 +501,9 @@ mod tests {
         );
         let digest = list(RunKind::Digest, false);
         assert!(!digest.iter().any(|name| name == "akyba__remember" || name == "akyba__propose_rule"), "{digest:?}");
+        // A run nobody's message started may ask to run a command, never let more run without asking.
+        assert!(digest.iter().any(|name| name == "akyba__run_command"), "{digest:?}");
+        assert!(!digest.iter().any(|name| name == "akyba__allow_command"), "{digest:?}");
         assert!(list(RunKind::Triage, false).is_empty(), "triage has no tools");
         assert_eq!(hidden(&servers(), &rules.leaves()), ["mcp__mail__delete_thread", "mcp__chat__*"]);
         assert_eq!(hidden_files(&servers(), &rules.leaves()), ["mail/delete_thread.json", "chat/*"]);

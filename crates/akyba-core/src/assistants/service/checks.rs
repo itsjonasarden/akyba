@@ -140,7 +140,8 @@ impl Service {
     /// kept either way, and one that didn't work is told once.
     pub(super) fn post_job(&self, assistant: &Assistant, job: &Job, result: &RunResult, now: i64) {
         let came = Came::of(result);
-        self.with_files(&assistant.id, |home| jobs::note_run(home, &job.id, came.clone(), now));
+        let ran = result.commands.clone();
+        self.with_files(&assistant.id, |home| jobs::note_run_with(home, &job.id, came.clone(), ran, now));
         match (&came, &result.error) {
             (_, Some(why)) if why == STOPPED => self.note(assistant, "Stopped.", now),
             (_, Some(why)) => self.report(assistant, job, Some(why), now),
@@ -171,6 +172,7 @@ impl Service {
             return Err(why);
         }
         let _answering = Answering::of(self, &assistant.id);
+        let mut ran = Vec::new();
         let came = match &job.when {
             When::Quiet { .. } => return Err("Quiet hours have nothing to try.".to_owned()),
             When::Comes(None) => return Err("It isn't set up yet. Ask for it in the conversation.".to_owned()),
@@ -197,6 +199,7 @@ impl Service {
                 if matches!(came, Came::Told { .. }) {
                     self.post_answer(&assistant, &result, None, None, now);
                 }
+                ran.clone_from(&result.commands);
                 came
             }
         };
@@ -213,7 +216,7 @@ impl Service {
                 self.note(&assistant, &format!("{} didn't work: {}", name(&job), sentence(why)), now);
             }
         }
-        self.with_files(id, |home| jobs::note_run(home, &job.id, came, now));
+        self.with_files(id, |home| jobs::note_run_with(home, &job.id, came, ran, now));
         self.changed(id);
         Ok(())
     }

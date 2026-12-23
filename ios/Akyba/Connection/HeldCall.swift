@@ -10,7 +10,9 @@ nonisolated struct HeldCall: Equatable, Sendable {
 
     /// "Update issue on Tracker?"
     var question: String {
-        String(localized: "\(Self.spoken(tool)) on \(Self.spoken(server))?")
+        // A command on the Mac is Akyba's own call, not a server's.
+        if server == "akyba" && tool == "run_command" { return String(localized: "Run this command?") }
+        return String(localized: "\(Self.spoken(tool)) on \(Self.spoken(server))?")
     }
 
     /// One thing it would send.

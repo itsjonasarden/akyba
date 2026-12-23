@@ -99,6 +99,8 @@ pub enum Card {
     Job { change: u64, text: String },
     /// Its personality was set to another level, as the person asked; Undo sets it back.
     Personality { before: Level, after: Level, text: String },
+    /// A command it may now run without asking, or never, as the person asked; Undo takes it out again.
+    Commands { line: String, never: bool, text: String },
     /// What it noticed and asks once a week to remember; the person answers each line, or none.
     Noticed { noticed: Vec<Noticed> },
     /// A job needs a server that's off: only the person switches it on, here or in Connections.

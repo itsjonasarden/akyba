@@ -21,7 +21,7 @@ use crate::assistants::reach::Look;
 use crate::assistants::reminders::{Reminders, short};
 use crate::assistants::servers::State;
 use crate::assistants::versions::{self, By, Stood, Version, Versions};
-use crate::assistants::{Assistant, examples, frame, home, log, new_id, watch};
+use crate::assistants::{Assistant, commands, examples, frame, home, log, new_id, watch};
 use crate::phone::protocol::{AssistantChange, SetupJob, SetupVersion, ToPhone};
 
 /// An assistant's jobs, as they're changed together.
@@ -72,10 +72,15 @@ fn asks_for(message: &Message, server: &str) -> bool {
 
 /// Notes what came of a job's run.
 pub(super) fn note_run(home: &Home, job: &str, came: Came, at: i64) {
+    note_run_with(home, job, came, Vec::new(), at);
+}
+
+/// Notes what came of a job's run, and the commands it ran.
+pub(super) fn note_run_with(home: &Home, job: &str, came: Came, commands: Vec<commands::Line>, at: i64) {
     // Nothing of one that was deleted meanwhile is written again.
     if home.settings().exists() {
         let mut runs = Runs::load(&home.job_runs());
-        runs.note(job, came, at);
+        runs.note(job, came, commands, at);
         let _ = runs.save(&home.job_runs());
     }
 }
@@ -141,7 +146,7 @@ impl Service {
                 || Came::Nothing { why: "nothing new".to_owned() },
                 |why| Came::Failed { why: short(&why) },
             );
-            runs.insert(0, Ran { at: tried, came });
+            runs.insert(0, Ran { at: tried, came, commands: Vec::new() });
             runs.truncate(SHOWN);
         }
         runs

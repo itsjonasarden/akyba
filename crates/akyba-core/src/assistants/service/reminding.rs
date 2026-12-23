@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{Local, TimeZone as _};
 use serde_json::Value;
 
-use super::jobs::{note_run, note_version, stood};
+use super::jobs::{note_run, note_run_with, note_version, stood};
 use super::live::STOPPED;
 use super::{Card, CardState, Event, From, Message, Service, Thread};
 use crate::assistants::Assistant;
@@ -204,7 +204,8 @@ impl Service {
             let why = result.error.clone().filter(|why| why != STOPPED);
             self.report(assistant, &job, why.as_deref(), now);
             if result.error.is_some() {
-                self.with_files(&assistant.id, |home| note_run(home, &reminder.id, came, now));
+                let ran = result.commands.clone();
+                self.with_files(&assistant.id, |home| note_run_with(home, &reminder.id, came, ran, now));
                 return;
             }
         }
@@ -212,8 +213,9 @@ impl Service {
             *error = format!("{error}\n\nThe reminder was: {}", reminder.text);
         }
         let nothing = matches!(came, Came::Nothing { .. });
+        let ran = result.commands.clone();
         let line = self.with_files(&assistant.id, |home| {
-            note_run(home, &reminder.id, came, now);
+            note_run_with(home, &reminder.id, came, ran, now);
             set_line(home, &reminder.id)
         });
         if nothing {

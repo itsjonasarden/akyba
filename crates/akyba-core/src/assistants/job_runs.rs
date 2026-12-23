@@ -9,6 +9,7 @@ use std::path::Path;
 use chrono::{Local, TimeZone as _};
 use serde::{Deserialize, Serialize};
 
+use super::commands::Line;
 use super::engine::RunResult;
 use super::home::{read_json, write_json};
 use super::reminders::{said, short};
@@ -55,6 +56,9 @@ pub struct Ran {
     pub at: i64,
     #[serde(flatten)]
     pub came: Came,
+    /// The commands it ran on this Mac, with what came of each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<Line>,
 }
 
 /// Every job's last runs, by its id, oldest first.
@@ -136,13 +140,17 @@ impl Runs {
         write_json(path, &self.0)
     }
 
-    /// Notes a run of `job`. One that fails the same way again is one failure, at its last time.
-    pub fn note(&mut self, job: &str, came: Came, at: i64) {
+    /// Notes a run of `job`, and the commands it ran. One that fails the same way again, running none, is one
+    /// failure, at its last time.
+    pub fn note(&mut self, job: &str, came: Came, commands: Vec<Line>, at: i64) {
         let runs = self.0.entry(job.to_owned()).or_default();
-        if matches!(came, Came::Failed { .. }) && runs.last().is_some_and(|last| last.came == came) {
+        if matches!(came, Came::Failed { .. })
+            && commands.is_empty()
+            && runs.last().is_some_and(|last| last.came == came && last.commands.is_empty())
+        {
             runs.pop();
         }
-        runs.push(Ran { at, came });
+        runs.push(Ran { at, came, commands });
         let past = runs.len().saturating_sub(KEPT);
         runs.drain(..past);
     }
@@ -176,13 +184,13 @@ mod tests {
     #[test]
     fn the_last_few_are_kept_and_a_failure_that_goes_on_is_one() {
         let mut runs = Runs::default();
-        runs.note("j1", Came::told("## **3 issues** wait\n- ABC-123"), 1);
+        runs.note("j1", Came::told("## **3 issues** wait\n- ABC-123"), Vec::new(), 1);
         assert_eq!(runs.last("j1")[0].came.words(), "Told you: 3 issues wait");
-        runs.note("j1", Came::Failed { why: "Mail isn't answering".into() }, 2);
-        runs.note("j1", Came::Failed { why: "Mail isn't answering".into() }, 3);
+        runs.note("j1", Came::Failed { why: "Mail isn't answering".into() }, Vec::new(), 2);
+        runs.note("j1", Came::Failed { why: "Mail isn't answering".into() }, Vec::new(), 3);
         assert_eq!(runs.last("j1").iter().map(|ran| ran.at).collect::<Vec<_>>(), [3, 1]);
         for at in 4..40 {
-            runs.note("j1", Came::Nothing { why: String::new() }, at);
+            runs.note("j1", Came::Nothing { why: String::new() }, Vec::new(), at);
         }
         assert_eq!((runs.0["j1"].len(), runs.last("j1").len(), runs.last("j1")[0].at), (KEPT, SHOWN, 39));
         assert_eq!(runs.last("j2"), []);

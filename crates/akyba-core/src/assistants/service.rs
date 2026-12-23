@@ -9,6 +9,7 @@
 //! take too while a turn waits on them.
 
 mod checks;
+mod commands;
 mod jobs;
 mod live;
 mod noticing;
@@ -266,6 +267,8 @@ pub struct Service {
     held_back: Mutex<HashMap<String, Vec<(String, Card)>>>,
     /// How many calls each telling made, by its run's token, for [`MOST_READS`].
     reads: Mutex<HashMap<String, usize>>,
+    /// The commands each run ran, by its token, for its job's runs.
+    ran: Mutex<HashMap<String, Vec<super::commands::Line>>>,
 }
 
 /// How many tools a telling may call: the thread around a reply, who wrote it, and a little more.
@@ -467,6 +470,7 @@ impl Service {
             reminding: reminding::Reminding::default(),
             held_back: Mutex::new(HashMap::new()),
             reads: Mutex::new(HashMap::new()),
+            ran: Mutex::new(HashMap::new()),
         }
     }
 
@@ -611,6 +615,7 @@ impl Service {
             if let Some(problem) = assistant.problem() {
                 return Err(problem);
             }
+            assistant.commands = super::commands::Commands::default();
             let taken: Vec<String> = self.list().into_iter().map(|assistant| assistant.id).collect();
             assistant.id = super::new_id(&taken, now);
             assistant.created = now;
@@ -619,9 +624,11 @@ impl Service {
             self.changed(&assistant.id);
             return Ok(assistant);
         }
-        if self.get(&assistant.id).is_none() {
+        let Some(kept) = self.get(&assistant.id) else {
             return Err("That assistant isn't there any more.".to_owned());
-        }
+        };
+        // Its commands are set on this Mac alone: what another Mac sends doesn't know of them.
+        assistant.commands = kept.commands;
         if let Some(instructions) = instructions {
             self.set_instructions(&assistant.id, instructions).map_err(|error| error.to_string())?;
         }
@@ -1288,6 +1295,7 @@ impl Service {
             }
             self.runs.lock().expect("not poisoned").remove(&token);
             self.reads.lock().expect("not poisoned").remove(&token);
+            result.commands = self.ran.lock().expect("not poisoned").remove(&token).unwrap_or_default();
             let ended = chrono::Utc::now().timestamp().max(now);
             let record = Record {
                 kind,
@@ -1505,7 +1513,7 @@ impl Service {
             Route::Hold { server, tool, arguments, read_only } => {
                 gateway::said(&self.ask_person(&settings, (&server, &tool, arguments), read_only, now), false)
             }
-            Route::Own(own) => self.own(&settings, &context, own, now),
+            Route::Own(own) => self.own(&settings, (run, &context), own, now),
         }
     }
 
@@ -1556,8 +1564,12 @@ impl Service {
         Some(action)
     }
 
-    fn own(&self, assistant: &Assistant, context: &RunContext, own: Own, now: i64) -> Value {
+    fn own(&self, assistant: &Assistant, (run, context): (&str, &RunContext), own: Own, now: i64) -> Value {
         match own {
+            Own::RunCommand { command } => self.run_command(assistant, run, &command, now),
+            Own::AllowCommand { command, never, quote } => {
+                self.allow_command(assistant, context, (&command, never, &quote), now)
+            }
             Own::SetReminder(wanted) => self.set_reminder(assistant, context, &wanted, now),
             Own::ListReminders => {
                 gateway::said(&Reminders::load(&self.home(&assistant.id).reminders()).listing(now), false)
@@ -1666,6 +1678,7 @@ impl Service {
             },
             (Card::Job { change, .. }, Act::Undo) => self.undo_job(id, card, change, now),
             (Card::Personality { before, after, .. }, Act::Undo) => self.undo_level(id, card, (before, after), now),
+            (Card::Commands { line, never, .. }, Act::Undo) => self.undo_command(id, card, (&line, never), now),
             (Card::Connect { server, .. }, Act::Allow | Act::Deny) => {
                 self.connect(id, card, &server, act == Act::Allow, now)
             }
@@ -1738,7 +1751,9 @@ impl Service {
         })?;
         let who = self.who(assistant);
         // Turned off, or handed to another agent, since it was held.
-        let answer = if self.may(&assistant.id).leaves().leave(&held.server, &held.tool, None) == Policy::Off {
+        let answer = if held.server == gateway::OWN && held.tool == super::commands::TOOL {
+            self.run_held_command(assistant, &held.arguments, now)
+        } else if self.may(&assistant.id).leaves().leave(&held.server, &held.tool, None) == Policy::Off {
             Err("it's turned off for this assistant now.".to_owned())
         } else if held.agent != who.key() {
             Err("the assistant runs on another agent now. Ask it again.".to_owned())
@@ -2175,7 +2190,8 @@ impl Service {
         let mut result = self.turn(assistant, RunKind::Telling, &prompt, None, now);
         super::job_runs::honest(&mut result);
         let came = Came::of(&result);
-        self.with_files(&assistant.id, |home| jobs::note_run(home, &job.id, came.clone(), now));
+        let ran = result.commands.clone();
+        self.with_files(&assistant.id, |home| jobs::note_run_with(home, &job.id, came.clone(), ran, now));
         if let Came::Told { .. } = came {
             self.report(assistant, job, None, now);
             self.post_telling(assistant, items, &result, at);
@@ -2592,6 +2608,7 @@ done
     /// In Akyba Test an assistant runs on the released app's own account folder, and Akyba leaves
     /// nothing in it: Codex is told of the gateway in its command, first turn and resumed.
     mod checks;
+    mod commands;
     mod jobs;
     mod length;
     mod noticing;

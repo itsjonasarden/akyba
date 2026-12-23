@@ -119,7 +119,7 @@ pub fn shape(message: &Message) -> Shape {
             Shape::Learned { text: text.clone(), memory: *memory, undone: message.state == Some(CardState::Undone) }
         }
         Card::Reminder { text, .. } => Shape::Reminder { text: text.clone(), outcome: message.state.map(outcome) },
-        Card::Job { text, .. } | Card::Personality { text, .. } => {
+        Card::Job { text, .. } | Card::Personality { text, .. } | Card::Commands { text, .. } => {
             let outcome = |state| if state == CardState::Dropped { "Changed since" } else { outcome(state) };
             Shape::Job { text: text.clone(), outcome: message.state.map(outcome) }
         }
@@ -464,6 +464,20 @@ mod tests {
         assert_eq!(answers.iter().map(|(act, _)| *act).collect::<Vec<_>>(), [Act::Allow, Act::Deny]);
         let denied = shape(&message(From::Assistant, "", Some(call), Some(CardState::Denied)));
         assert!(matches!(denied, Shape::Answered { outcome: "Denied", .. }));
+        // A command on the Mac is asked of as one, with the command and its folder in rows.
+        let command = Card::Approval {
+            action: 5,
+            server: "akyba".into(),
+            tool: "run_command".into(),
+            arguments: json!({"command": "docker system df", "folder": "~"}),
+            read_only: false,
+        };
+        let Shape::Ask { question, body: Body::Call(call), .. } =
+            shape(&message(From::Assistant, "", Some(command), None))
+        else {
+            panic!("a command waits")
+        };
+        assert_eq!((question.as_str(), call.inputs.len()), ("Run this command?", 2));
     }
 
     #[test]
