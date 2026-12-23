@@ -130,7 +130,7 @@ fn is_spinner_line(line: &str) -> bool {
 
 /// How far up from the bottom the working signs are looked for: the spinner sits over the prompt's
 /// box, a tip line, the model line and the footer, which can take nine lines.
-const WORKING_LINES: usize = 12;
+pub const WORKING_LINES: usize = 12;
 
 /// Whether a footer line counts background tasks still running: "1 background task".
 fn counts_background_tasks(line: &str) -> bool {

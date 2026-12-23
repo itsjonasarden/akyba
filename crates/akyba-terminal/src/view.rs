@@ -312,7 +312,9 @@ impl TerminalView {
         }
         // A turn reported done while subagents or background agents work shows working until the
         // screen's signs of it go.
-        let working = akyba_core::agents::state::working_on_screen(&self.terminal.screen_text());
+        let working = akyba_core::agents::state::working_on_screen(
+            &self.terminal.screen_bottom(akyba_core::agents::state::WORKING_LINES),
+        );
         if working != self.working_on_screen {
             state_log(|| {
                 let screen = self.terminal.screen_text();

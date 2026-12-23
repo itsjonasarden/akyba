@@ -286,6 +286,25 @@ impl Terminal {
             .collect()
     }
 
+    /// The last `lines` lines of the screen up to the last one with something on it, as
+    /// `akyba_core::agents::choices::bottom` takes them from [`Self::screen_text`], without reading
+    /// the rest of the screen into strings: it's asked on every batch of output.
+    #[profiling::function]
+    pub fn screen_bottom(&self, lines: usize) -> Vec<String> {
+        let grid = self.term.grid();
+        let row = |line: usize| &grid[alacritty_terminal::index::Line(i32::try_from(line).unwrap_or(i32::MAX))];
+        let used = (0..self.term.screen_lines())
+            .rposition(|line| !row(line).into_iter().all(|cell| cell.c.is_whitespace()))
+            .map_or(0, |last| last + 1);
+        (used.saturating_sub(lines)..used)
+            .map(|line| {
+                let mut text: String = row(line).into_iter().map(|cell| cell.c).collect();
+                text.truncate(text.trim_end().len());
+                text
+            })
+            .collect()
+    }
+
     /// The screen's text with each line whole: one too long for the terminal's width is one again.
     pub fn whole_lines(&self) -> Vec<String> {
         self.lines_from(Line(0))
@@ -520,6 +539,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_screens_bottom_is_its_last_lines_with_something_on_them() {
+        let size = GridSize { cols: 20, rows: 6 };
+        let (mut terminal, _output) = Terminal::spawn(Path::new("/tmp"), size, &[]).expect("a shell starts");
+        terminal.advance(b"\x1b[2J\x1b[Hone\r\ntwo  \r\n\r\nfour\r\n");
+        let whole = terminal.screen_text();
+        assert_eq!(terminal.screen_bottom(3), akyba_core::agents::choices::bottom(&whole, 3));
+        assert_eq!(terminal.screen_bottom(3), ["two", "", "four"]);
+        assert_eq!(terminal.screen_bottom(12), ["one", "two", "", "four"]);
+    }
 
     #[test]
     fn selects_and_copies_screen_text() {
