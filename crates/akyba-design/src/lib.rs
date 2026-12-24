@@ -306,6 +306,47 @@ mod generated {
 }
 pub use generated::*;
 
+/// WCAG's contrast ratio between two opaque colours, each `0xRRGGBB`: from 1 to 21.
+pub fn contrast(a: u32, b: u32) -> f64 {
+    let luminance = |color: u32| {
+        let channel = |shift: u32| {
+            let value = f64::from((color >> shift) & 0xff) / 255.0;
+            if value <= 0.039_28 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    };
+    let (lighter, darker) = (luminance(a).max(luminance(b)), luminance(a).min(luminance(b)));
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+/// `top` at opacity `alpha` over `under`, each `0xRRGGBB`.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a blend of two channels stays 0-255")]
+pub fn over(top: u32, alpha: f32, under: u32) -> u32 {
+    let channel = |shift: u32| {
+        let (top, under) = (f32::from(((top >> shift) & 0xff) as u8), f32::from(((under >> shift) & 0xff) as u8));
+        ((top * alpha + under * (1.0 - alpha)).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+/// A syntax colour as a diff draws it on a changed line whose colour is `change` (the terminal's
+/// green or red): as it is where it reads at 4.5:1 on that line's tint and on the stronger one under
+/// a changed word, otherwise moved toward the ink (black in light mode, white in dark) only as far
+/// as it takes, so a key stays a key's colour, just deeper.
+pub fn on_change(text: u32, change: u32, appearance: Appearance) -> u32 {
+    let (line, word) = match appearance {
+        Appearance::Dark => (tone::DIFF_LINE.dark, tone::DIFF_WORD.dark),
+        Appearance::Light => (tone::DIFF_LINE.light, tone::DIFF_WORD.light),
+    };
+    let line_ground = over(change, line, color::SURFACE.at(appearance).rgb);
+    let grounds = [line_ground, over(change, word, line_ground)];
+    let ink = if appearance == Appearance::Light { 0x00_0000 } else { 0xff_ffff };
+    (0..=100_u8)
+        .map(|step| over(ink, f32::from(step) / 100.0, text))
+        .find(|moved| grounds.iter().all(|ground| contrast(*moved, *ground) >= 4.5))
+        .unwrap_or(ink)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,15 +421,7 @@ mod tests {
 
     /// WCAG's contrast ratio between two colours.
     fn contrast(a: Color, b: Color) -> f64 {
-        let luminance = |color: Color| {
-            let channel = |shift: u32| {
-                let value = f64::from((color.rgb >> shift) & 0xff) / 255.0;
-                if value <= 0.039_28 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
-        };
-        let (lighter, darker) = (luminance(a).max(luminance(b)), luminance(a).min(luminance(b)));
-        (lighter + 0.05) / (darker + 0.05)
+        super::contrast(a.rgb, b.rgb)
     }
 
     /// Faint words and the status colours stay readable text (WCAG 1.4.3, 4.5:1) on everything

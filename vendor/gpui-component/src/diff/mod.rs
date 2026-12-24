@@ -38,6 +38,17 @@ fn change_tints() -> (f32, f32) {
     CHANGE_TINTS.with(std::cell::Cell::get)
 }
 
+// Akyba's patch: how a syntax colour is drawn on a changed line, given the change's colour (green
+// or red), so the app can keep every colour readable on the tint; drawn as it is unless set.
+thread_local! {
+    static CHANGE_TEXT: std::cell::Cell<Option<fn(Hsla, Hsla) -> Hsla>> = const { std::cell::Cell::new(None) };
+}
+
+/// Akyba's patch: sets how a syntax colour is drawn on a changed line: `adjust(colour, change)`.
+pub fn set_change_text(adjust: fn(Hsla, Hsla) -> Hsla) {
+    CHANGE_TEXT.with(|text| text.set(Some(adjust)));
+}
+
 /// Akyba's patch: one line-number lane's width, at the code size `font_size`, for line numbers of
 /// `digits` digits.
 fn gutter_width(font_size: Pixels, rem: Pixels, digits: usize) -> Pixels {
@@ -2062,6 +2073,12 @@ fn line_highlights(
         }
         _ => Vec::new(),
     };
+    // Akyba's patch: syntax colours on a changed line as the app keeps them readable on its tint.
+    if changed && let Some(adjust) = CHANGE_TEXT.with(std::cell::Cell::get) {
+        for (_, style) in &mut highlights {
+            style.color = style.color.map(|color| adjust(color, status));
+        }
+    }
     if changed && let Some(presentation) = presentation {
         highlights.extend(presentation.inline_changes(line, side, ix).map(|range| {
             (

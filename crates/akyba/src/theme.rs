@@ -266,12 +266,26 @@ pub fn apply(settings: &Settings, cx: &mut gpui_kit::App) {
         akyba_design::tone::DIFF_LINE.get(),
         akyba_design::tone::DIFF_WORD.get(),
     );
+    gpui_kit::component::diff::set_change_text(change_text);
     Theme::update(cx, |theme| {
         theme.dark_theme = std::rc::Rc::new(component_theme(Appearance::Dark));
         theme.light_theme = std::rc::Rc::new(component_theme(Appearance::Light));
     });
     Theme::change(if appearance == Appearance::Dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     cx.refresh_windows();
+}
+
+/// A syntax colour on a diff's changed line, whose colour is `change`: deepened as far as it takes
+/// to read on the line's tint (`akyba_design::on_change`).
+fn change_text(text: Hsla, change: Hsla) -> Hsla {
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "colour channels are 0-1")]
+    let rgb = |color: Hsla| {
+        let color = Rgba::from(color);
+        let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u32;
+        (channel(color.r) << 16) | (channel(color.g) << 8) | channel(color.b)
+    };
+    let moved = akyba_design::on_change(rgb(text), rgb(change), akyba_design::appearance());
+    rgba(Color { rgb: moved, alpha: text.a })
 }
 
 /// The text size of terminals and files (⌘+, ⌘−, ⌘0): the terminals' cells, and the editor and
@@ -326,4 +340,43 @@ pub fn weight(style: akyba_design::TextStyle) -> gpui_kit::FontWeight {
 /// A corner's radius in the current theme: none in Cyberdeck, whose corners are square.
 pub fn corner(radius: f32) -> Pixels {
     px(akyba_design::corner(radius))
+}
+
+#[cfg(test)]
+mod tests {
+    use akyba_design::{Appearance, color, contrast, on_change, over, tone};
+
+    /// Every colour the code is drawn in reads at 4.5:1 on a diff's added and removed lines, and on
+    /// the stronger tint under a changed word, in both appearances: a red key on the green tint was
+    /// hard to read.
+    #[test]
+    fn syntax_colours_read_on_the_change_tints() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let surface = color::SURFACE.at(appearance).rgb;
+            let (line, word) = match appearance {
+                Appearance::Dark => (tone::DIFF_LINE.dark, tone::DIFF_WORD.dark),
+                Appearance::Light => (tone::DIFF_LINE.light, tone::DIFF_WORD.light),
+            };
+            let syntax = super::syntax(appearance);
+            let styles = syntax.as_object().expect("the syntax theme is a map of styles");
+            for change in [color::TERM_GREEN, color::TERM_RED] {
+                let change = change.at(appearance).rgb;
+                let line_ground = over(change, line, surface);
+                let word_ground = over(change, word, line_ground);
+                for (name, style) in styles {
+                    let hex = style["color"].as_str().expect("each style has a colour");
+                    let text = u32::from_str_radix(&hex[1..], 16).expect("a #rrggbb colour");
+                    let drawn = on_change(text, change, appearance);
+                    for ground in [line_ground, word_ground] {
+                        let ratio = contrast(drawn, ground);
+                        assert!(ratio >= 4.5, "{name} {hex} on {change:06x} in {appearance:?}: {ratio:.2}");
+                    }
+                    // A colour that already reads is drawn as it is.
+                    if contrast(text, line_ground) >= 4.5 && contrast(text, word_ground) >= 4.5 {
+                        assert_eq!(drawn, text, "{name} in {appearance:?}");
+                    }
+                }
+            }
+        }
+    }
 }
