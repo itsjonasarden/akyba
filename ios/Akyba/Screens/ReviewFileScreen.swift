@@ -265,7 +265,8 @@ private struct Notes: View {
     }
 }
 
-/// A comment, as To send lists it: who, where it stands, its words; one in To send can be taken off.
+/// A comment, as the Mac draws it in the diff: who wrote it, its words, then where it stands on a
+/// line of its own, so a narrow card never cuts it; one in To send can be taken off.
 private struct CommentCard: View {
     @Environment(\.theme) private var theme
     @Environment(ReviewScreen.Model.self) private var model
@@ -274,35 +275,49 @@ private struct CommentCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.chip) {
-            HStack(spacing: Spacing.between) {
-                CommentAuthor(comment: comment)
-                    .layoutPriority(1)
-                // One in To send has its ×; the rest say where they stand.
-                Text(comment.delivery == .queued ? "" : comment.deliveryWords)
-                    .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkFaint.color)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if comment.delivery == .queued {
-                    Button { model.remove(comment, session: session) } label: {
-                        AkybaIcon(name: "x", size: IconSize.inline)
-                            .foregroundStyle(theme.palette.inkMuted.color)
-                            .frame(width: Size.compactButton, height: Size.compactButton)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, -Spacing.between)
-                    .accessibilityLabel(Text("Take it out of To send"))
-                }
-            }
+            CommentAuthor(comment: comment)
             Text(comment.text)
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkBody.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Spacing.edge) {
+                Text(comment.deliveryWords)
+                    .foregroundStyle(theme.palette.inkFaint.color)
+                if comment.delivery == .queued {
+                    Button(String(localized: "Take it off")) { model.remove(comment, session: session) }
+                        .buttonStyle(ReviewWordStyle())
+                }
+            }
+            .textStyle(.secondary)
+            .padding(.top, Spacing.chip)
         }
         .padding(Spacing.row)
         .background(Color.tone(Tone.faint))
     }
+}
+
+/// An action in a card, in quiet words as the Mac's: muted, no box, a finger's height to tap
+/// while it takes only its words' room in the card.
+private struct ReviewWordStyle: ButtonStyle {
+    @Environment(\.theme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .buttonTextStyle(.secondary)
+            .foregroundStyle(configuration.isPressed ? theme.palette.ink.color : theme.palette.inkMuted.color)
+            .fixedSize()
+            // Grown to a touch target and pulled back, so the words line up with the card's.
+            .padding(.vertical, Self.reach)
+            .padding(.horizontal, Spacing.between)
+            .contentShape(Rectangle())
+            .padding(.vertical, -Self.reach)
+            .padding(.horizontal, -Spacing.between)
+            .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, pressed in pressed }
+    }
+
+    /// Above and below the words: a line of secondary text and this on each side are more than a
+    /// touch target, and less than the room to the next line a finger could mean.
+    private static let reach = Spacing.edge
 }
 
 /// Who wrote a comment: you, a reviewer on GitHub, or a second agent's review, with its icon.
@@ -341,7 +356,7 @@ extension Review.Comment {
 }
 
 /// A finding, as the Mac draws it in the diff: the reviewer, its severity and how sure it is, what
-/// goes wrong and how; then Send to agent or Dismiss, with a reason if you like.
+/// goes wrong and how; then Send to agent or Dismiss in quiet words, with a reason if you like.
 private struct FindingCard: View {
     @Environment(\.theme) private var theme
     @Environment(ReviewScreen.Model.self) private var model
@@ -353,21 +368,16 @@ private struct FindingCard: View {
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: Spacing.between) {
-            HStack(spacing: Spacing.between) {
-                AkybaIcon(name: finding.agent?.icon ?? "bot", size: IconSize.inline)
-                    .foregroundStyle(theme.palette.inkMuted.color)
-                Text(String(localized: "\(finding.agent?.displayName ?? String(localized: "Agent")) review"))
-                    .foregroundStyle(theme.palette.inkMuted.color)
-                    .lineLimit(1)
-                FindingMark(severity: finding.severity)
-                Text(finding.severity.words)
-                    .foregroundStyle(theme.palette.ink.color)
-                Text(finding.confidence == .proven ? String(localized: "Proven") : String(localized: "Worth checking"))
-                    .foregroundStyle(theme.palette.inkFaint.color)
-                    .lineLimit(1)
-                if elsewhere {
-                    Text(String(localized: "Line \(finding.line)"))
-                        .foregroundStyle(theme.palette.inkFaint.color)
+            // On one line when it fits, as the Mac's; on a narrow card the severity goes under the
+            // reviewer rather than being cut.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.between) {
+                    reviewer
+                    weight
+                }
+                VStack(alignment: .leading, spacing: Spacing.chip) {
+                    reviewer
+                    weight
                 }
             }
             .textStyle(.secondary)
@@ -382,28 +392,33 @@ private struct FindingCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if finding.state == .queued {
-                Text("In To send")
-                    .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkFaint.color)
-            } else if model.dismissing == finding.id {
-                Field(text: $model.reason, prompt: String(localized: "Why, if you like"))
-                    .submitLabel(.done)
-                    .onSubmit { model.dismiss(finding, session: session) }
-                HStack(spacing: Spacing.between) {
-                    Button(String(localized: "Dismiss")) { model.dismiss(finding, session: session) }
-                        .buttonStyle(.akybaCompact)
-                    Button(String(localized: "Cancel")) { model.dismissing = nil }
-                        .buttonStyle(.akybaQuiet)
-                }
-            } else {
-                HStack(spacing: Spacing.between) {
-                    Button(String(localized: "Send to agent")) { model.send(finding, session: session) }
-                        .buttonStyle(ChromeButtonStyle(kind: .compact, accent: true))
-                    Button(String(localized: "Dismiss")) { model.startDismissing(finding) }
-                        .buttonStyle(.akybaCompact)
+            Group {
+                if finding.state == .queued {
+                    Text("In To send")
+                        .foregroundStyle(theme.palette.inkFaint.color)
+                } else if model.dismissing == finding.id {
+                    VStack(alignment: .leading, spacing: Spacing.between) {
+                        Field(text: $model.reason, prompt: String(localized: "Why, if you like"))
+                            .submitLabel(.done)
+                            .onSubmit { model.dismiss(finding, session: session) }
+                        HStack(spacing: Spacing.edge) {
+                            Button(String(localized: "Cancel")) { model.dismissing = nil }
+                                .buttonStyle(ReviewWordStyle())
+                            Button(String(localized: "Dismiss")) { model.dismiss(finding, session: session) }
+                                .buttonStyle(ReviewWordStyle())
+                        }
+                    }
+                } else {
+                    HStack(spacing: Spacing.edge) {
+                        Button(String(localized: "Send to agent")) { model.send(finding, session: session) }
+                            .buttonStyle(ReviewWordStyle())
+                        Button(String(localized: "Dismiss")) { model.startDismissing(finding) }
+                            .buttonStyle(ReviewWordStyle())
+                    }
                 }
             }
+            .textStyle(.secondary)
+            .padding(.top, Spacing.chip)
         }
         .padding(Spacing.row)
         .background(Color.tone(Tone.faint))
@@ -412,6 +427,33 @@ private struct FindingCard: View {
                 .fill(finding.severity == .high ? theme.palette.red.color : theme.palette.inkFaint.color)
                 .frame(width: 2)
         }
+    }
+
+    /// Who found it.
+    private var reviewer: some View {
+        HStack(spacing: Spacing.between) {
+            AkybaIcon(name: finding.agent?.icon ?? "bot", size: IconSize.inline)
+                .foregroundStyle(theme.palette.inkMuted.color)
+            Text(String(localized: "\(finding.agent?.displayName ?? String(localized: "Agent")) review"))
+                .foregroundStyle(theme.palette.inkMuted.color)
+        }
+        .fixedSize()
+    }
+
+    /// How bad and how sure, and the line when the diff doesn't show it.
+    private var weight: some View {
+        HStack(spacing: Spacing.between) {
+            FindingMark(severity: finding.severity)
+            Text(finding.severity.words)
+                .foregroundStyle(theme.palette.ink.color)
+            Text(finding.confidence == .proven ? String(localized: "Proven") : String(localized: "Worth checking"))
+                .foregroundStyle(theme.palette.inkFaint.color)
+            if elsewhere {
+                Text(String(localized: "Line \(finding.line)"))
+                    .foregroundStyle(theme.palette.inkFaint.color)
+            }
+        }
+        .fixedSize()
     }
 }
 
