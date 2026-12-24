@@ -22,9 +22,11 @@ pub fn tab_row() -> gpui_kit::Div {
 
 /// Tabs across a card (the sidebar's Files and Changes, the Review page's Guide, Files and Turns, the
 /// right panel's): each an equal share, the row out to the card's inner edges, so the bars run the
-/// card's width as its section lines do and the outer tabs' fill reaches its sides.
+/// card's width as its section lines do and the outer tabs' fill reaches its sides. It stands right
+/// under the section line over it, the card's gap taken in, so a tab's fill runs from that line to
+/// its bar with no strip of card above it.
 pub fn tab_strip() -> gpui_kit::Div {
-    tab_row().mx(px(0.) - crate::chrome::card_bleed())
+    tab_row().mx(px(0.) - crate::chrome::card_bleed()).mt(px(0.) - len(space::SPACE_1))
 }
 
 /// Buttons that belong together (Back and Continue, Cancel and Remove), side by side, each as wide
