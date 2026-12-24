@@ -35,7 +35,8 @@ pub use layout::surface::{
     slab_words, surface, well,
 };
 pub use primitives::button::{
-    button, danger_button, large_button, primary_ink, quiet_button, row_action, row_button, split_button,
+    button, danger_button, large_button, primary_ink, quiet_button, quiet_icon_button, quiet_menu_button, quiet_toggle,
+    row_action, row_button, split_button,
 };
 pub use primitives::checkbox::checkbox;
 pub use primitives::chip::{chip, toggle_chip};

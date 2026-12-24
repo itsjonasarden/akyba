@@ -258,27 +258,12 @@ impl Workspace {
         let lines = *self.reviewing.lines.get(&root)?;
         let pull_request = self.pull_request_of(tab).map(|pr| pr.number);
         Some(
-            div()
-                .id(("review-chip", cell.id.key()))
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(len(chrome::CONTROL_HEIGHT))
-                .px(len(space::SPACE_2))
-                .cursor_pointer()
-                .text_scale(text::LABEL)
-                .hover(|style| style.bg(theme::fill_hover()))
-                .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(len(space::SPACE_2))
-                        .child(div().text_color(theme::color(color::INK)).child("Review"))
-                        .child(chrome::tag(if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") })),
-                )
+            // A quiet button, the lines left to read faint after its word.
+            chrome::quiet_button(("review-chip", cell.id.key()), "Review")
+                .child(chrome::tag(if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") }))
                 .relative()
                 .child(crate::shell::tour::on_control("review"))
-                .tooltip(chrome::tip("Review this branch"))
+                .tooltip(chrome::tip_for("Review this branch", crate::review::ReviewBranch))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let root = root.clone();
                     if crate::spike::fake_review() {

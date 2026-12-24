@@ -219,6 +219,17 @@ fn menu_lines_are_filled_never_outlined() {
 }
 
 #[test]
+fn the_review_page_draws_its_controls_with_chrome() {
+    // The Review page's buttons, folds, chip and rows are chrome's (`quiet_button`, `quiet_toggle`,
+    // `quiet_menu_button`, `fold_line`, `list_item`): a hand-drawn one drifts from the rest in its
+    // padding, size or what lights under the pointer. Whatever lights under the pointer there, chrome
+    // draws.
+    let review = ["review/view.rs", "review/diff.rs", "review/send.rs", "workspace/review.rs"];
+    let found = breaks(|file, line| review.contains(&file) && line.contains(".hover("));
+    assert!(found.is_empty(), "draw the control with a chrome component:\n{}", found.join("\n"));
+}
+
+#[test]
 fn fields_have_no_outline_when_focused() {
     // A field and a text area are a quiet fill, and the caret says where the keys go: no outline
     // round the one you type in (red only for one that's wrong). gpui-kit's own fields draw one,

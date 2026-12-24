@@ -161,14 +161,15 @@ fn foot(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
             .gap(len(space::SPACE_2))
             .child(chrome::input(input))
             .child(
+                // The buttons' own padding spaces them; the last one's words end at the field's edge.
                 div()
                     .flex()
                     .justify_end()
-                    .gap(len(space::SPACE_4))
-                    .child(super::diff::word("review-note-cancel", "Cancel", false).on_click(move |_, _, cx| {
+                    .mr(len(-space::SPACE_3))
+                    .child(chrome::quiet_button("review-note-cancel", "Cancel").on_click(move |_, _, cx| {
                         cancel.update(cx, ReviewPage::cancel_note);
                     }))
-                    .child(super::diff::word("review-note-add", "Add note", false).on_click(move |_, _, cx| {
+                    .child(chrome::quiet_button("review-note-add", "Add note").on_click(move |_, _, cx| {
                         save.update(cx, ReviewPage::save_note);
                     })),
             )
@@ -202,19 +203,10 @@ fn foot(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
             .into_any_element()
     } else {
         let start = page.clone();
-        div()
-            .id("review-note")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .h(len(chrome::CONTROL_HEIGHT))
-            .cursor_pointer()
-            .text_scale(text::LABEL)
-            .text_color(muted)
-            .hover(|style| style.text_color(theme::color(color::INK)))
-            .child(chrome::icon("message-square", icon::SM, muted))
-            .child("Add a note")
+        // Its icon where the panel's words start: the button's padding hangs out to the left.
+        chrome::quiet_icon_button("review-note", "message-square", "Add a note")
+            .self_start()
+            .ml(len(-space::SPACE_3))
             .tooltip(chrome::tip("A note on the whole review, sent with the rest"))
             .on_click(move |_, window, cx| start.update(cx, |page, cx| page.start_note(window, cx)))
             .into_any_element()
