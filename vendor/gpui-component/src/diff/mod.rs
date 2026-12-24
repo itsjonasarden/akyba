@@ -38,6 +38,12 @@ fn change_tints() -> (f32, f32) {
     CHANGE_TINTS.with(std::cell::Cell::get)
 }
 
+/// Akyba's patch: one line-number lane's width, at the code size `font_size`, for line numbers of
+/// `digits` digits.
+fn gutter_width(font_size: Pixels, rem: Pixels, digits: usize) -> Pixels {
+    font_size * 0.7 * digits as f32 + rem
+}
+
 use gpui::{
     AnyElement, App, Axis, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
     Focusable as _, HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
@@ -290,6 +296,8 @@ pub struct Diff {
     fold: Option<FoldRenderer>,
     // Akyba's patch: see `Diff::pinned_header_background`.
     pinned_header_background: Option<Hsla>,
+    // Akyba's patch: see `Diff::editor_text`.
+    editor_text: bool,
 }
 
 fn file_renderer<F, E>(render: F) -> FileRenderer
@@ -334,7 +342,16 @@ impl Diff {
             hunk_label: None,
             fold: None,
             pinned_header_background: None,
+            editor_text: false,
         }
+    }
+
+    /// Akyba's patch: the code at the editor's size and line height (the theme's monospace size,
+    /// rows 1.5 times it), so a diff reads as the file does in the editor; upstream's size, relative
+    /// to the interface's, with rows 1.6 times it, unless set.
+    pub fn editor_text(mut self) -> Self {
+        self.editor_text = true;
+        self
     }
 
     /// Akyba's patch: the colour behind the header that stays at the top while its file's lines
@@ -696,9 +713,15 @@ fn render_diff(
     // `DiffState::row_under_pinned_header`.
     state.pinned_rows = if props.sticky_header && props.header_visible { 2 } else { 0 };
     let rem = window.rem_size();
-    let font_size = rem * (f32::from(cx.theme().mono_font_size) / 16.);
+    // Akyba's patch: `Diff::editor_text`.
+    let (font_size, row_height) = if props.editor_text {
+        let size = cx.theme().mono_font_size;
+        (size, size * crate::input::EDITOR_LINE_HEIGHT)
+    } else {
+        let size = rem * (f32::from(cx.theme().mono_font_size) / 16.);
+        (size, size * 1.6)
+    };
     let font_family = cx.theme().mono_font_family.clone();
-    let row_height = font_size * 1.6;
     let digits = state
         .files()
         .iter()
@@ -706,7 +729,7 @@ fn render_diff(
         .max()
         .unwrap_or(1);
     let gutter_width = if props.line_number {
-        font_size * 0.7 * digits as f32 + rem
+        gutter_width(font_size, rem, digits)
     } else {
         px(0.)
     };

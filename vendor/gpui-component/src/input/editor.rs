@@ -11,7 +11,8 @@ use crate::{ActiveTheme as _, RoleOverride, Sizable, Size, StyledExt as _};
 
 /// A code editor takes its rows from the font, so that a smaller or larger
 /// font keeps its leading in proportion.
-const EDITOR_LINE_HEIGHT: f32 = 1.5;
+// Akyba's patch: shared with the diff, whose `Diff::editor_text` rows follow the editor's.
+pub(crate) const EDITOR_LINE_HEIGHT: f32 = 1.5;
 
 /// A styled source-code editor.
 #[derive(IntoElement)]

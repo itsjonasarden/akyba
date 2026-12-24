@@ -55,6 +55,8 @@ mod group;
 mod state;
 mod textarea;
 pub use editor::Editor;
+// Akyba's patch: see `Diff::editor_text`.
+pub(crate) use editor::EDITOR_LINE_HEIGHT;
 pub use gpui_base::input::{
     AutoClosingPair, BracketPair, IndentationRules, LanguageProvider, SyntaxContext,
     SyntaxContextProvider, set_language_config, set_language_provider,

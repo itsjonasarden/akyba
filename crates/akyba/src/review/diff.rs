@@ -7,10 +7,11 @@ use std::rc::Rc;
 
 use akyba_core::review::{Author, Comment, Confidence, Delivery, Finding, FindingState, Severity};
 use akyba_design::{color, icon, space, text};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffSide};
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, div, prelude::FluentBuilder as _, px,
 };
 
@@ -20,13 +21,12 @@ use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 
-/// How far a card under a line is set in: past the two line-number columns, so it starts where the
-/// code does.
-const GUTTERS: f32 = 64.; // the line-number columns' width, not a spacing step
-
 /// What the cards under the lines are drawn from, taken once per frame.
 struct Cards {
     page: WeakEntity<ReviewPage>,
+    /// How far in the code starts, past the line numbers, and the diff's rem, which pads each card.
+    code_start: Pixels,
+    rem: Pixels,
     comments: Vec<Comment>,
     findings: Vec<Finding>,
     moves: Vec<Moved>,
@@ -38,8 +38,13 @@ struct Cards {
 pub(super) fn render(page: &ReviewPage, cx: &mut Context<ReviewPage>) -> AnyElement {
     let weak = cx.weak_entity();
     let moves = page.loaded.as_ref().map(|loaded| loaded.moves.clone()).unwrap_or_default();
+    // The code at the editor's size (`Diff::editor_text`), so it starts this far in.
+    let (code_size, rem) = (cx.theme().mono_font_size, cx.theme().font_size);
+    let code_start = page.diff.read(cx).code_start(code_size, rem);
     let cards = Rc::new(Cards {
         page: weak.clone(),
+        code_start,
+        rem,
         comments: page.comments.clone(),
         findings: page.findings.clone(),
         moves: moves.clone(),
@@ -88,16 +93,17 @@ pub(super) fn render(page: &ReviewPage, cx: &mut Context<ReviewPage>) -> AnyElem
     // The header at the top lies over the lines, on the card's own surface.
     Diff::new(&page.diff)
         .size_full()
+        .editor_text()
         .pinned_header_background(theme::color(color::SURFACE))
         .render_header(move |file, _, _| file_header(file, &reviewed, &kinds, header_page.clone()))
-        .render_hunk_label(move |file, hunk, label, hidden, _, _| {
-            hunk_label(file, hunk, label, hidden, label_page.clone())
+        .render_hunk_label(move |file, hunk, label, hidden, _, cx| {
+            hunk_label(file, hunk, label, hidden, code_start, label_page.clone(), cx)
         })
         // The lines folded between a change's own lines look as the ones folded above it do.
         .render_fold(move |file, hidden, expand, _, _| {
             let count = folds.replace(folds.get() + 1);
             let id = SharedString::from(format!("review-fold-{}-in-{count}", file.path()));
-            fold(id, hidden).tooltip(chrome::tip("Show these lines")).on_click(move |_, _, cx| expand(cx))
+            fold(id, hidden, code_start).on_click(move |_, _, cx| expand(cx))
         })
         .on_add_annotation(move |range, window, cx| {
             let _ = add_page.update(cx, |page, cx| page.start_comment(range, window, cx));
@@ -172,11 +178,12 @@ fn file_header(
         .into_any_element()
 }
 
-/// A fold of `hidden` unchanged lines, under the code past the line numbers: the one look for
-/// the lines folded above a change and between its lines.
-fn fold(id: SharedString, hidden: usize) -> gpui_kit::Stateful<gpui_kit::Div> {
+/// A fold of `hidden` unchanged lines, its chevron where the code starts (`code_start`): the one
+/// look for the lines folded above a change and between its lines. No tooltip: its words say what a
+/// click does, and one would cover the line under it.
+fn fold(id: SharedString, hidden: usize, code_start: Pixels) -> gpui_kit::Stateful<gpui_kit::Div> {
     let words = if hidden == 1 { "1 unchanged line".to_owned() } else { format!("{hidden} unchanged lines") };
-    chrome::fold_line(id, words, len(GUTTERS + space::SPACE_3)) // off-scale: under the code, past the line numbers
+    chrome::fold_line(id, words, code_start)
 }
 
 /// A change's own line: the unchanged lines above it folded (a click shows the file whole), then
@@ -186,15 +193,15 @@ fn hunk_label(
     hunk: usize,
     label: &SharedString,
     hidden: usize,
+    code_start: Pixels,
     page: WeakEntity<ReviewPage>,
+    cx: &App,
 ) -> AnyElement {
     let path = file.path().to_string();
     let fold = (hidden > 0).then(|| {
-        fold(SharedString::from(format!("review-fold-{path}-{hunk}")), hidden)
-            .tooltip(chrome::tip("Show the whole file"))
-            .on_click(move |_, _, cx| {
-                let _ = page.update(cx, |page, cx| page.expand(&path, cx));
-            })
+        fold(SharedString::from(format!("review-fold-{path}-{hunk}")), hidden, code_start).on_click(move |_, _, cx| {
+            let _ = page.update(cx, |page, cx| page.expand(&path, cx));
+        })
     });
     // A function's line reads as code; with none above the change, plain words say where it is.
     let words = source::enclosing(label);
@@ -211,7 +218,8 @@ fn hunk_label(
                 .h(len(chrome::CONTROL_HEIGHT))
                 .px(len(space::SPACE_4))
                 .bg(theme::tone(akyba_design::tone::FAINT))
-                .text_scale(text::LABEL)
+                // The code's own size, as the lines under it are drawn.
+                .text_size(cx.theme().mono_font_size)
                 .when(code, |row| row.font_family(akyba_design::font::MONO))
                 .text_color(theme::color(if code { color::INK_BODY } else { color::INK_MUTED }))
                 .child(div().min_w_0().truncate().child(words)),
@@ -222,7 +230,8 @@ fn hunk_label(
 /// A card under a line, by its annotation's id.
 fn card(annotation: &DiffAnnotation, cards: &Rc<Cards>) -> AnyElement {
     let id = annotation.id().to_string();
-    let inset = || div().ml(px(GUTTERS)).mr(len(space::SPACE_4)).text_scale(text::LABEL);
+    // The diff pads each card by 0.75rem; this puts the frame where the code starts.
+    let inset = || div().ml(cards.code_start - cards.rem * 0.75).mr(len(space::SPACE_4)).text_scale(text::LABEL);
     if id == "writing" {
         let Some(input) = &cards.writing else { return div().into_any_element() };
         let (cancel, save) = (cards.page.clone(), cards.page.clone());
