@@ -384,15 +384,14 @@ fn big_patch() -> String {
     }
     let _ = writeln!(
         out,
-        "diff --git a/{BIG_RETRY} b/{BIG_RETRY}\nnew file mode 100644\n--- /dev/null\n+++ b/{BIG_RETRY}\n@@ -0,0 +1,3 @@"
+        "diff --git a/{BIG_RETRY} b/{BIG_RETRY}\nnew file mode 100644\n--- /dev/null\n+++ b/{BIG_RETRY}\n@@ -0,0 +1,4 @@"
     );
     let _ = writeln!(
         out,
-        "+// Retries a settlement a few times before it gives up.\n+export const RETRIES = 3;\n+export const BACKOFF_MS = 250;"
+        "+// Retries a settlement a few times before it gives up.\n+export function settlementRetryPolicy(attempt: number) {{\n+  return {{ retry: attempt < 3, wait: 250 * 2 ** attempt }};\n+}}"
     );
     for number in 1..=54 {
-        let path =
-            format!("src/generated/api-clients/international-payments/settlement-schema-{number:02}.generated.ts");
+        let path = schema_path(number);
         let _ = writeln!(
             out,
             "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,2 @@\n+// Generated from the settlement schema.\n+export type Settlement{number} = {{ id: string }};"
@@ -406,9 +405,7 @@ fn big_patch() -> String {
 fn big_branch() -> String {
     let mut out = String::new();
     for at in 0..178 {
-        let path = format!(
-            "packages/storefront-checkout-experience/src/generated/payment-provider-integrations/step-{at:03}/checkout-payment-method-selection-handler.ts"
-        );
+        let path = step_path(at);
         let lines = 60 + at % 90;
         let _ = writeln!(out, "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}");
         let _ = writeln!(out, "@@ -0,0 +1,{lines} @@");
@@ -583,13 +580,17 @@ pub fn guide() -> Guide {
         head: "after-4".to_owned(),
         title: "Sign-in goes back to the page you asked for".to_owned(),
         summary: "Signed-out visitors were sent home after signing in. The middleware now remembers where they were going, and the login page sends them back there, but only to pages on this site.".to_owned(),
-        before: vec![step("/orders/18", "Signed out", false), step("/login", "Signs in", false), step("/", "Home, not the order", true)],
-        after: vec![
-            step("/orders/18", "Signed out", false),
-            step("/login?next=/orders/18", "Signs in", false),
-            step("safeNext()", "On this site?", false),
-            step("/orders/18", "The order", false),
-        ],
+        before: if big() { big_before(step) } else {
+            vec![step("/orders/18", "Signed out", false), step("/login", "Signs in", false), step("/", "Home, not the order", true)]
+        },
+        after: if big() { big_after(step) } else {
+            vec![
+                step("/orders/18", "Signed out", false),
+                step("/login?next=/orders/18", "Signs in", false),
+                step("safeNext()", "On this site?", false),
+                step("/orders/18", "The order", false),
+            ]
+        },
         chapters: vec![
             chapter(
                 "Keep the page you asked for",
@@ -615,8 +616,64 @@ pub fn guide() -> Guide {
                 &[BIG_ADAPTER, BIG_FLAGS, BIG_RETRY],
             )
         }))
+        .chain([leftovers()])
         .collect(),
     }
+}
+
+/// The chapter a real guide ends with: the files it didn't place, tests and lock files among them.
+fn leftovers() -> Chapter {
+    let mut files: Vec<String> =
+        ["src/auth/safe-url.test.ts", "src/auth/redirect.test.ts", "pnpm-lock.yaml"].map(str::to_owned).to_vec();
+    if big() {
+        files.extend((1..=54).map(schema_path));
+        files.extend((0..178).map(step_path));
+    }
+    Chapter {
+        title: akyba_core::review::guide::LEFTOVERS.to_owned(),
+        about: "What the guide didn't place.".to_owned(),
+        files,
+    }
+}
+
+/// The big branch's path before (`AKYBA_REVIEW_BIG=1`): long labels and descriptions, five boxes,
+/// one naming code that's only in removed lines and one naming code that isn't in the patch.
+fn big_before(step: impl Fn(&str, &str, bool) -> PathStep) -> Vec<PathStep> {
+    vec![
+        step("/checkout/international/payment-confirmation", "Pays in another currency", false),
+        step("PaymentProviderRegistry.resolve()", "Picks the provider for the card's country and currency", false),
+        step("legacySettle()", "Settles each payment on its own, with no retry when the provider times out", true),
+        step("/orders/confirmation", "Shows the order as paid", false),
+        step("/support/payments", "Asks why the payment failed", false),
+    ]
+}
+
+/// The big branch's path after: six boxes, four naming code in the branch.
+fn big_after(step: impl Fn(&str, &str, bool) -> PathStep) -> Vec<PathStep> {
+    vec![
+        step("/checkout/international/payment-confirmation", "Pays in another currency", false),
+        step(
+            "SettlementQueueAdapter",
+            "Puts the settlement on the regional queue instead of calling the provider",
+            false,
+        ),
+        step("settlementRetryPolicy()", "Retries three times, waiting longer each time", false),
+        step("internationalCheckout", "Turned on for production in the feature flags", false),
+        step("queue.settle()", "Settles once the region confirms it", false),
+        step("/orders/confirmation/international", "Shows the order, paid", false),
+    ]
+}
+
+/// A generated schema file of the big branch.
+fn schema_path(number: usize) -> String {
+    format!("src/generated/api-clients/international-payments/settlement-schema-{number:02}.generated.ts")
+}
+
+/// A generated client file of the big branch.
+fn step_path(at: usize) -> String {
+    format!(
+        "packages/storefront-checkout-experience/src/generated/payment-provider-integrations/step-{at:03}/checkout-payment-method-selection-handler.ts"
+    )
 }
 
 pub fn findings() -> Vec<Finding> {

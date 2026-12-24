@@ -4,8 +4,10 @@
 //! second agent found and your comments under their lines (`diff`). It keeps its place while the
 //! agents are in front, so coming back finds it where it was.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use akyba_core::agents::Agent;
 use akyba_core::agents::state::AgentState;
@@ -13,7 +15,7 @@ use akyba_core::assistants::wire::Stop;
 use akyba_core::grid::layout::TabId;
 use akyba_core::review::{
     Anchor, AskState, Author, Comment, Delivery, FileKind, Finding, FindingState, Guide, ReviewFile, Scope, Shown,
-    Subject, Target, delivery,
+    Subject, Target, delivery, pathway::CodeAt,
 };
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -163,6 +165,10 @@ pub struct ReviewPage {
     pub(super) hovered: Option<DiffLinePosition>,
     /// Files shown whole, their unchanged lines unfolded.
     pub(super) expanded: HashSet<String>,
+    /// How wide the overview's path may be, as last drawn.
+    pub(super) path_room: Rc<Cell<f32>>,
+    /// The code each box of the guide's path names, before then after: where a click on it goes.
+    pub(super) path_code: Vec<Option<CodeAt>>,
     next_id: u64,
     /// Whether the comments and findings have been taken from a first reading.
     taken: bool,
@@ -215,6 +221,8 @@ impl ReviewPage {
             seen_changes: source::changes_elsewhere(),
             hovered: None,
             expanded: HashSet::new(),
+            path_room: Rc::default(),
+            path_code: Vec::new(),
             next_id: 0,
             taken: false,
             _redraw: redraw,
@@ -302,6 +310,7 @@ impl ReviewPage {
             && loaded.guide.as_ref().is_none_or(|guide| guide.head != loaded.head);
         self.loaded = Some(loaded);
         self.files = files;
+        self.find_path_code(cx);
         self.show_picked(cx);
         if make_guide && self.guide_run.is_none() {
             self.make_guide(self.guide_agent(cx), cx);
@@ -508,6 +517,40 @@ impl ReviewPage {
             Some(next) => self.pick(Picked::Chapter(next), cx),
             None => cx.notify(),
         }
+    }
+
+    /// Finds, off the main thread, the code each box of the guide's path names in what's shown, so a
+    /// click on the box opens it. An answer for a reading or guide since replaced is dropped.
+    fn find_path_code(&mut self, cx: &mut Context<Self>) {
+        self.path_code.clear();
+        let Some((guide, patch)) =
+            self.loaded.as_ref().and_then(|loaded| Some((loaded.guide.clone()?, loaded.patch.clone())))
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let asked = (guide.clone(), patch.len());
+            let codes = cx.background_spawn(async move { akyba_core::review::pathway::codes(&guide, &patch) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let now = this.loaded.as_ref().map(|loaded| (loaded.guide.as_ref(), loaded.patch.len()));
+                if now == Some((Some(&asked.0), asked.1)) {
+                    this.path_code = codes;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the chapter that holds a box's code, and scrolls its diff to the line once the
+    /// chapter's diff has been laid out, so the line lands clear of the file's pinned header.
+    pub(super) fn open_code(&mut self, code: &CodeAt, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick(Picked::Chapter(code.chapter), cx);
+        let side = if code.removed { DiffSide::Original } else { DiffSide::Modified };
+        let position = DiffLinePosition::new(code.path.clone(), side, code.line);
+        cx.on_next_frame(window, move |this, _, cx| {
+            this.diff.update(cx, |diff, cx| diff.scroll_to_line(position, cx));
+        });
     }
 
     /// Shows a file whole: its unchanged lines between changes unfolded.
@@ -771,6 +814,7 @@ impl ReviewPage {
                     Ok(source::Asked { findings, guide }) => {
                         if let (Some(guide), Some(loaded)) = (guide, this.loaded.as_mut()) {
                             loaded.guide = Some(guide);
+                            this.find_path_code(cx);
                         }
                         let count = findings.len();
                         // Ones dismissed before stay dismissed; the rest are new.
@@ -837,6 +881,7 @@ impl ReviewPage {
                         if let Some(loaded) = this.loaded.as_mut() {
                             loaded.guide = Some(guide.clone());
                         }
+                        this.find_path_code(cx);
                         this.keep(vec![source::Change::Guide(guide)], cx);
                     }
                     Err(reason) => this.guide_run = Some(GuideRun::Failed { agent, reason }),

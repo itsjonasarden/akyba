@@ -42,6 +42,13 @@ pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful
     }
 }
 
+/// A box that opens what it names (a box of the Review page's path that names code): lit under the
+/// pointer with a list item's fill, its words staying as they are. Only a box that opens something
+/// is made one, so a box beside it that doesn't stays still under the pointer.
+pub fn opens(card: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    card.cursor_pointer().hover(|style| style.bg(theme::fill_hover()))
+}
+
 /// The end of a group's row while the pointer is on it, for its ⋯, over its marks.
 pub fn group_row_end(group: SharedString, selected: bool) -> gpui_kit::Div {
     let fill = if selected { theme::fill_selected() } else { theme::fill_hover() };
