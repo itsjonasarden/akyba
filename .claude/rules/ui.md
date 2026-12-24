@@ -62,10 +62,12 @@ Every crop passes all of these before it goes to anyone; the report says which w
     quiet fill with no blue focus ring, and shows recents until you type.
 15. **Words as shipped**: short, no mention of the simulator, loopback, "for now" or how it's wired.
     Status words only when something's wrong.
-16. **A visible way in**: a feature has a button where it applies and its line in the menu bar, not
+16. **A setting's second line only when the title leaves a question**: what happens, in what
+    order, what it doesn't do. Never the title again, the obvious or how it works inside.
+17. **A visible way in**: a feature has a button where it applies and its line in the menu bar, not
     only a palette command.
-17. **Light and dark**, both looked at.
-18. **It looks like the rest of Akyba**: put it beside a screen that already shipped.
+18. **Light and dark**, both looked at.
+19. **It looks like the rest of Akyba**: put it beside a screen that already shipped.
 
 When a slip on this list happens twice, make it a check with [correct](../skills/correct/SKILL.md)
 rather than another line here; `crates/akyba/tests/design_rules.rs` is where the Mac's live.

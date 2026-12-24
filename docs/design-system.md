@@ -42,6 +42,8 @@ A value off a scale that a shape needs (a dot lined up with the first line of te
 
 What you read and click is never secondary text: a list's names lead, over their icons. A view doesn't pick these itself: `chrome::row_name(selected)` colours a row's name in every list and `chrome::row_quiet()` what steps back in it (the phone: `palette.rowName(selected:)` and `palette.rowQuiet`); `design_rules.rs` checks it. `ink-quiet` is 4.6:1 on `surface`, in both appearances, and falls under 4.5:1 anywhere else, so on a hovered row or a raised surface `chrome::row_quiet_lit()` (`ink-faint`) takes its place. Each ink's contrast on every ground is written in `tokens.json`, and a test measures it.
 
+A setting's grey second line is there only when its title alone leaves a real question or would surprise: what happens, in what order, what it doesn't do. "Sort panes by state" says "Needs you first. The pane you're typing in stays put."; "Keep the Mac awake while agents work" says "The display can still sleep." A title that says it all ("Ask before quitting while agents work") has none. The line never says the title again in other words, never the obvious, never how it works inside. The iPhone's settings keep the same rule.
+
 ## Which grey a line is
 
 Every line has a stated reason for its grey: three greys, lighter the further a line sits from the ground.
