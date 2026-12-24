@@ -41,6 +41,8 @@ actor DemoMac: MacLink {
     private var assistants = DemoAssistants(failing: Scripted.assistants == .failed)
     /// The automations paused here.
     private var paused: Set<String> = []
+    /// The first pane's branch as a review, as changed here.
+    private var review = DemoReview()
 
     init() {
         (events, continuation) = AsyncStream.makeStream(of: Socket.Event.self)
@@ -116,6 +118,30 @@ actor DemoMac: MacLink {
                 ["path": "src/upload.ts", "state": "modified", "added": 4, "removed": 1],
                 ["path": "tests/upload.test.ts", "state": "added", "added": 18, "removed": 0],
             ], "truncated": false])
+        case .diff(let pane, let path, let scope) where review.diff(pane: pane, path: path, scope: scope) != nil:
+            emit(review.diff(pane: pane, path: path, scope: scope) ?? [:])
+        case .review(let pane, let scope):
+            emit(review.message(pane: pane, scope: scope))
+        case .reviewComment(let pane, let path, let line, let removed, let text, let scope):
+            review.comment(path: path, line: line, removed: removed, text: text)
+            emit(review.message(pane: pane, scope: scope))
+        case .reviewRemove(let pane, let id, let scope):
+            review.remove(id)
+            emit(review.message(pane: pane, scope: scope))
+        case .reviewMark(let pane, let path, let reviewed, let scope):
+            review.mark(path, reviewed: reviewed)
+            emit(review.message(pane: pane, scope: scope))
+        case .reviewFinding(let pane, let id, let action, let reason, let scope):
+            review.finding(id, action: action, reason: reason)
+            emit(review.message(pane: pane, scope: scope))
+        case .reviewSend(let pane, let scope):
+            guard review.send() else {
+                emit(["type": "failed", "message": String(localized: "There's nothing in To send.")])
+                break
+            }
+            emit(review.message(pane: pane, scope: scope))
+            set(pane, state: "working", waiting: nil)
+            finishLater(pane, reply: String(localized: "Addressed the review comments. This is the demo Mac, so nothing changed."))
         case .diff(let pane, let path, let scope):
             emit(["type": "diff", "pane": pane, "path": path, "scope": scope.rawValue, "binary": false, "truncated": false, "hunks": [[
                 "header": "@@ -3,3 +3,6 @@ export async function upload(",
