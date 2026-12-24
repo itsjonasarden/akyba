@@ -74,6 +74,7 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     let foot = foot(page, cx);
     chrome::panel()
         .gap(len(space::SPACE_1))
+        .pb(len(space::SPACE_1))
         .child(head)
         .child(chrome::section_line())
         .child(list.mt(px(0.) - len(space::SPACE_1)))
@@ -169,12 +170,13 @@ fn foot(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     let this = page.read(cx);
     let count = this.queued().len();
     let muted = theme::color(color::INK_MUTED);
+    // Editing the note: its field and buttons, at the panel's inner padding.
     let note = if let Some((input, _)) = &this.noting {
         let (cancel, save) = (page.clone(), page.clone());
         div()
             .flex()
             .flex_col()
-            .gap(len(space::SPACE_2))
+            .gap(len(space::SPACE_1))
             .child(chrome::input(input))
             .child(
                 // The buttons' own padding spaces them; the last one's words end at the field's edge.
@@ -192,37 +194,26 @@ fn foot(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
             .into_any_element()
     } else if let Some(note) = this.note() {
         let (edit, clear) = (page.clone(), page.clone());
-        div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .text_scale(text::LABEL)
+        note_row("review-note-text")
             .child(chrome::icon("message-square", icon::SM, muted))
-            .child(
-                div()
-                    .id("review-note-text")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .cursor_pointer()
-                    .text_color(theme::color(color::INK))
-                    .child(note)
-                    .tooltip(chrome::tip("Change the note"))
-                    .on_click(move |_, window, cx| edit.update(cx, |page, cx| page.start_note(window, cx))),
-            )
+            .child(div().flex_1().min_w_0().truncate().text_color(theme::color(color::INK)).child(note))
             .child(
                 chrome::icon_button("review-note-clear", "x", true)
                     .size(px(akyba_design::size::CONTROL_SMALL))
                     .tooltip(chrome::tip("Remove the note"))
-                    .on_click(move |_, _, cx| clear.update(cx, ReviewPage::clear_note)),
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        clear.update(cx, ReviewPage::clear_note);
+                    }),
             )
+            .tooltip(chrome::tip("Change the note"))
+            .on_click(move |_, window, cx| edit.update(cx, |page, cx| page.start_note(window, cx)))
             .into_any_element()
     } else {
         let start = page.clone();
-        // Its icon where the panel's words start: the button's padding hangs out to the left.
-        chrome::quiet_icon_button("review-note", "message-square", "Add a note")
-            .self_start()
-            .ml(len(-space::SPACE_3))
+        note_row("review-note")
+            .child(chrome::icon("message-square", icon::SM, muted))
+            .child(div().flex_1().min_w_0().truncate().text_color(chrome::row_name()).child("Add a note"))
             .tooltip(chrome::tip("A note on the whole review, sent with the rest"))
             .on_click(move |_, window, cx| start.update(cx, |page, cx| page.start_note(window, cx)))
             .into_any_element()
@@ -230,7 +221,8 @@ fn foot(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     let targets = this.targets.clone();
     let current = targets.iter().position(|target| Some(target.tab) == this.target).unwrap_or(0);
     let width = this.send_width;
-    let target = (!targets.is_empty()).then(|| {
+    // Who gets it and Send only once there's something to send; before that the list says why.
+    let target = (count > 0 && !targets.is_empty()).then(|| {
         let values: Vec<chrome::Choice> = targets.iter().map(|target| chrome::Choice::new(target.words())).collect();
         let pick = page.clone();
         let tabs: Vec<_> = targets.iter().map(|target| target.tab).collect();
@@ -245,39 +237,37 @@ fn foot(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
             .flex()
             .items_center()
             .gap(len(space::SPACE_2))
+            .h(len(chrome::CONTROL_HEIGHT))
+            .px(len(space::SPACE_4))
             .text_scale(text::META)
             .text_color(muted)
             .child(chrome::state_mark(AgentState::Working))
             .child(format!("Waits until {} finishes", source::short_name(target.agent)))
     });
     let send = page.clone();
-    let button = if count == 0 {
-        chrome::button("review-send", "Nothing to send", false)
-            .cursor_default()
-            .text_color(theme::color(color::INK_FAINT))
-    } else {
+    let button = (count > 0).then(|| {
         let words = if count == 1 { "Send 1 to agent".to_owned() } else { format!("Send {count} to agent") };
-        chrome::button("review-send", words, true).on_click(move |_, _, cx| send.update(cx, ReviewPage::send))
-    };
+        chrome::button("review-send", words, true)
+            .w_full()
+            .justify_center()
+            .on_click(move |_, _, cx| send.update(cx, ReviewPage::send))
+    });
     let measure = page.clone();
+    // Under the list's line: the note's row, then the agent and Send, 4 apart as cards are.
     div()
         .relative()
         .flex()
         .flex_none()
         .flex_col()
-        .gap(len(space::SPACE_3))
-        .mx(len(-space::SPACE_1))
-        .px(len(space::SPACE_4))
-        .py(len(space::SPACE_4))
-        .border_t_1()
-        .border_color(chrome::line::inside())
+        .gap(len(space::SPACE_1))
+        .child(chrome::section_line())
         .child(note)
         .children(target)
         .children(busy)
-        .child(button.w_full().justify_center())
+        .children(button)
         // How wide the target's dropdown is: the panel's room, measured as it's drawn.
         .child(
-            div().absolute().top_0().left(len(space::SPACE_4)).right(len(space::SPACE_4)).h(px(1.)).child(
+            div().absolute().top_0().left_0().right_0().h(px(1.)).child(
                 gpui_kit::canvas(
                     move |bounds, _, cx| {
                         measure.update(cx, |page, _| page.send_width = bounds.size.width);
@@ -288,4 +278,22 @@ fn foot(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
             ),
         )
         .into_any_element()
+}
+
+/// A row of the foot (Add a note, or the note), as the list's rows are: a row high, its icon where
+/// their words start, lit under the pointer to the card's inner edges.
+fn note_row(id: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    chrome::card_list(chrome::picked_fill(
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .h(px(akyba_design::size::ROW))
+            .px(chrome::card_row_inset(space::SPACE_4))
+            .cursor_pointer()
+            .text_scale(text::LABEL),
+        false,
+    ))
 }
