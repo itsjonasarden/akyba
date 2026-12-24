@@ -489,8 +489,19 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Guide, Files, Turns** (the sidebar, ⌘B): the guide's overview (what changed and why, its steps,
   and the path before and after) and its chapters in reading order, each unfolding to its files, with
   tests and generated files folded away and left out of the count; every file, by folder; or the
-  author's turns, what each was asked and when, with a line where you last looked. Each file has a
-  tick for reviewed; its foot says how many lines are left, with a meter.
+  author's turns, what each was asked and when, with a line where you last looked. On a branch whose
+  work wasn't done in Akyba's panes, Turns becomes **Commits**: each commit past the base with its
+  message, time, files and + and −, a click shows its diff, and the line and the foot count the
+  commits since you last looked. Where there are turns, commits made outside them follow under
+  Commits. Each file has a tick for reviewed; its foot says how many lines are left, with a meter.
+- **The guide is made as the review opens** on a commit that has none yet, by another kind of agent
+  than the one that wrote the branch, read-only in a worktree of its own: the Guide says it's being
+  made and about how long a branch that size takes, with Stop, while Files can be read meanwhile.
+  It's kept per commit, so a new commit makes a new one the next time. With Settings → Agents →
+  Make a guide when a review opens off, or after a run that failed (it says why, with Try again),
+  **Make a guide** says how long it may take ("186 files, about 5 minutes") and its menu picks the
+  agent. A very large branch is given to the agent cut to fit: every file named, each one's part
+  shortened, generated and lock files left out.
 - **Reading a chapter**: a line on what it does, then its files' diffs with their headers held at the
   top while their lines scroll (+ and −, a tag for new, deleted or moved, and Mark reviewed). Each
   change is labelled by the function it's in; the lines between changes fold ("7 unchanged lines",

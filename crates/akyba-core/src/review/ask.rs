@@ -10,6 +10,7 @@
 //! a hook in the worktree refuses every tool but its reading ones. Claude Code and Codex keep no
 //! session of the run; Antigravity has no way not to, so its run is in its history (`docs/agents.md`).
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 use super::model::Subject;
 use crate::agents::Agent;
 use crate::assistants::engine::{self, Invocation};
+use crate::assistants::wire::Stop;
 
 /// What the second agent is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,17 +89,114 @@ pub fn prompt(purpose: Purpose, subject: &Subject, range: &str, patch: &str, dis
         ),
     }
     prompt.push_str("\nThe diff:\n");
-    if patch.len() > PATCH_LIMIT {
-        let mut end = PATCH_LIMIT;
-        while !patch.is_char_boundary(end) {
-            end -= 1;
-        }
-        prompt.push_str(&patch[..end]);
-        prompt.push_str("\n[The diff goes on; read the rest of the changed files yourself.]\n");
-    } else {
-        prompt.push_str(patch);
-    }
+    prompt.push_str(&fit(patch, PATCH_LIMIT));
     prompt
+}
+
+/// `patch` cut to about `limit` bytes, so a large branch's prompt stays within what an agent takes
+/// on its command line and reads well: whole when it fits; otherwise every file listed with what it
+/// changed, generated and lock files left out, and each other file's part given an even share of
+/// the room (a small file whole, a large one cut where a line ends, with a note to read the rest in
+/// the folder).
+#[must_use]
+pub fn fit(patch: &str, limit: usize) -> String {
+    if patch.len() <= limit {
+        return patch.to_owned();
+    }
+    let sections = sections(patch);
+    let mut out = format!(
+        "[The diff is too large to give whole: {} files. Each file's part follows, cut short where it's long; \
+         read the rest of a file in the folder.]\n",
+        sections.len()
+    );
+    // Every file named, as long as the list itself leaves room for the diff.
+    let list_room = limit / 4;
+    let mut listed = 0;
+    for section in &sections {
+        let line = format!("- {} (+{} -{})\n", section.path, section.added, section.removed);
+        if out.len() + line.len() > list_room {
+            break;
+        }
+        out.push_str(&line);
+        listed += 1;
+    }
+    if listed < sections.len() {
+        let _ = writeln!(out, "- and {} more files", sections.len() - listed);
+    }
+    let read: Vec<&Section> =
+        sections.iter().filter(|section| super::files::kind(&section.path).counted() || section.is_test()).collect();
+    let left_out = sections.len() - read.len();
+    if left_out > 0 {
+        let _ = writeln!(out, "[{left_out} generated and lock files aren't shown.]");
+    }
+    // An even share each, what a small file doesn't use going to the larger ones after it.
+    // Room for each cut file's note is kept aside first.
+    let mut room = limit.saturating_sub(out.len() + read.len() * NOTE_ROOM);
+    let mut by_size: Vec<&Section> = read.clone();
+    by_size.sort_by_key(|section| section.text.len());
+    let mut shares = std::collections::HashMap::new();
+    for (at, section) in by_size.iter().enumerate() {
+        let share = room / (by_size.len() - at);
+        let given = section.text.len().min(share);
+        room -= given;
+        shares.insert(section.path.as_str(), given);
+    }
+    for section in read {
+        out.push_str(&cut(&section.text, shares.get(section.path.as_str()).copied().unwrap_or(0)));
+    }
+    out
+}
+
+/// The most a cut file's note takes ("[1234 more lines of this file; …]").
+const NOTE_ROOM: usize = 64;
+
+/// One file's part of a patch.
+struct Section {
+    path: String,
+    text: String,
+    added: usize,
+    removed: usize,
+}
+
+impl Section {
+    fn is_test(&self) -> bool {
+        super::files::kind(&self.path) == super::model::FileKind::Test
+    }
+}
+
+/// The patch's files, each with its part, in its order.
+fn sections(diff: &str) -> Vec<Section> {
+    let mut sections: Vec<Section> = Vec::new();
+    for line in diff.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let path = rest.trim_end().rsplit_once(" b/").map_or(rest.trim_end(), |(_, path)| path).to_owned();
+            sections.push(Section { path, text: String::new(), added: 0, removed: 0 });
+        }
+        let Some(section) = sections.last_mut() else { continue };
+        if line.starts_with('+') && !line.starts_with("+++") {
+            section.added += 1;
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            section.removed += 1;
+        }
+        section.text.push_str(line);
+    }
+    sections
+}
+
+/// A file's part cut to `room` bytes at the end of a line, with how much is left out; its header
+/// always stays, so the agent knows the file is there.
+fn cut(text: &str, room: usize) -> String {
+    if text.len() <= room {
+        return text.to_owned();
+    }
+    let header = text.find("\n@@").map_or(text.len(), |at| at + 1);
+    let mut end = room.max(header).min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let end = text[..end].rfind('\n').map_or(header, |at| (at + 1).max(header));
+    let left = text[end..].lines().count();
+    format!("{}[{left} more lines of this file; read it in the folder.]\n", &text[..end])
 }
 
 /// The JSON schema of the answer, strict enough for Codex's `--output-schema` (every property
@@ -295,6 +394,22 @@ pub fn run(
     path_env: &str,
     account: Option<(&str, &Path)>,
 ) -> Result<String, String> {
+    run_until(agent, purpose, worktree, prompt, path_env, account, &Stop::default())
+}
+
+/// [`run`], stopped early when `stop` is asked: the person stopped it.
+///
+/// # Errors
+/// Why it failed, in words for the person.
+pub fn run_until(
+    agent: Agent,
+    purpose: Purpose,
+    worktree: &Path,
+    prompt: &str,
+    path_env: &str,
+    account: Option<(&str, &Path)>,
+    stop: &Stop,
+) -> Result<String, String> {
     let scratch = std::env::temp_dir().join(format!(
         "{}-review-ask-{}",
         crate::channel::Channel::current().slug(),
@@ -305,7 +420,7 @@ pub fn run(
     if let Some((variable, folder)) = account {
         run.env.push((variable.to_owned(), folder.to_string_lossy().into_owned()));
     }
-    let result = crate::assistants::runner::run(agent, &run, path_env, TIME);
+    let result = crate::assistants::runner::run_until(agent, &run, path_env, TIME, stop);
     let _ = std::fs::remove_dir_all(&scratch);
     answer_of(result)
 }
@@ -403,9 +518,45 @@ mod tests {
         assert!(findings.contains("- An empty cart divides by zero") && findings.ends_with(patch), "{findings}");
         // A guide has nothing to set aside.
         assert!(!prompt(Purpose::Guide, &subject(), "the whole branch", patch, &dismissed).contains("set aside"));
-        let long = "+é\n".repeat(PATCH_LIMIT);
-        let cut = prompt(Purpose::Findings, &subject(), "the whole branch", &long, &[]);
-        assert!(cut.len() < PATCH_LIMIT + 3000 && cut.contains("[The diff goes on"));
+    }
+
+    /// A made-up file's part of a patch: `lines` added lines.
+    fn file_patch(path: &str, lines: usize) -> String {
+        let mut part = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,0 +1,{lines} @@\n");
+        for at in 0..lines {
+            let _ = writeln!(part, "+const line{at} = 'é {at}';");
+        }
+        part
+    }
+
+    #[test]
+    fn a_huge_branch_fits_the_prompt_with_every_file_named() {
+        let small = file_patch("src/cart.ts", 3);
+        assert_eq!(fit(&small, PATCH_LIMIT), small, "a patch that fits is given whole");
+        // 186 files and 19,000 lines, one of them a large generated file and one very large.
+        let mut whole = String::new();
+        let mut paths = Vec::new();
+        for at in 0..184 {
+            let path = format!("packages/storefront/src/components/checkout-experience/step-{at:03}/index.ts");
+            whole.push_str(&file_patch(&path, 60));
+            paths.push(path);
+        }
+        whole.push_str(&file_patch("src/huge.ts", 7000));
+        whole.push_str(&file_patch("pnpm-lock.yaml", 900));
+        whole.insert_str(0, &small);
+        assert!(whole.len() > 4 * PATCH_LIMIT);
+        let fitted = prompt(Purpose::Guide, &subject(), "the whole branch", &whole, &[]);
+        assert!(fitted.len() < PATCH_LIMIT + 3000, "{} bytes", fitted.len());
+        assert!(fitted.contains("too large to give whole: 187 files"));
+        assert!(fitted.contains("[1 generated and lock files aren't shown.]"));
+        assert!(!fitted.contains("+++ b/pnpm-lock.yaml"), "the lock file's lines are left out");
+        assert!(fitted.contains(&small), "a small file is whole");
+        // Every file keeps its header, and the long one says how much is cut.
+        for path in paths.iter().chain([&"src/huge.ts".to_owned()]) {
+            assert!(fitted.contains(&format!("+++ b/{path}\n")), "{path}");
+        }
+        assert!(fitted.contains("more lines of this file; read it in the folder.]"));
+        assert!(fitted.contains("- src/huge.ts (+7000 -0)"));
     }
 
     fn after<'a>(run: &'a Invocation, flag: &str) -> &'a str {

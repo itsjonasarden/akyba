@@ -135,6 +135,23 @@ pub struct Turn {
     pub files: Vec<String>,
 }
 
+/// One commit on the branch past its base: what the Turns list shows for work done outside Akyba's
+/// panes, where no turns were kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Commit {
+    pub hash: String,
+    /// The first line of its message.
+    pub subject: String,
+    /// When it was committed, in seconds since 1970.
+    pub time: i64,
+    pub files: usize,
+    pub added: usize,
+    pub removed: usize,
+    /// The branch had it already when you last marked the review looked at.
+    #[serde(default)]
+    pub seen: bool,
+}
+
 /// Where a comment points.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Anchor {

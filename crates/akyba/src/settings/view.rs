@@ -897,6 +897,16 @@ impl SettingsView {
         )
     }
 
+    /// Whether opening a review has an agent write its guide, without being asked each time.
+    fn make_guides(&self, settings: &Settings) -> Row {
+        Row::new(
+            Section::Agents,
+            "Make a guide when a review opens",
+            "Another agent than the one that wrote the branch reads it, once per new commit.",
+            self.switch("make-guides", settings.make_guides, |settings, on| settings.make_guides = on),
+        )
+    }
+
     /// Which agent new panes start, when there are two to pick from.
     fn new_agents_start(cx: &mut Context<Self>) -> Option<Row> {
         crate::agents::agent_choice::switch("settings-agent", cx)
@@ -1738,6 +1748,7 @@ impl SettingsView {
         rows.push(self.switch_at_limit(&settings));
         rows.push(self.pane_view(&settings));
         rows.push(self.tool_steps(&settings));
+        rows.push(self.make_guides(&settings));
         rows.push(self.found(Agent::Claude, cx));
         rows.extend(self.accounts(Agent::Claude, &settings, cx));
         rows.extend(self.claude(&settings, cx).into_iter().map(|row| row.under(Agent::Claude.name())));

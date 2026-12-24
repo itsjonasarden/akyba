@@ -55,6 +55,7 @@ System Settings.
 | --------------------------------- | ----------- | -------------------------------------------------------------------------- |
 | Show agents as                    | Terminal    | Terminal or Conversation, for every pane (⌥⌘T for one)                     |
 | Show tool steps                   | Collapsed   | A conversation's steps as one line that sums them up, or each step         |
+| Make a guide when a review opens  | On          | Another kind of agent than the author writes it, once per new commit       |
 | Default agent                     | Claude Code | What New agent, Best of N and automations start                            |
 | On this Mac                       | –           | Each agent's state, with **Install** or **Log in**                         |
 | Add account                       | –           | Log in to another account; see [Accounts](https://akyba.dev/docs/accounts) |
