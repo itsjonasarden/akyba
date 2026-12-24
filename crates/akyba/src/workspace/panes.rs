@@ -105,6 +105,8 @@ impl Workspace {
         } else {
             self.turns.get(&tab).and_then(|turn| turn.before.clone()).zip(self.agent_in(tab))
         };
+        // What the turn was asked: the last thing said in the agent's conversation, read with it.
+        let session = review.as_ref().and_then(|_| self.session_file(tab));
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_spawn({
@@ -117,8 +119,12 @@ impl Workspace {
                             let ended = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX));
+                            let asked = session
+                                .as_ref()
+                                .and_then(crate::phone::data::conversation_file)
+                                .and_then(|(path, agent)| akyba_core::review::asked::in_conversation(&path, agent));
                             let _ = akyba_core::review::turns::record(
-                                &checkout, &branch, agent, None, &before, after, ended,
+                                &checkout, &branch, agent, asked, &before, after, ended,
                             );
                         }
                         saved
@@ -127,6 +133,7 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let Some(turn) = this.turns.get_mut(&tab) else { return };
+                let mut recount = false;
                 if starts {
                     turn.before = saved;
                 } else {
@@ -138,11 +145,16 @@ impl Workspace {
                     turn.after = saved.or_else(|| Some(Snapshot { commit: String::new(), tree: String::new() }));
                     // The agent changed files: the checks run before say nothing about them now.
                     let changed = (!turn.files.is_empty()).then(|| turn.checkout.clone());
+                    recount = changed.is_some();
                     if let Some(runs) = changed.and_then(|checkout| this.check_runs.get_mut(&checkout)) {
                         for run in runs.iter_mut() {
                             run.shown = false;
                         }
                     }
+                }
+                // The branch has more to read: the panes' Review chips count again.
+                if recount {
+                    this.read_review_lines(cx);
                 }
                 cx.notify();
             });
