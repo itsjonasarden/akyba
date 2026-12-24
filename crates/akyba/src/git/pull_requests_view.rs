@@ -345,14 +345,13 @@ impl PullRequestsView {
     }
 
     /// The right of a row, under the pointer (or for a spike, `shown`): ↗ opens it on GitHub, then
-    /// the agent's mark starts Review with it (⌥: the other agent). One an agent works on shows that
-    /// agent's state instead, always, which opens its pane.
+    /// the diff mark opens its review. One an agent works on shows that agent's state instead, always,
+    /// which opens its pane.
     fn row_side(
         &self,
         index: usize,
         pr: &OpenPullRequest,
         pane: Option<Working>,
-        _: (Agent, Option<Agent>),
         shown: bool,
         hover: &gpui_kit::SharedString,
     ) -> gpui_kit::AnyElement {
@@ -418,7 +417,6 @@ impl PullRequestsView {
         index: usize,
         pr: &OpenPullRequest,
         pane: Option<Working>,
-        agents: (Agent, Option<Agent>),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let faint = theme::color(color::INK_FAINT);
@@ -466,7 +464,7 @@ impl PullRequestsView {
             about = about.child(div().flex_none().child(ago(unix_now() - updated)));
         }
         let shown = self.shown == Some(pr.number);
-        let side = self.row_side(index, pr, pane, agents, shown, &hover);
+        let side = self.row_side(index, pr, pane, shown, &hover);
         let (workspace, picked) = (self.workspace.clone(), pr.clone());
         let linked = self.linked.is_some();
         let url = pr.url.clone();
@@ -565,7 +563,7 @@ impl Render for PullRequestsView {
         };
         for (index, pr) in prs.iter().enumerate() {
             let pane = self.working_on(pr, cx);
-            let row = self.row(index, pr, pane, (default, other), cx);
+            let row = self.row(index, pr, pane, cx);
             // The first row, for the hint pull requests get the first time they show.
             list = list.child(
                 div()

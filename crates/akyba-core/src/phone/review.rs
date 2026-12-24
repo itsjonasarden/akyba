@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -131,10 +130,6 @@ pub enum Change {
         reason: Option<String>,
     },
 }
-
-/// Reviews are read, changed and saved one at a time, so a phone's quick taps (two ticks, say)
-/// never save over each other.
-static SAVING: Mutex<()> = Mutex::new(());
 
 /// The review of the branch checked out where `folder` is: its repository, its branch and the
 /// branch it goes into. `None` outside a repository, or on no branch.
@@ -263,7 +258,9 @@ pub fn change(
     now: i64,
 ) -> Result<ToPhone, String> {
     let subject = subject(folder, pull_request).ok_or("That pane isn't on a branch.")?;
-    let _saving = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // One save at a time, the Mac's page's too, so a phone's quick taps (two ticks, say) never save
+    // over each other.
+    let _saving = crate::review::sending::saving();
     let mut state = ReviewState::load(data, &subject);
     let blob = match &change {
         Change::Mark { path, .. } => files::blob_ids(&subject.checkout, std::slice::from_ref(path)).remove(path),
@@ -354,7 +351,9 @@ pub fn mark_sent(state: &mut ReviewState, ids: &[String], target: &Target, at: i
 /// the message to paste once the agent is idle. `Ok(None)` when To send is empty. Blocks.
 pub fn start_sending(data: &Path, folder: &Path, target: &Target) -> Result<Option<(String, Vec<String>)>, String> {
     let subject = subject(folder, None).ok_or("That pane isn't on a branch.")?;
-    let _saving = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // One save at a time, the Mac's page's too, so a phone's quick taps (two ticks, say) never save
+    // over each other.
+    let _saving = crate::review::sending::saving();
     let mut state = ReviewState::load(data, &subject);
     let Some(sending) = queue_for_send(&mut state, target) else { return Ok(None) };
     state.save(data, &subject).map_err(|_| "Akyba couldn't save the review.".to_owned())?;
@@ -365,7 +364,9 @@ pub fn start_sending(data: &Path, folder: &Path, target: &Target) -> Result<Opti
 /// Blocks.
 pub fn sent(data: &Path, folder: &Path, ids: &[String], target: &Target, at: i64) {
     let Some(subject) = subject(folder, None) else { return };
-    let _saving = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // One save at a time, the Mac's page's too, so a phone's quick taps (two ticks, say) never save
+    // over each other.
+    let _saving = crate::review::sending::saving();
     let mut state = ReviewState::load(data, &subject);
     let turn = turns::list(&subject.checkout, &subject.branch).last().map_or(0, |turn| turn.number);
     mark_sent(&mut state, ids, target, at, turn);

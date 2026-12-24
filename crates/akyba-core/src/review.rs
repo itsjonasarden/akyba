@@ -4,6 +4,7 @@
 
 pub mod addressed;
 pub mod ask;
+pub mod asked;
 pub mod delivery;
 pub mod files;
 pub mod findings;
@@ -12,7 +13,9 @@ pub mod guide;
 pub mod model;
 pub mod moves;
 pub mod outline;
+pub mod patch;
 pub mod scope;
+pub mod sending;
 pub mod store;
 pub mod turns;
 

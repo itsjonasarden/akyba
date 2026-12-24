@@ -159,7 +159,7 @@ fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, indent: bool, picked: 
                     SharedString::from(format!("review-tick-{}", file.path)),
                     if file.reviewed { akyba_core::git::Staged::Yes } else { akyba_core::git::Staged::No },
                 )
-                .tooltip(chrome::tip(if file.reviewed { "Reviewed" } else { "Mark reviewed" }))
+                .tooltip(chrome::tip(if file.reviewed { "Mark not reviewed" } else { "Mark reviewed" }))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     ticked.update(cx, |page, cx| page.toggle_reviewed(&tick_path, cx));
@@ -257,15 +257,11 @@ fn guide(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
 fn files(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
     let this = page.read(cx);
     let files = this.review_files();
-    let mut folders: Vec<String> = files
-        .iter()
-        .map(|file| file.path.rsplit_once('/').map_or_else(String::new, |(dir, _)| dir.to_owned()))
-        .collect();
-    folders.sort_by(|a, b| a.is_empty().cmp(&b.is_empty()).then_with(|| a.cmp(b)));
-    folders.dedup();
     let mut rows = Vec::new();
-    for folder in folders {
-        if !folder.is_empty() {
+    let mut last_folder = None;
+    for file in super::page::sidebar_order(&files) {
+        let folder = file.path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        if last_folder != Some(folder) && !folder.is_empty() {
             rows.push(
                 div()
                     .flex()
@@ -276,14 +272,13 @@ fn files(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
                     .px(chrome::card_row_inset(space::SPACE_3))
                     .text_scale(text::LABEL)
                     .child(chrome::icon("folder-open", icon::SM, theme::color(color::INK_MUTED)))
-                    .child(div().min_w_0().truncate().text_color(chrome::row_quiet()).child(folder.clone()))
+                    .child(div().min_w_0().truncate().text_color(chrome::row_quiet()).child(folder.to_owned()))
                     .into_any_element(),
             );
         }
-        for file in files.iter().filter(|file| file.path.rsplit_once('/').map_or("", |(dir, _)| dir) == folder) {
-            let shown = this.picked == Picked::File(file.path.clone());
-            rows.push(file_row(page, file, !folder.is_empty(), shown, false));
-        }
+        last_folder = Some(folder);
+        let shown = this.picked == Picked::File(file.path.clone());
+        rows.push(file_row(page, file, !folder.is_empty(), shown, false));
     }
     if files.is_empty() && this.loaded.is_some() {
         rows.push(quiet("Nothing changed in this scope."));

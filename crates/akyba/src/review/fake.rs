@@ -595,6 +595,7 @@ pub fn loaded(shown: &Shown) -> Loaded {
     }
     Loaded {
         title: "Sign-in goes back to the page you asked for".to_owned(),
+        scope: if let Shown::Scope(scope) = shown { *scope } else { akyba_core::review::Scope::WholeBranch },
         patch,
         files,
         turns: turns(),

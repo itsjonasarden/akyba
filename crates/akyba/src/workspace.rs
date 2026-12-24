@@ -3443,7 +3443,7 @@ impl Render for Workspace {
             // Every line at the text weight unless it says otherwise: GPUI would draw it at 400.
             .font_weight(theme::text_weight())
             .track_focus(&self.focus)
-            .key_context("Workspace")
+            .key_context(self.key_context())
             .map(|element| Self::palette_actions(element, linked, cx))
             .map(|element| Self::clipboard_actions(element, linked, cx))
             .offer(
@@ -3558,7 +3558,8 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, _: &crate::review::ReviewBranch, window, cx| this.review_branch(window, cx)))
-            .on_action(cx.listener(|this, _: &crate::review::BackToAgents, window, cx| this.back_to_agents(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::review::BackToAgents, _, cx| this.leave_review(cx)))
+            .on_action(cx.listener(|this, _: &crate::review::EscapeReview, window, cx| this.escape_review(window, cx)))
             .offer(linked, cx.listener(|_, _: &OpenProject, window, cx| Self::open_project(window, cx)))
             .offer(linked, cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .offer(linked, cx.listener(Self::show_devices))

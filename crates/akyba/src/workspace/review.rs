@@ -13,7 +13,10 @@ pub(super) struct Reviewing {
     pub open: bool,
     /// How many lines each checkout's branch has left to read, for its panes' Review chip.
     pub lines: HashMap<PathBuf, usize>,
-    pub reading_lines: bool,
+    /// Some while counting: true once asked to count again meanwhile, which it does when done.
+    pub reading_lines: Option<bool>,
+    /// The changes from elsewhere (`source::changes_elsewhere`) the counts are up to.
+    pub lines_seen: u64,
     /// The editor beside the review (⌘E), apart from whether it shows over the agents.
     pub editor: bool,
 }
@@ -38,9 +41,11 @@ impl Workspace {
                     this.back_to_agents(window, cx);
                     this.go_to_tab(tab, window, cx);
                 }
-                ReviewEvent::Send { tab, message } => this.send_review(*tab, message, window, cx),
+                ReviewEvent::StartAgent { message } => this.start_review_agent(message, window, cx),
+                ReviewEvent::Ticked => this.read_review_lines(cx),
             });
             self.reviewing.page = Some((page, [redraw, events]));
+            Self::escape_review_later(window, cx);
         } else if let Some((page, _)) = &self.reviewing.page {
             // Coming back to it: what the phone or another window changed meanwhile shows.
             page.update(cx, ReviewPage::reread);
@@ -87,7 +92,7 @@ impl Workspace {
     }
 
     /// Review this branch: the focused pane's checkout, else the folder the sidebar shows.
-    pub(super) fn review_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn review_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.layout.focused_tab();
         let checkout = tab
             .and_then(|tab| self.checkouts.get(&tab))
@@ -136,19 +141,76 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Hands what the review sends to its target pane, or to the agent working in its checkout.
-    fn send_review(&mut self, tab: Option<TabId>, message: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = tab.and_then(|tab| self.terminals.get(&tab).cloned()) {
-            view.update(cx, |view, _| {
-                view.paste(message);
-                view.write(b"\r".to_vec());
+    /// Leaves the review for the agents (the menu bar's Back to Agents, ←): the page notes what you've
+    /// looked at first.
+    pub(super) fn leave_review(&mut self, cx: &mut Context<Self>) {
+        match self.review_in_front() {
+            Some(page) => page.update(cx, ReviewPage::back),
+            None => cx.propagate(),
+        }
+    }
+
+    /// Esc while the review is in front: closes its open menu or box, else goes back to the agents.
+    /// Only when the keyboard is the review's or the window's own (after a click in the review's
+    /// sidebar or To send); the editor beside it keeps its Esc.
+    pub(super) fn escape_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.review_in_front() else { return cx.propagate() };
+        if !self.focus.is_focused(window) && !page.read(cx).holds_focus(window, cx) {
+            return cx.propagate();
+        }
+        if !page.update(cx, ReviewPage::close_open) {
+            page.update(cx, ReviewPage::back);
+        }
+    }
+
+    /// For a spike (`AKYBA_REVIEW_ESCAPE_AFTER`): Esc pressed after a while, with the keyboard the
+    /// window's own, as a click in the review's sidebar or To send leaves it.
+    fn escape_review_later(window: &mut Window, cx: &mut Context<Self>) {
+        let Some(seconds) = std::env::var("AKYBA_REVIEW_ESCAPE_AFTER").ok().and_then(|after| after.parse().ok()) else {
+            return;
+        };
+        if !crate::spike::is_automated() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(seconds)).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                window.focus(&this.focus, cx);
+                cx.notify();
             });
-        } else if let Some(checkout) =
-            self.reviewing.page.as_ref().map(|(page, _)| page.read(cx).subject.checkout.clone())
-        {
+            // A frame drawn with the keyboard there, then Esc.
+            cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+            let _ = cx.update(|window, cx| {
+                if let Ok(escape) = gpui_kit::Keystroke::parse("escape") {
+                    window.dispatch_keystroke(escape, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The window's key context: Esc goes back from the review while it's in front.
+    pub(super) fn key_context(&self) -> &'static str {
+        if self.reviewing.open { "Workspace reviewing" } else { "Workspace" }
+    }
+
+    /// Starts an agent in the review's checkout with what To send sends: none works there.
+    fn start_review_agent(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(checkout) = self.reviewing.page.as_ref().map(|(page, _)| page.read(cx).subject.checkout.clone()) {
             self.send_to_agent(&checkout, message, window, cx);
             self.reviewing.open = true;
         }
+    }
+
+    /// A pane's terminal, for the review's outbox to paste into.
+    pub(crate) fn terminal_of(&self, tab: TabId) -> Option<Entity<TerminalView>> {
+        self.terminals.get(&tab).cloned()
+    }
+
+    /// Whether pane `tab` works in `checkout`: its own checkout, or the worktree its agent went to.
+    pub(crate) fn works_in(&self, tab: TabId, checkout: &Path, cx: &gpui_kit::App) -> bool {
+        self.checkouts.get(&tab).is_some_and(|known| known.root == checkout)
+            || self.workplace(tab, cx).is_some_and(|place| place.checkout == checkout)
     }
 
     /// The agents working in the review's checkout, for To send's dropdown and the author's chip.
@@ -172,9 +234,13 @@ impl Workspace {
     /// Tells the review which agents are in its checkout, as they are this frame, and has it read
     /// its review again once the phone changed it.
     pub(super) fn sync_review(&mut self, cx: &mut Context<Self>) {
+        let changes = crate::review::source::changes_elsewhere();
+        // A phone ticked a file, or comments went: the chips count again.
+        if std::mem::replace(&mut self.reviewing.lines_seen, changes) != changes {
+            self.read_review_lines(cx);
+        }
         let Some(page) = self.review_in_front() else { return };
         let targets = self.review_targets(&page, cx);
-        let changes = crate::review::source::changes_elsewhere();
         page.update(cx, |page, cx| {
             page.set_targets(targets);
             if std::mem::replace(&mut page.seen_changes, changes) != changes {
@@ -216,9 +282,11 @@ impl Workspace {
 
     /// Reads how many lines each pane's branch has left to read, off the main thread.
     pub(super) fn read_review_lines(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.reviewing.reading_lines, true) {
+        if let Some(again) = &mut self.reviewing.reading_lines {
+            *again = true;
             return;
         }
+        self.reviewing.reading_lines = Some(false);
         let mut roots: Vec<PathBuf> = self.checkouts.values().map(|checkout| checkout.root.clone()).collect();
         if crate::spike::fake_review() {
             roots.push(self.project.clone());
@@ -236,25 +304,43 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.reviewing.lines = lines;
-                this.reviewing.reading_lines = false;
+                if this.reviewing.reading_lines.take() == Some(true) {
+                    this.read_review_lines(cx);
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
+    /// The checkout whose review a pane's Review chip opens: the pane's own; a made-up review's is the
+    /// first pane's alone.
+    fn review_chip_root(&self, tab: TabId) -> Option<PathBuf> {
+        if crate::spike::fake_review() {
+            return (self.layout.tabs().next() == Some(tab)).then(|| self.project.clone());
+        }
+        self.checkouts.get(&tab).map(|checkout| checkout.root.clone())
+    }
+
+    /// Opens the review a Review chip stands for.
+    fn open_chip_review(
+        &mut self,
+        root: PathBuf,
+        pull_request: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::spike::fake_review() {
+            self.open_fake_review(window, cx);
+        } else {
+            self.review_checkout(root, pull_request, window, cx);
+        }
+    }
+
     /// A pane's Review chip: how many lines its branch has left to read, opening its review.
     pub(super) fn render_review_chip(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tab = cell.active;
-        let root = match self.checkouts.get(&tab) {
-            Some(checkout) => checkout.root.clone(),
-            None if crate::spike::fake_review() && self.layout.tabs().next() == Some(tab) => self.project.clone(),
-            None => return None,
-        };
-        // The made-up review is one pane's: the first.
-        if crate::spike::fake_review() && self.layout.tabs().next() != Some(tab) {
-            return None;
-        }
+        let root = self.review_chip_root(tab)?;
         let lines = *self.reviewing.lines.get(&root)?;
         let pull_request = self.pull_request_of(tab).map(|pr| pr.number);
         Some(
@@ -280,20 +366,14 @@ impl Workspace {
                 .child(crate::shell::tour::on_control("review"))
                 .tooltip(chrome::tip("Review this branch"))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let root = root.clone();
-                    if crate::spike::fake_review() {
-                        this.open_fake_review(window, cx);
-                    } else {
-                        this.review_checkout(root, pull_request, window, cx);
-                    }
+                    this.open_chip_review(root.clone(), pull_request, window, cx);
                 }))
                 .into_any_element(),
         )
     }
 
-    /// The made-up review a spike shows (`AKYBA_FAKE_REVIEW=1`): the made-up agents named as
-    /// acme-web's panes, then the review opened over them as `AKYBA_REVIEW_*` say.
-    pub fn open_fake_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// For a spike: the panes' made-up agents named as acme-web's, so To send lists them.
+    pub(crate) fn name_review_agents(&mut self) {
         let named = [
             (Agent::Claude, "fix-login-redirect"),
             (Agent::Codex, "add-session-test"),
@@ -306,6 +386,13 @@ impl Workspace {
             }
             self.names.insert(*tab, name.to_owned());
         }
+    }
+
+    /// The made-up review a spike shows (`AKYBA_FAKE_REVIEW=1`): the made-up agents named as
+    /// acme-web's panes, then the review opened over them as `AKYBA_REVIEW_*` say.
+    pub fn open_fake_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.name_review_agents();
+        let tabs: Vec<TabId> = self.layout.tabs().collect();
         if let Some(first) = tabs.first() {
             self.pull_requests.insert(
                 *first,

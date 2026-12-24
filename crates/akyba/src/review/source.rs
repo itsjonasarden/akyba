@@ -8,10 +8,12 @@ use akyba_core::agents::Agent;
 use akyba_core::git::pull_request::ChecksState;
 pub use akyba_core::review::files::{files, lines_left};
 pub use akyba_core::review::github::MergeMethod;
+use akyba_core::review::patch;
+pub use akyba_core::review::patch::{TOP_OF_FILE, enclosing};
 use akyba_core::review::store::ReviewState;
 use akyba_core::review::{
-    AskState, Comment, Delivery, Finding, FindingState, Guide, ReviewFile, Scope, Shown, Subject, Turn, ask as asking,
-    findings as found, github, moves, outline, scope, turns,
+    AskState, Comment, Finding, FindingState, Guide, ReviewFile, Scope, Shown, Subject, Turn, ask as asking,
+    findings as found, github, moves, scope, sending, turns,
 };
 
 /// Everything the page shows of one review at one scope, read together.
@@ -19,6 +21,8 @@ use akyba_core::review::{
 pub struct Loaded {
     /// The pull request's title, else the branch's last commit's.
     pub title: String,
+    /// The scope read: the one asked for, or the one kept for the review on a first reading.
+    pub scope: Scope,
     /// The changes shown, as `git diff` writes them.
     pub patch: String,
     pub files: Vec<ReviewFile>,
@@ -93,18 +97,38 @@ fn saved(subject: &Subject) -> ReviewState {
     folder().map(|folder| ReviewState::load(&folder, subject)).unwrap_or_default()
 }
 
-/// Reads the review of `subject` as `shown` says: its changes, files, turns and what's kept for it.
+/// Reads the review of `subject` as `shown` says, or at the scope kept for it without: its
+/// changes, files, turns and what's kept for it.
 #[must_use]
-pub fn load(subject: &Subject, shown: &Shown) -> Loaded {
+pub fn load(subject: &Subject, shown: Option<&Shown>) -> Loaded {
     if crate::spike::fake_review() {
-        return super::fake::loaded(shown);
+        return super::fake::loaded(shown.unwrap_or(&Shown::Scope(Scope::WholeBranch)));
     }
-    let state = saved(subject);
+    match folder() {
+        Some(folder) => load_in(&folder, subject, shown),
+        None => load_state(&ReviewState::default(), subject, shown),
+    }
+}
+
+/// The scope `shown` is, when it's one rather than a turn or commit.
+fn shown_scope(shown: &Shown) -> Option<Scope> {
+    match shown {
+        Shown::Scope(scope) => Some(*scope),
+        _ => None,
+    }
+}
+
+fn load_in(folder: &Path, subject: &Subject, shown: Option<&Shown>) -> Loaded {
+    load_state(&ReviewState::load(folder, subject), subject, shown)
+}
+
+fn load_state(state: &ReviewState, subject: &Subject, shown: Option<&Shown>) -> Loaded {
+    let shown = shown.cloned().unwrap_or(Shown::Scope(state.scope));
     let turns = turns::list(&subject.checkout, &subject.branch);
-    let patch = scope::range(subject, shown, &turns, state.last_looked)
+    let patch = scope::range(subject, &shown, &turns, state.last_looked)
         .map(|range| scope::patch(&subject.checkout, &range))
         .unwrap_or_default();
-    let patch = label_changes(&subject.checkout, &patch);
+    let patch = patch::label_changes(&subject.checkout, &patch);
     let paths: Vec<String> = files(&patch, |_| false).into_iter().map(|file| file.path).collect();
     let blobs = akyba_core::review::files::blob_ids(&subject.checkout, &paths);
     let files = files(&patch, |path| blobs.get(path).is_some_and(|blob| state.is_reviewed(path, blob)));
@@ -113,7 +137,7 @@ pub fn load(subject: &Subject, shown: &Shown) -> Loaded {
         .map(|moved| Moved { from: moved.from, to: moved.to, to_start: moved.to_start, lines: moved.lines })
         .collect();
     let pull_request = subject.pull_request.and_then(|number| pull_request_facts(&subject.checkout, number));
-    let title = pull_request.as_ref().map_or_else(|| last_subject(&subject.checkout), |pr| pr.title.clone());
+    let title = pull_request.as_ref().map_or_else(|| patch::last_subject(&subject.checkout), |pr| pr.title.clone());
     let merge_methods = if pull_request.is_some() { merge_methods(&subject.checkout) } else { Vec::new() };
     // Reviewers' unresolved threads join To send, once each: a kept one keeps where it stands.
     let mut comments = state.comments.clone();
@@ -129,6 +153,7 @@ pub fn load(subject: &Subject, shown: &Shown) -> Loaded {
     }
     Loaded {
         title,
+        scope: shown_scope(&shown).unwrap_or(state.scope),
         patch,
         files,
         author: turns.last().map(|turn| turn.agent),
@@ -141,7 +166,7 @@ pub fn load(subject: &Subject, shown: &Shown) -> Loaded {
         pull_request,
         moves,
         merge_methods,
-        commits: commits_past(&subject.checkout, &subject.base),
+        commits: patch::commits_past(&subject.checkout, &subject.base),
         counter: state.counter,
     }
 }
@@ -168,32 +193,28 @@ pub enum Change {
     Scope(Scope),
 }
 
-/// Keeps `changes` in `subject`'s review: read, changed and written back, whole.
-pub fn apply(subject: &Subject, changes: Vec<Change>) {
+/// What the page says when a review couldn't be kept.
+const NOT_SAVED: &str = "Akyba couldn't save this review. What you changed shows until you leave it.";
+
+/// Keeps `changes` in `subject`'s review: read, changed and written back, whole. Says why when it
+/// can't be.
+pub fn apply(subject: &Subject, changes: Vec<Change>) -> Result<(), String> {
     if crate::spike::fake_review() {
-        return;
+        return Ok(());
     }
-    if let Some(folder) = folder() {
-        apply_in(&folder, subject, changes);
-    }
+    let folder = folder().ok_or(NOT_SAVED)?;
+    apply_in(&folder, subject, changes).map_err(|_| NOT_SAVED.to_owned())
 }
 
-fn apply_in(folder: &Path, subject: &Subject, changes: Vec<Change>) {
+fn apply_in(folder: &Path, subject: &Subject, changes: Vec<Change>) -> std::io::Result<()> {
+    let _saving = sending::saving();
     let mut state = ReviewState::load(folder, subject);
     for change in changes {
         match change {
             Change::Comments { changed, gone } => {
                 state.comments.retain(|kept| !gone.contains(&kept.id));
                 for comment in changed.into_iter().filter(|comment| !is_github_queued(comment)) {
-                    if let Some(kept) = state.comments.iter_mut().find(|kept| kept.id == comment.id) {
-                        *kept = comment;
-                    } else {
-                        // Ids are "c" and a number: the counter stays past every one given out.
-                        if let Some(number) = comment.id.strip_prefix('c').and_then(|n| n.parse::<u64>().ok()) {
-                            state.counter = state.counter.max(number);
-                        }
-                        state.comments.push(comment);
-                    }
+                    sending::keep(&mut state, comment);
                 }
             }
             Change::Findings(findings) => {
@@ -230,7 +251,21 @@ fn apply_in(folder: &Path, subject: &Subject, changes: Vec<Change>) {
             Change::Scope(scope) => state.scope = scope,
         }
     }
-    let _ = state.save(folder, subject);
+    state.save(folder, subject)
+}
+
+/// Saves the page's `comments` as waiting for `target`'s agent, for the outbox to send once it can
+/// take them: the ids now waiting. A made-up review keeps nothing, and so sends nothing.
+pub fn wait_for(
+    subject: &Subject,
+    comments: Vec<Comment>,
+    target: &akyba_core::review::Target,
+) -> Result<Vec<String>, String> {
+    if crate::spike::fake_review() {
+        return Ok(Vec::new());
+    }
+    let folder = folder().ok_or(NOT_SAVED)?;
+    sending::wait_in(&folder, subject, comments, target).map_err(|_| NOT_SAVED.to_owned())
 }
 
 /// How many times the phone changed a review: the page reads its review again when the count moves
@@ -250,74 +285,23 @@ pub fn changes_elsewhere() -> u64 {
 
 /// A reviewer's thread from GitHub, waiting in To send: read again each time rather than kept.
 fn is_github_queued(comment: &Comment) -> bool {
-    matches!(comment.author, akyba_core::review::Author::GitHub { .. }) && comment.delivery == Delivery::Queued
+    matches!(comment.author, akyba_core::review::Author::GitHub { .. })
+        && comment.delivery == akyba_core::review::Delivery::Queued
 }
 
-/// Notes that you've looked at the branch as it is now, for "Since I last looked".
-pub fn mark_looked(subject: &Subject) {
+/// Notes that you've looked at the branch as it is now, for "Since I last looked". Says why when it
+/// can't be kept.
+pub fn mark_looked(subject: &Subject) -> Result<(), String> {
     if crate::spike::fake_review() {
-        return;
+        return Ok(());
     }
-    let Some(folder) = folder() else { return };
-    let mut state = ReviewState::load(&folder, subject);
+    let folder = folder().ok_or(NOT_SAVED)?;
     let turn = turns::list(&subject.checkout, &subject.branch).last().map(|turn| turn.number);
     let head = akyba_core::git::head(&subject.checkout).unwrap_or_default();
+    let _saving = sending::saving();
+    let mut state = ReviewState::load(&folder, subject);
     state.mark_looked(turn, &head);
-    let _ = state.save(&folder, subject);
-}
-
-/// The patch with each change that git couldn't place labelled by the function, type or block
-/// around it, read from the file as it is now.
-fn label_changes(checkout: &Path, patch: &str) -> String {
-    let mut out = String::with_capacity(patch.len());
-    let mut text: Option<String> = None;
-    let mut language = String::new();
-    for line in patch.split_inclusive('\n') {
-        if let Some(new) = line.strip_prefix("+++ b/") {
-            let file = new.trim_end();
-            text = std::fs::read_to_string(checkout.join(file)).ok();
-            file.rsplit('.').next().unwrap_or_default().clone_into(&mut language);
-        } else if line.starts_with("+++ ") {
-            text = None;
-        }
-        if line.starts_with("@@")
-            && enclosing(line) == TOP_OF_FILE
-            && let Some(text) = &text
-            && let Some(start) = new_start(line)
-            && let Some(around) = outline::enclosing(text, start, &language)
-        {
-            out.push_str(line.trim_end());
-            out.push(' ');
-            out.push_str(&around);
-            out.push('\n');
-            continue;
-        }
-        out.push_str(line);
-    }
-    out
-}
-
-/// The first line of a hunk on the new side, from its `@@ -a,b +c,d @@` line.
-fn new_start(header: &str) -> Option<usize> {
-    let plus = header.split_whitespace().find(|part| part.starts_with('+'))?;
-    plus.trim_start_matches('+').split(',').next()?.parse().ok()
-}
-
-/// The branch's last commit's subject, as a title when there's no pull request.
-fn last_subject(checkout: &Path) -> String {
-    git_out(checkout, &["log", "-1", "--format=%s"]).map(|subject| subject.trim().to_owned()).unwrap_or_default()
-}
-
-/// How many commits the branch has that `base` hasn't.
-fn commits_past(checkout: &Path, base: &str) -> usize {
-    git_out(checkout, &["rev-list", "--count", &format!("{base}..HEAD")])
-        .and_then(|count| count.trim().parse().ok())
-        .unwrap_or(0)
-}
-
-fn git_out(checkout: &Path, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git").current_dir(checkout).args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    state.save(&folder, subject).map_err(|_| NOT_SAVED.to_owned())
 }
 
 /// Shows the file at `path` whole in `loaded`: its part of the patch read again with every unchanged
@@ -326,97 +310,31 @@ pub fn expand(subject: &Subject, shown: &Shown, path: &str, loaded: &mut Loaded)
     let whole = if crate::spike::fake_review() {
         super::fake::expanded(shown, path)
     } else {
-        let base = match shown {
-            Shown::Scope(Scope::Uncommitted) => Some("HEAD".to_owned()),
-            Shown::Scope(Scope::WholeBranch) => akyba_core::git::merge_base(&subject.checkout),
-            _ => None,
-        };
-        base.and_then(|base| {
-            let out = std::process::Command::new("git")
-                .current_dir(&subject.checkout)
-                .args(["diff", "--no-color", "--no-ext-diff", "-M", "-U100000", &base, "--", path])
-                .output()
-                .ok()
-                .filter(|out| out.status.success())?;
-            Some(String::from_utf8_lossy(&out.stdout).into_owned()).filter(|patch| !patch.is_empty())
-        })
+        patch::whole_file(subject, shown, path)
     };
     if let Some(whole) = whole {
-        loaded.patch = replace_section(&loaded.patch, path, &whole);
+        loaded.patch = patch::replace_section(&loaded.patch, path, &whole);
     }
-}
-
-/// `patch` with the part about `path` swapped for `section`.
-fn replace_section(patch: &str, file: &str, section: &str) -> String {
-    let mut out = String::new();
-    let mut skipping = false;
-    let mut replaced = false;
-    for line in patch.split_inclusive('\n') {
-        if line.starts_with("diff --git ") {
-            skipping = line.trim_end().ends_with(&format!(" b/{file}"));
-            if skipping && !replaced {
-                out.push_str(section);
-                replaced = true;
-            }
-        }
-        if !skipping {
-            out.push_str(line);
-        }
-    }
-    out
 }
 
 /// How many lines of the branch in `checkout` are still to read, for a pane's Review chip: none
-/// when there's nothing to review.
+/// when there's nothing to review. A file ticked at the version there now is read.
 #[must_use]
 pub fn unreviewed_lines(checkout: &Path) -> Option<usize> {
-    if crate::spike::fake_review() {
-        let loaded = super::fake::loaded(&Shown::Scope(Scope::WholeBranch));
-        return Some(lines_left(&loaded.files).0).filter(|lines| *lines > 0);
-    }
-    let patch = akyba_core::git::patch(checkout, akyba_core::git::Scope::Branch);
-    Some(lines_left(&files(&patch, |_| false)).0).filter(|lines| *lines > 0)
-}
-
-/// What a change with no function above it is labelled.
-pub const TOP_OF_FILE: &str = "Top of the file";
-
-/// The function a change is in, from its `@@` line: what git found above it, or the file's top.
-#[must_use]
-pub fn enclosing(label: &str) -> String {
-    let context = label.splitn(3, "@@").nth(2).map(str::trim).unwrap_or_default();
-    if context.is_empty() { TOP_OF_FILE.to_owned() } else { context.to_owned() }
+    let lines = if crate::spike::fake_review() {
+        lines_left(&super::fake::loaded(&Shown::Scope(Scope::WholeBranch)).files).0
+    } else {
+        let subject = subject(checkout, None)?;
+        patch::lines_to_read(&folder()?, &subject)
+    };
+    Some(lines).filter(|lines| *lines > 0)
 }
 
 /// The comments as one message to the agent, each with where it's about and the code it quotes; a
 /// finding says how bad it is and how it fails.
 #[must_use]
 pub fn message(comments: &[&Comment], findings: &[Finding]) -> String {
-    let worded: Vec<Comment> = comments
-        .iter()
-        .map(|comment| {
-            let mut comment = (*comment).clone();
-            if let akyba_core::review::Author::Finding { id, .. } = &comment.author
-                && let Some(finding) = findings.iter().find(|finding| finding.id == *id)
-            {
-                let severity = match finding.severity {
-                    akyba_core::review::Severity::High => "High",
-                    akyba_core::review::Severity::Medium => "Medium",
-                    akyba_core::review::Severity::Low => "Low",
-                };
-                comment.text = format!("{severity} severity: {}\n{}", finding.headline.trim(), finding.scenario.trim());
-            }
-            comment
-        })
-        .collect();
-    akyba_core::review::delivery::message(&worded.iter().collect::<Vec<_>>())
-}
-
-/// Marks the comments sent, at `at`, to `target`.
-pub fn mark_sent(comments: &mut [Comment], ids: &[String], target: &akyba_core::review::Target, at: i64, turn: u32) {
-    for comment in comments.iter_mut().filter(|comment| ids.contains(&comment.id)) {
-        comment.delivery = Delivery::Sent { target: target.clone(), at, turn };
-    }
+    sending::message(comments, findings)
 }
 
 /// What `gh` says about a pull request, for the top row.
@@ -534,25 +452,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_shown_whole_takes_its_place_in_the_patch() {
-        let patch = "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/b b/b\n@@ -9 +9 @@\n-p\n+q\n";
-        let whole = "diff --git a/a b/a\n@@ -1,3 +1,3 @@\n-x\n+y\n k\n k\n";
-        assert_eq!(
-            replace_section(patch, "a", whole),
-            "diff --git a/a b/a\n@@ -1,3 +1,3 @@\n-x\n+y\n k\n k\ndiff --git a/b b/b\n@@ -9 +9 @@\n-p\n+q\n"
-        );
-    }
-
-    #[test]
-    fn a_change_is_labelled_by_the_function_git_found_above_it() {
-        assert_eq!(
-            enclosing("@@ -32,7 +34,12 @@ export async function afterSignIn(user) {"),
-            "export async function afterSignIn(user) {"
-        );
-        assert_eq!(enclosing("@@ -1,3 +1,4 @@"), "Top of the file");
-    }
-
-    #[test]
     fn a_change_is_made_to_the_review_as_saved_so_the_phones_stay() {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let subject = Subject {
@@ -578,33 +477,36 @@ mod tests {
             anchor: akyba_core::review::Anchor::File { path: "src/a.ts".to_owned() },
             code: Vec::new(),
             text: "From the Mac".to_owned(),
-            delivery: Delivery::Queued,
+            delivery: akyba_core::review::Delivery::Queued,
             written: 2,
         };
-        apply_in(folder.path(), &subject, vec![Change::Comments { changed: vec![mine], gone: Vec::new() }]);
+        apply_in(folder.path(), &subject, vec![Change::Comments { changed: vec![mine], gone: Vec::new() }])
+            .expect("kept");
         let kept = ReviewState::load(folder.path(), &subject);
         let ids: Vec<&str> = kept.comments.iter().map(|comment| comment.id.as_str()).collect();
         assert_eq!(ids, [phones.as_str(), "c7"]);
         // The next id given out comes after the Mac's.
         assert_eq!(kept.counter, 7);
-        apply_in(folder.path(), &subject, vec![Change::Comments { changed: Vec::new(), gone: vec![phones] }]);
+        apply_in(folder.path(), &subject, vec![Change::Comments { changed: Vec::new(), gone: vec![phones] }])
+            .expect("kept");
         assert_eq!(ReviewState::load(folder.path(), &subject).comments.len(), 1);
     }
 
     #[test]
-    fn a_change_git_couldnt_place_is_labelled_from_the_file() {
+    fn a_review_opens_at_the_scope_it_was_left_at() {
         let folder = tempfile::tempdir().expect("a temporary folder");
-        std::fs::write(
-            folder.path().join("cart.ts"),
-            "export function total(items) {\n  let sum = 0;\n  return sum;\n}\n",
-        )
-        .expect("the file is written");
-        let patch = "diff --git a/cart.ts b/cart.ts\n--- a/cart.ts\n+++ b/cart.ts\n@@ -2,2 +2,2 @@\n-  let sum = 1;\n+  let sum = 0;\n   return sum;\n";
-        let labelled = label_changes(folder.path(), patch);
-        let header = labelled.lines().find(|line| line.starts_with("@@")).expect("a hunk");
-        assert_eq!(enclosing(header), "export function total(items) {");
-        // Where git already found the function, its label stays.
-        let placed = "+++ b/cart.ts\n@@ -2,2 +2,2 @@ function other() {\n";
-        assert_eq!(label_changes(folder.path(), placed), placed);
+        let subject = Subject {
+            repo: folder.path().join("acme-web"),
+            checkout: folder.path().join("acme-web"),
+            branch: "fix-login".to_owned(),
+            base: "main".to_owned(),
+            pull_request: None,
+        };
+        assert_eq!(load_in(folder.path(), &subject, None).scope, Scope::WholeBranch, "nothing kept yet");
+        apply_in(folder.path(), &subject, vec![Change::Scope(Scope::Uncommitted)]).expect("kept");
+        assert_eq!(load_in(folder.path(), &subject, None).scope, Scope::Uncommitted, "after a restart");
+        // Asked for another, it's that one.
+        let asked = Shown::Scope(Scope::LastTurn);
+        assert_eq!(load_in(folder.path(), &subject, Some(&asked)).scope, Scope::LastTurn);
     }
 }

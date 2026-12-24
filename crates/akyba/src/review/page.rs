@@ -67,10 +67,12 @@ impl SendTarget {
 pub enum ReviewEvent {
     /// Back to the agents.
     Back,
-    /// Paste `message` into the pane `tab`, or into the agent working in the checkout without one.
-    Send { tab: Option<TabId>, message: String },
+    /// Start an agent in the checkout with `message`: none works there to send it to.
+    StartAgent { message: String },
     /// Bring the pane `tab` to the front.
     GoToPane(TabId),
+    /// Files were ticked or unticked, and the ticks saved: the panes' Review chips count again.
+    Ticked,
 }
 
 /// The comment being written under a line, or one being changed.
@@ -118,6 +120,8 @@ pub struct ReviewPage {
     pub(super) target: Option<TabId>,
     /// Set when what's kept is read again: the next reading replaces the page's comments and ticks.
     reread: bool,
+    /// Whether the scope was chosen here (or by a spike) rather than left as kept for the review.
+    scope_chosen: bool,
     /// The phone's changes seen so far (`source::changes_elsewhere`).
     pub seen_changes: u64,
     /// How wide To send's target dropdown is, as last drawn.
@@ -171,6 +175,7 @@ impl ReviewPage {
             target: None,
             send_width: gpui_kit::px(260.),
             reread: false,
+            scope_chosen: false,
             seen_changes: source::changes_elsewhere(),
             hovered: None,
             expanded: HashSet::new(),
@@ -196,14 +201,17 @@ impl ReviewPage {
         }
     }
 
-    /// Reads the review again for what's shown, off the main thread.
+    /// Reads the review again for what's shown, off the main thread. Until the first reading is in,
+    /// a scope nobody chose here is the one kept for the review.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let (subject, shown) = (self.subject.clone(), self.shown());
+        let kept_scope = !self.taken && !self.scope_chosen && !matches!(self.picked, Picked::Turn(_));
+        let (subject, shown) = (self.subject.clone(), (!kept_scope).then(|| self.shown()));
         let expanded: Vec<String> = self.expanded.iter().cloned().collect();
         cx.spawn(async move |this, cx| {
             let (loaded, files) = cx
                 .background_spawn(async move {
-                    let mut loaded = source::load(&subject, &shown);
+                    let mut loaded = source::load(&subject, shown.as_ref());
+                    let shown = shown.unwrap_or(Shown::Scope(loaded.scope));
                     for path in &expanded {
                         source::expand(&subject, &shown, path, &mut loaded);
                     }
@@ -227,6 +235,9 @@ impl ReviewPage {
             self.reviewed = loaded.files.iter().filter(|file| file.reviewed).map(|file| file.path.clone()).collect();
         }
         if first {
+            if !self.scope_chosen && !matches!(self.picked, Picked::Turn(_)) {
+                self.scope = loaded.scope;
+            }
             self.comments.clone_from(&loaded.comments);
             self.findings.clone_from(&loaded.findings);
             self.ask.clone_from(&loaded.ask);
@@ -238,7 +249,7 @@ impl ReviewPage {
             if loaded.guide.is_none() {
                 self.tab = Tab::Files;
                 if self.picked == Picked::Overview
-                    && let Some(first) = loaded.files.first()
+                    && let Some(first) = sidebar_order(&loaded.files).first()
                 {
                     self.picked = Picked::File(first.path.clone());
                 }
@@ -247,6 +258,55 @@ impl ReviewPage {
         self.loaded = Some(loaded);
         self.files = files;
         self.show_picked(cx);
+        if first && crate::spike::is_automated() && std::env::var_os("AKYBA_REVIEW_DO").is_some() {
+            // Once the window has drawn the page again and said which agents are in the checkout.
+            cx.spawn(async move |this, cx| {
+                for _ in 0..30 {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    let known = this.update(cx, |this, cx| {
+                        cx.notify();
+                        !this.targets.is_empty()
+                    });
+                    if known.unwrap_or(true) {
+                        break;
+                    }
+                }
+                let _ = this.update(cx, Self::spike_do);
+            })
+            .detach();
+        }
+    }
+
+    /// For a spike (`AKYBA_REVIEW_DO=tick,note,send`): ticks the first file, writes a note, sends
+    /// To send, once the review has been read.
+    fn spike_do(&mut self, cx: &mut Context<Self>) {
+        let Ok(actions) = std::env::var("AKYBA_REVIEW_DO") else { return };
+        for action in actions.split(',') {
+            match action {
+                "tick" => {
+                    let first = self.review_files().into_iter().find(|file| file.kind.counted() && !file.reviewed);
+                    if let Some(file) = first {
+                        self.toggle_reviewed(&file.path, cx);
+                    }
+                }
+                "note" => {
+                    let id = self.next_id();
+                    self.comments.push(Comment {
+                        id: id.clone(),
+                        author: Author::You,
+                        anchor: Anchor::Note,
+                        code: Vec::new(),
+                        text: "Keep the old path working too.".to_owned(),
+                        delivery: Delivery::Queued,
+                        written: now(),
+                    });
+                    let change = self.comments_now(&[id]);
+                    self.keep(vec![change], cx);
+                }
+                "send" => self.send(cx),
+                _ => {}
+            }
+        }
     }
 
     /// Puts the files of what's picked in the diff.
@@ -357,6 +417,7 @@ impl ReviewPage {
 
     pub fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         self.scope = scope;
+        self.scope_chosen = true;
         self.keep(vec![source::Change::Scope(scope)], cx);
         if matches!(self.picked, Picked::Turn(_)) {
             self.picked = Picked::Overview;
@@ -412,10 +473,23 @@ impl ReviewPage {
         cx.notify();
     }
 
-    /// Keeps `changes`, off the main thread: each is applied to the review as it's saved then.
+    /// Keeps `changes`, off the main thread: each is applied to the review as it's saved then. When
+    /// it can't be saved, the page says so; saved ticks have the panes' chips count again.
     fn keep(&self, changes: Vec<source::Change>, cx: &mut Context<Self>) {
         let subject = self.subject.clone();
-        cx.background_spawn(async move { source::apply(&subject, changes) }).detach();
+        let ticks = changes.iter().any(|change| matches!(change, source::Change::Reviewed(_)));
+        cx.spawn(async move |this, cx| {
+            let saved = cx.background_spawn(async move { source::apply(&subject, changes) }).await;
+            let _ = this.update(cx, |this, cx| match saved {
+                Ok(()) if ticks => cx.emit(ReviewEvent::Ticked),
+                Ok(()) => {}
+                Err(problem) => {
+                    this.problem = Some(problem);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The comments `ids` as they are now: changed when they're there, gone when they aren't.
@@ -754,27 +828,48 @@ impl ReviewPage {
         self.targets.iter().find(|target| Some(target.tab) == self.target)
     }
 
-    /// Sends what's in To send to the agent chosen, as one message.
+    /// Sends what's in To send to the agent chosen, as one message: it waits until the agent can
+    /// take it (not while it works or asks something), the same as a phone's send and through the
+    /// same outbox. With no agent in the checkout, one is started with it.
     pub fn send(&mut self, cx: &mut Context<Self>) {
         let queued: Vec<Comment> = self.queued().into_iter().cloned().collect();
         if queued.is_empty() {
             return;
         }
-        let message = source::message(&queued.iter().collect::<Vec<_>>(), &self.findings);
-        let target = self.chosen_target().cloned();
         let ids: Vec<String> = queued.iter().map(|comment| comment.id.clone()).collect();
-        if let Some(target) = &target {
-            let sent_to = Target { agent: target.agent, tab: target.tab.0, checkout: self.subject.checkout.clone() };
-            let turn = self.loaded.as_ref().and_then(|loaded| loaded.turns.last()).map_or(0, |turn| turn.number);
-            source::mark_sent(&mut self.comments, &ids, &sent_to, now(), turn);
-        } else {
+        let Some(chosen) = self.chosen_target().cloned() else {
+            let message = source::message(&queued.iter().collect::<Vec<_>>(), &self.findings);
             self.comments.retain(|comment| !ids.contains(&comment.id));
+            self.said = Some(format!("Sent {} to a new agent", queued.len()));
+            cx.emit(ReviewEvent::StartAgent { message });
+            let change = self.comments_now(&ids);
+            self.keep(vec![change], cx);
+            cx.notify();
+            return;
+        };
+        let target = Target { agent: chosen.agent, tab: chosen.tab.0, checkout: self.subject.checkout.clone() };
+        for comment in self.comments.iter_mut().filter(|comment| ids.contains(&comment.id)) {
+            comment.delivery = Delivery::Waiting { target: target.clone() };
         }
-        let who = target.as_ref().map_or("the agent", |target| source::short_name(target.agent));
-        self.said = Some(format!("Sent {} to {who}", queued.len()));
-        cx.emit(ReviewEvent::Send { tab: target.map(|target| target.tab), message });
-        let change = self.comments_now(&ids);
-        self.keep(vec![change], cx);
+        let who = source::short_name(chosen.agent);
+        self.said = Some(if akyba_core::phone::review::takes_message(chosen.state) {
+            format!("Sent {} to {who}", queued.len())
+        } else {
+            format!("Waits until {who} finishes")
+        });
+        let subject = self.subject.clone();
+        cx.spawn(async move |this, cx| {
+            let waiting = target.clone();
+            let saved = cx.background_spawn(async move { source::wait_for(&subject, queued, &waiting) }).await;
+            let _ = this.update(cx, |this, cx| match saved {
+                Ok(ids) => super::outbox::send(target, ids, None, cx),
+                Err(problem) => {
+                    this.problem = Some(problem);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -807,13 +902,11 @@ impl ReviewPage {
         self.menu = None;
         let Some(number) = self.subject.pull_request else { return };
         let base = self.subject.base.clone();
-        let commits = self.loaded.as_ref().map_or(0, |loaded| loaded.turns.len());
         let cost = match method {
             MergeMethod::Squash => format!("Its changes become one commit on {base}, and #{number} closes."),
             MergeMethod::Merge => format!("Its commits join {base} with a merge commit, and #{number} closes."),
             MergeMethod::Rebase => format!("Its commits are put on top of {base} one by one, and #{number} closes."),
         };
-        let _ = commits;
         let page = cx.weak_entity();
         crate::chrome::confirm(
             format!("{} #{number}?", method.label()),
@@ -852,8 +945,41 @@ impl ReviewPage {
         self.menu = None;
         // What's there now is what you've looked at, for "Since I last looked" next time.
         let subject = self.subject.clone();
-        cx.background_spawn(async move { source::mark_looked(&subject) }).detach();
+        cx.spawn(async move |this, cx| {
+            let looked = cx.background_spawn(async move { source::mark_looked(&subject) }).await;
+            if let Err(problem) = looked {
+                let _ = this.update(cx, |this, cx| {
+                    this.problem = Some(problem);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.emit(ReviewEvent::Back);
+    }
+
+    /// Esc: closes the open menu or the box being written in, the one thing at a time Esc closes.
+    /// Whether there was one.
+    pub fn close_open(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.menu.take().is_some()
+            | self.writing.take().is_some()
+            | self.dismissing.take().is_some()
+            | self.noting.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// Whether the keyboard is the review's: the page's, or one of its boxes' (a comment, a
+    /// dismissal's reason, the note in To send).
+    #[must_use]
+    pub fn holds_focus(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+        let focused = |input: &Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
+        self.focus.contains_focused(window, cx)
+            || self.writing.as_ref().is_some_and(|writing| focused(&writing.input))
+            || self.dismissing.as_ref().is_some_and(|(_, input)| focused(input))
+            || self.noting.as_ref().is_some_and(|(input, _)| focused(input))
     }
 
     /// The file and line under the pointer, or the first line of what's picked: where ⌘E opens.
@@ -888,6 +1014,7 @@ impl ReviewPage {
             };
         }
         if let Ok(scope) = std::env::var("AKYBA_REVIEW_SCOPE") {
+            self.scope_chosen = true;
             self.scope = Scope::ALL
                 .into_iter()
                 .find(|known| known.label().eq_ignore_ascii_case(&scope.replace('-', " ")))
@@ -912,6 +1039,19 @@ impl ReviewPage {
         };
         self.reload(cx);
     }
+}
+
+/// Files in the order the sidebar's Files lists them: by folder, the folders by name and files at
+/// the top level last, each folder's files in the patch's order.
+pub(super) fn sidebar_order(files: &[ReviewFile]) -> Vec<&ReviewFile> {
+    let folder = |file: &ReviewFile| file.path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
+    let mut ordered: Vec<&ReviewFile> = files.iter().collect();
+    // A stable sort: within a folder, files keep the patch's order.
+    ordered.sort_by(|a, b| {
+        let (a, b) = (folder(a), folder(b));
+        a.is_empty().cmp(&b.is_empty()).then_with(|| a.cmp(&b))
+    });
+    ordered
 }
 
 /// Where a comment sits in the diff: under the line it's about.
