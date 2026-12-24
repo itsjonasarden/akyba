@@ -1,76 +1,63 @@
-//! The overview's path, before and after: where its boxes go in the width the overview has, and
-//! which code a box names. Boxes are never wider than a third of the room, so three fit a line and
-//! a long description wraps inside its box; the rest go on the next line, each with the arrow that
-//! leads to it. Too narrow for three, the path stands one box a line, the arrows pointing down.
+//! The overview's path, before and after: two numbered lists of steps, side by side where the
+//! overview is wide enough and After under Before where it isn't, each step marked as the problem,
+//! as working the way it did, or neither; and which code a step names, to open its chapter there.
 
-use std::ops::Range;
+use super::model::{Chapter, Guide, PathStep};
 
-use super::model::{Chapter, Guide};
+/// The narrowest the path may be with Before and After side by side: narrower, two columns would
+/// cut most identifiers short, so After goes under Before.
+pub const SIDE_BY_SIDE_FROM: f32 = 560.;
 
-/// The room a path has, and the sizes of what goes in it besides the boxes, in points.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Room {
-    /// The width the whole path, its label included, may take.
-    pub width: f32,
-    /// The label's column ("Before"), beside the boxes while they go across.
-    pub label: f32,
-    /// An arrow between two boxes.
-    pub arrow: f32,
-    /// The space between a box and an arrow, and between the label and the first box.
-    pub gap: f32,
-    /// The narrowest a box may be before the path goes one box a line.
-    pub narrowest: f32,
-}
-
-/// Where a path's boxes go.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Placement {
-    /// Each box's width, in the path's order.
-    pub widths: Vec<f32>,
-    /// The boxes on each line, by place in the path. A box after the path's first has its arrow
-    /// in front of it, on whichever line it lands.
-    pub lines: Vec<Range<usize>>,
-    /// One box a line, the label over them and the arrows pointing down.
-    pub column: bool,
-}
-
-/// Where boxes as wide as `natural` (each the width of its words on one line, padding included)
-/// go in `room`.
+/// Whether Before and After stand side by side in `width` points, or After under Before. A path with
+/// one side empty is one column, whatever the width.
 #[must_use]
-pub fn place(natural: &[f32], room: Room) -> Placement {
-    let across = room.width - room.label - room.gap;
-    let lead = room.arrow + 2. * room.gap;
-    let third = (across - 2. * lead) / 3.;
-    if third < room.narrowest {
-        let widths = natural.iter().map(|width| width.min(room.width).max(0.)).collect();
-        return Placement { widths, lines: (0..natural.len()).map(|at| at..at + 1).collect(), column: true };
-    }
-    let widths: Vec<f32> = natural.iter().map(|width| width.min(third)).collect();
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut used = 0.;
-    for (at, width) in widths.iter().enumerate() {
-        // A wrapped line starts with the arrow to its first box, then the space before the box.
-        let first = if at == 0 { 0. } else { room.arrow + room.gap };
-        // Half a point of slack, so boxes that fill a line exactly aren't pushed off it by rounding.
-        if at > start && used + lead + width > across + 0.5 {
-            lines.push(start..at);
-            start = at;
-            used = first + width;
-        } else if at == start {
-            used = first + width;
-        } else {
-            used += lead + width;
-        }
-    }
-    if start < widths.len() {
-        lines.push(start..widths.len());
-    }
-    Placement { widths, lines, column: false }
+pub fn side_by_side(width: f32, before: usize, after: usize) -> bool {
+    before > 0 && after > 0 && width >= SIDE_BY_SIDE_FROM
 }
 
-/// Where a box's label is in the code: the chapter whose files hold it, the file, and the line, on
-/// the side it's found on.
+/// How a step is drawn beside the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Plain,
+    /// Where it went wrong: a red number, a red bar and a short red word.
+    Problem,
+    /// Works as it did before the change: drawn fainter, so what's new stands out.
+    Same,
+}
+
+/// A step as its list draws it: its number, its mark, and whether the rail runs on above and below
+/// its number, which it doesn't past the first and last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    pub number: usize,
+    pub mark: Mark,
+    pub rail_above: bool,
+    pub rail_below: bool,
+}
+
+/// The rows of one side's `steps`, numbered from 1. A step marked both wrong and the same is the
+/// problem: a red mark is never hidden by a faint one.
+#[must_use]
+pub fn rows(steps: &[PathStep]) -> Vec<Row> {
+    let last = steps.len().saturating_sub(1);
+    steps
+        .iter()
+        .enumerate()
+        .map(|(at, step)| Row {
+            number: at + 1,
+            mark: match (step.wrong, step.same) {
+                (true, _) => Mark::Problem,
+                (false, true) => Mark::Same,
+                (false, false) => Mark::Plain,
+            },
+            rail_above: at > 0,
+            rail_below: at < last,
+        })
+        .collect()
+}
+
+/// Where a step's identifier is in the code: the chapter whose files hold it, the file, and the
+/// line, on the side it's found on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeAt {
     /// The chapter, by its place in the guide.
@@ -81,7 +68,7 @@ pub struct CodeAt {
     pub removed: bool,
 }
 
-/// The code each box of `guide`'s path names, the boxes before first and then those after, found
+/// The code each step of `guide`'s path names, the steps before first and then those after, found
 /// in `patch` as `code_at` finds one.
 #[must_use]
 pub fn codes(guide: &Guide, patch: &str) -> Vec<Option<CodeAt>> {
@@ -89,7 +76,7 @@ pub fn codes(guide: &Guide, patch: &str) -> Vec<Option<CodeAt>> {
     guide.before.iter().chain(&guide.after).map(|step| find(&step.label, &guide.chapters, &sections)).collect()
 }
 
-/// The code a box labelled `label` names, found in its chapter's files in `patch` (as `git diff`
+/// The code a step labelled `label` names, found in its chapter's files in `patch` (as `git diff`
 /// writes it): where the function or type is defined, else, for a label written as code
 /// (`safeNext()`, `Queue::settle`, `retry_policy`), where it's used. A label that isn't code
 /// (`/orders/18`, `Signs in`) names nothing.
@@ -209,7 +196,7 @@ struct Line<'a> {
 }
 
 /// Each file's part of `patch`. The words git writes after a change's `@@` (the function it's in)
-/// count as the change's first line, so a box naming a function whose body changed finds the change.
+/// count as the change's first line, so a step naming a function whose body changed finds the change.
 fn sections(patch: &str) -> Vec<Section<'_>> {
     let mut sections: Vec<Section> = Vec::new();
     let (mut old, mut new) = (0, 0);
@@ -267,33 +254,31 @@ fn sections(patch: &str) -> Vec<Section<'_>> {
 mod tests {
     use super::*;
 
-    const ROOM: Room = Room { width: 700., label: 96., arrow: 16., gap: 8., narrowest: 120. };
+    fn step(wrong: bool, same: bool) -> PathStep {
+        PathStep { label: "/cart".to_owned(), words: String::new(), wrong, same }
+    }
 
     #[test]
-    fn boxes_go_across_and_wrap_with_their_arrows_or_stand_in_a_column() {
-        // A short path keeps its boxes as wide as their words, on one line.
-        let short = place(&[80., 90., 120.], ROOM);
-        assert_eq!(short.widths, vec![80., 90., 120.]);
-        assert_eq!(short.lines, vec![0..3]);
-        assert!(!short.column);
+    fn after_stands_beside_before_only_when_both_fit_and_both_have_steps() {
+        assert!(side_by_side(700., 3, 4));
+        assert!(side_by_side(560., 3, 4), "exactly wide enough");
+        assert!(!side_by_side(559., 3, 4), "too narrow: After goes under Before");
+        // One side empty is one column, however wide.
+        assert!(!side_by_side(1100., 0, 4));
+        assert!(!side_by_side(1100., 3, 0));
+    }
 
-        // Long boxes are a third of the 596 points beside the label, less two arrows' room, so three
-        // fill the first line exactly; the rest wrap, the arrow leading the second line.
-        let long = place(&[300., 300., 300., 300., 300., 60.], ROOM);
-        let third = (596. - 64.) / 3.;
-        assert_eq!(long.widths, vec![third, third, third, third, third, 60.]);
-        assert_eq!(long.lines, vec![0..3, 3..6]);
-
-        // A line that wrapped counts its leading arrow: 170 + 32 + 170 + 32 + 170 = 574 fits, but a
-        // second line of 24 + 170 + 32 + 170 + 32 + 170 = 598 doesn't, so its third box goes on.
-        let leading = place(&[170., 170., 170., 170., 170., 170., 170.], ROOM);
-        assert_eq!(leading.lines, vec![0..3, 3..5, 5..7]);
-
-        // Too narrow for three boxes of 120: one box a line, none wider than the room.
-        let narrow = place(&[80., 500.], Room { width: 360., ..ROOM });
-        assert!(narrow.column);
-        assert_eq!(narrow.widths, vec![80., 360.]);
-        assert_eq!(narrow.lines, vec![0..1, 1..2]);
+    #[test]
+    fn steps_are_numbered_marked_and_railed_between_the_first_and_last() {
+        let listed = rows(&[step(false, true), step(true, false), step(true, true), step(false, false)]);
+        let marks: Vec<_> = listed.iter().map(|row| (row.number, row.mark)).collect();
+        // The problem wins over the same: a step can't be both wrong and as it was without the red.
+        assert_eq!(marks, [(1, Mark::Same), (2, Mark::Problem), (3, Mark::Problem), (4, Mark::Plain)]);
+        let rails: Vec<_> = listed.iter().map(|row| (row.rail_above, row.rail_below)).collect();
+        assert_eq!(rails, [(false, true), (true, true), (true, true), (true, false)]);
+        // One step alone has no rail at all.
+        let alone = rows(&[step(false, false)]);
+        assert_eq!((alone[0].rail_above, alone[0].rail_below), (false, false));
     }
 
     const PATCH: &str = "\
@@ -337,7 +322,7 @@ diff --git a/src/queue.ts b/src/queue.ts
     }
 
     #[test]
-    fn a_box_finds_the_code_it_names_in_its_chapter() {
+    fn a_step_finds_the_code_it_names_in_its_chapter() {
         let guide = chapters(&[&["src/auth/safe-url.ts", "src/auth/redirect.ts"], &["src/queue.ts"]]);
         let at = |chapter, path: &str, line, removed| Some(CodeAt { chapter, path: path.to_owned(), line, removed });
         // Where it's defined, not the import above that uses it.
