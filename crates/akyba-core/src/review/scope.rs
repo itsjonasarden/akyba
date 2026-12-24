@@ -10,6 +10,19 @@ use super::model::{Range, Scope, Shown, Subject, Turn};
 /// turn, never looked for since last looked, a commit or turn that isn't there.
 #[must_use]
 pub fn range(subject: &Subject, shown: &Shown, turns: &[Turn], last_looked: Option<u32>) -> Option<Range> {
+    range_from(subject, shown, turns, last_looked, None)
+}
+
+/// [`range`], with the head commit when you last looked (`looked_head`): since you last looked, a
+/// branch with no turn to measure from is measured from that commit.
+#[must_use]
+pub fn range_from(
+    subject: &Subject,
+    shown: &Shown,
+    turns: &[Turn],
+    last_looked: Option<u32>,
+    looked_head: Option<&str>,
+) -> Option<Range> {
     let checkout = &subject.checkout;
     let turn = |number: u32| turns.iter().find(|turn| turn.number == number);
     match shown {
@@ -20,7 +33,10 @@ pub fn range(subject: &Subject, shown: &Shown, turns: &[Turn], last_looked: Opti
             .max_by_key(|turn| turn.number)
             .map(|turn| Range { from: turn.before.clone(), to: Some(turn.after.clone()) }),
         // Everything since: later turns and anything done by hand after them.
-        Shown::Scope(Scope::SinceLastLooked) => Some(Range { from: turn(last_looked?)?.after.clone(), to: None }),
+        Shown::Scope(Scope::SinceLastLooked) => match last_looked.and_then(turn) {
+            Some(looked) => Some(Range { from: looked.after.clone(), to: None }),
+            None => looked_head.map(|head| Range { from: head.to_owned(), to: None }),
+        },
         Shown::Turn(number) => {
             turn(*number).map(|turn| Range { from: turn.before.clone(), to: Some(turn.after.clone()) })
         }
@@ -39,7 +55,7 @@ pub fn range(subject: &Subject, shown: &Shown, turns: &[Turn], last_looked: Opti
 
 /// Where the branch left `base`; the default branch's merge base when `base` isn't there, and the
 /// head itself when there's neither.
-fn base(checkout: &Path, base: &str) -> Option<String> {
+pub(super) fn base(checkout: &Path, base: &str) -> Option<String> {
     run(checkout, &["merge-base", "HEAD", base])
         .map(|sha| sha.trim().to_owned())
         .or_else(|| crate::git::merge_base(checkout))
