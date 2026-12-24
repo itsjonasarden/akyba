@@ -26,6 +26,7 @@ import Foundation
 /// `-akybaOpenAssistant list|<id>` the assistants or one's conversation (`-akybaAssistantPage
 /// settings|learned` a page of it, `-akybaEditReply YES` its held reply's words to change, `-akybaShowExactCall YES`
 /// its held call as it's sent),
+/// `-akybaOpenReview YES` a pane's review (`diff` its first file, `comment` writing on a line, `send` To send),
 /// `-akybaShowCommands YES` a pane's commands, `-akybaShowAttachments YES` attachments of each kind and
 /// stage, and `-akybaShowAgent <id>` that subagent's conversation. `-akybaFakeWaiting YES` has a real
 /// Mac's first pane ask for a permission, `-akybaFakeChat YES` gives its panes a made-up
@@ -107,6 +108,8 @@ nonisolated enum Scripted {
     static var menu: String? { word("akybaShowMenu") }
     static var opensSimulator: Bool { word("akybaOpenSimulator") == "YES" }
     static var showsCommands: Bool { word("akybaShowCommands") == "YES" }
+    /// The open pane's review, and what of it: `diff`, `comment` or `send`.
+    static var opensReview: String? { word("akybaOpenReview") }
     static var showsAttachments: Bool { word("akybaShowAttachments") == "YES" }
     static var subagent: String? { word("akybaShowAgent") }
     static var waiting: Bool { word("akybaFakeWaiting") == "YES" }

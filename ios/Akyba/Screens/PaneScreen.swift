@@ -28,6 +28,12 @@ struct PaneScreen: View {
         content(pane)
             // Its changes carry any git conflicts, so the strip shows when there are some.
             .task(id: model.paneID) { session.askChanges(model.paneID) }
+            // Once, the first time a pane has something to review: where Review is.
+            .tour([ReviewTip.step], showing: $showsReviewTip) { _ in }
+            .onChange(of: session.changes[model.paneID], initial: true) { _, changes in
+                if ReviewTip.shows(seen: reviewTipSeen, changes: changes) { showsReviewTip = true }
+            }
+            .onChange(of: showsReviewTip) { _, shown in if !shown { reviewTipSeen = true } }
     }
 
     @ViewBuilder private func content(_ pane: Pane?) -> some View {
@@ -40,6 +46,7 @@ struct PaneScreen: View {
                             .foregroundStyle(theme.palette.ink.color)
                             .frame(width: Size.target, height: Size.target)
                     }
+                    .tourStop("review")
                 }
             }
             if let pane, !tight {
@@ -162,6 +169,7 @@ struct PaneScreen: View {
                 picture = OpenedPicture(data: data, name: "Uploads.jpg", file: file)
             }
             if Scripted.showsCommands { model.draft = "/" }
+            if Scripted.opensReview != nil { reviewing = true }
             if Scripted.showsAttachments { session.attachments.showcase(in: model.paneID) }
             if let id = Scripted.subagent {
                 agentsShown = session.conversations[model.paneID]?.agents.first { $0.id == id }
@@ -200,6 +208,11 @@ struct PaneScreen: View {
             }
         }
         .fullScreenCover(item: $picture) { PictureSheet(picture: $0) }
+        .fullScreenCover(isPresented: $reviewing) {
+            ReviewScreen(session: session, paneID: model.paneID)
+                .environment(menus)
+                .environment(\.theme, theme)
+        }
         // Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes
         // with the next message, as one picked does.
         .onDrop(of: [.data], isTargeted: $dropping) { dropped($0, agent: pane?.agent != nil) }
@@ -287,6 +300,10 @@ struct PaneScreen: View {
     /// The one opened from that list.
     @State private var listedAgent: Subagent?
     @State private var picture: OpenedPicture?
+    /// The pane's branch, open as a review.
+    @State private var reviewing = false
+    @State private var showsReviewTip = false
+    @AppStorage(ReviewTip.seenKey) private var reviewTipSeen = false
     @State private var dropping = false
     @State private var notice = SendingNotice()
     @State private var agentsShown: Subagent?
@@ -515,6 +532,10 @@ struct PaneScreen: View {
             entries.append(.header(String(localized: "This work")))
             entries += work
             entries.append(.separator())
+        }
+        // The branch's changes as a review, as the Mac's pane header opens it, for a pane in a repository.
+        if session.changes[pane.id] != nil {
+            entries.append(.item(.init(icon: "diff", title: String(localized: "Review changes")) { reviewing = true }))
         }
         // A Mac that runs checks lists them in the pane; one by name, or all of them.
         if !details.checks.isEmpty {

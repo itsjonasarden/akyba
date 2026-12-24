@@ -28,11 +28,15 @@ fn failed(server: &Server, client: ClientId, message: &str) {
     send(server, client, &ToPhone::Failed { message: message.to_owned() });
 }
 
-/// The git scope a phone's scope reads.
-fn git_scope(scope: DiffScope) -> git::Scope {
+/// The diff a phone's scope reads in `top`: the Changes tab's for its two views, the review's (its
+/// turns, kept in the app's `data` folder) for the turn scopes.
+fn scoped_patch(top: &std::path::Path, scope: DiffScope, data: Option<&std::path::Path>) -> String {
     match scope {
-        DiffScope::Uncommitted => git::Scope::Uncommitted,
-        DiffScope::Branch => git::Scope::Branch,
+        DiffScope::Uncommitted => git::patch(top, git::Scope::Uncommitted),
+        DiffScope::Branch => git::patch(top, git::Scope::Branch),
+        DiffScope::LastTurn | DiffScope::SinceLastLooked => {
+            data.and_then(|data| akyba_core::phone::review::patch_in(data, top, scope)).unwrap_or_default()
+        }
     }
 }
 
@@ -46,9 +50,10 @@ pub fn changes(
     cx: &mut App,
 ) {
     let Some(folder) = folder else { return failed(&server, client, "That pane has closed.") };
+    let data = crate::settings::data_dir();
     let read = cx.background_spawn(async move {
         let top = git::toplevel(&folder)?;
-        let patch = git::patch(&top, git_scope(scope));
+        let patch = scoped_patch(&top, scope, data.as_deref());
         let untracked: HashSet<String> =
             git::changes(&top).into_iter().filter(|change| change.untracked).map(|change| change.path).collect();
         let conflicts = akyba_core::git::conflicts::read(&top).as_ref().map(protocol::ConflictsRow::from);
@@ -75,9 +80,10 @@ pub fn diff(
 ) {
     let Some(folder) = folder else { return failed(&server, client, "That pane has closed.") };
     let wanted = path.clone();
+    let data = crate::settings::data_dir();
     let read = cx.background_spawn(async move {
         let top = git::toplevel(&folder)?;
-        changes::diff(&git::patch(&top, git_scope(scope)), &wanted)
+        changes::diff(&scoped_patch(&top, scope, data.as_deref()), &wanted)
     });
     cx.spawn(async move |_| match read.await {
         Some((hunks, binary, truncated)) => {

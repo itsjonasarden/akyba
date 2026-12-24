@@ -13,6 +13,7 @@ pub mod data;
 pub mod delivery;
 pub mod files;
 pub mod presence;
+pub mod review;
 pub mod simulators;
 pub mod upload;
 
@@ -1283,6 +1284,9 @@ impl Phones {
                 let (_, session) = reading(&pane, cx);
                 let asked = crate::phone::data::PageAsked { before, agent: subagent };
                 crate::phone::data::conversation(Rc::clone(&self.server), client, pane, agent, session, asked, cx);
+            }
+            message if crate::phone::review::is_about(&message) => {
+                crate::phone::review::answer(Rc::clone(&self.server), client, message, cx);
             }
             _ => {}
         }

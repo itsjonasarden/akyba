@@ -17,6 +17,7 @@ pub mod push;
 pub mod quiet;
 pub mod remote;
 pub mod repo_files;
+pub mod review;
 pub mod servers;
 pub mod simulators;
 pub mod stats;

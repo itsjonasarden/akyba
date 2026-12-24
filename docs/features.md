@@ -24,13 +24,14 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
   Settings → Permissions shows them; it has the rest. Done
   opens the repository and starts the tour. Setup left unfinished comes back on the next start.
 - **The tour**: the window dims, and one part at a time stays lit with Yin and her card beside it,
-  saying what it is: the repositories, the sidebar, groups, New agent, a pane and its state, who needs
-  you, automations, the assistants and their sounds, your issues, a simulator for an iPhone app (with Xcode), the status bar, and
+  saying what it is: the repositories, the sidebar, groups, New agent, a pane and its state, Review
+  (a pane's Review chip, or a pull request's Review button), who needs you, automations, the assistants and their sounds, your issues, a simulator for an iPhone app (with Xcode), the status bar, and
   everything else. Parts not on screen are left out. Next and Back, or → and ←; Skip tour or Esc
   ends it.
   Help → Take the tour shows it again.
 - **Hints**, once each: the first time an agent waits for you, and the first time your pull requests
-  show. Got it puts one away for good; Settings → General turns them off.
+  show. Someone who took the tour before it had the Review stop sees that stop once, beside the
+  first pane with something to review. Got it puts one away for good; Settings → General turns them off.
 
 | ![Setup: Yin says one ready agent is enough, over the agents on this Mac, each ready or one click from it](images/setup.png) | ![The tour: an agent's pane lit, and Yin saying what its square means](images/tour.png) |
 | :--------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
@@ -677,6 +678,13 @@ Code, Codex and Antigravity: Delivered once the agent has it, Queued while a bus
 and in words when it didn't go: nothing took it, a subagent the Mac shows got it, or the Mac didn't answer.
 Then it's back in the message box. A message to an agent that asks you something isn't typed into the
 question; answer it first. A Mac with an older Akyba can only say Sent.
+A pane's ⋯ has Review changes: its branch read as a review, the same one the Mac's Review page keeps.
+It shows the branch and what it goes into, its pull request, the lines of code left to read and a scope
+(Whole branch, Last turn, Since I last looked, Uncommitted); the files to tick as reviewed, with tests,
+generated files and lock files folded away; and each file's diff, where a tap on a line writes a comment
+into To send and a second agent's findings sit under their lines with Send to agent and Dismiss. To send
+goes to the pane's agent as one message once it's idle, the same for Claude Code, Codex and Antigravity.
+The first time a pane has changes, Yin's card beside its ⋯ says where Review is, once.
 The Mac's assistants are on its page, under Stats, with the square and the words of whoever needs you, has news,
 works or can't read a source; its ⋯ has them too. The list shows each one's portrait, its name, when its next
 digest comes (or what went wrong) and its state's square; holding one pauses it or has it go on. A tap opens its

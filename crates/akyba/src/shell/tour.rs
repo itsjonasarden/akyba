@@ -27,7 +27,7 @@ struct Stop {
     body: &'static str,
 }
 
-const STOPS: [Stop; 13] = [
+const STOPS: [Stop; 14] = [
     Stop {
         target: Some("tabs"),
         title: "Your repositories",
@@ -49,6 +49,7 @@ const STOPS: [Stop; 13] = [
         title: "An agent's pane",
         body: "Its square is the agent: blue while it works, orange when it needs you, green when it's your turn. {⋯} holds what you can do with it.",
     },
+    Stop { target: Some(REVIEW_STOP), title: REVIEW_TITLE, body: REVIEW_BODY },
     Stop {
         target: Some("counts"),
         title: "Who needs you",
@@ -90,6 +91,15 @@ const STOPS: [Stop; 13] = [
         body: "⌘P finds any file, ⇧⌘P any command, and ⌘, opens Settings. {Help > Take the tour} shows this again.",
     },
 ];
+
+/// The Review stop lights a pane header's "Review" chip, or, with none on screen, the first pull
+/// request's Review button. Someone who took the tour before it had this stop sees it once on its
+/// own, beside the first chip, as a hint.
+const REVIEW_STOP: &str = akyba_core::onboarding::REVIEW_STOP;
+const PULL_REQUEST_REVIEW: &str = "pull-request-review";
+const REVIEW_TITLE: &str = "Review";
+const REVIEW_BODY: &str =
+    "Read an agent's work like a pull request. Send comments back to it, or ask another agent to review.";
 
 /// The simulator stop is about Xcode's simulators: it shows only on a Mac that has Xcode.
 const SIMULATOR_STOP: &str = "pane-menu";
@@ -236,6 +246,9 @@ fn available(window: WindowId, now: u64) -> Vec<usize> {
             Some(SIMULATOR_STOP) if !has_xcode() => false,
             None => true,
             Some("pane") => drawn(window, GRID, now).is_some(),
+            Some(REVIEW_STOP) => {
+                drawn(window, REVIEW_STOP, now).is_some() || drawn(window, PULL_REQUEST_REVIEW, now).is_some()
+            }
             Some(key) => drawn(window, key, now).is_some(),
         })
         .map(|(index, _)| index)
@@ -249,7 +262,7 @@ fn drawn(window: WindowId, key: &'static str, now: u64) -> Option<(Bounds<Pixels
 }
 
 /// A hint for a moment the tour can't show: the part it's about, and what it says.
-const HINTS: [(&str, &str, &str); 2] = [
+const HINTS: [(&str, &str, &str); 3] = [
     (
         "needs-you",
         "An agent needs you",
@@ -260,6 +273,8 @@ const HINTS: [(&str, &str, &str); 2] = [
         "Your pull requests",
         "Click one to review it here. Right-click to start an agent on it; one already on it shows its state.",
     ),
+    // The tour's Review stop, for those who took the tour before it had one.
+    (REVIEW_STOP, REVIEW_TITLE, REVIEW_BODY),
 ];
 
 thread_local! {
@@ -276,8 +291,7 @@ fn is_seen(key: &str) -> bool {
 /// Puts a hint away for good.
 fn seen(key: &'static str) {
     let mut settings = crate::settings::load();
-    if !settings.hints_seen.iter().any(|hint| hint == key) {
-        settings.hints_seen.push(key.to_owned());
+    if akyba_core::onboarding::remember_seen(&mut settings.hints_seen, key) {
         crate::settings::save(&settings);
     }
     SEEN.with_borrow_mut(|seen| *seen = Some(settings.hints_seen));
@@ -371,6 +385,8 @@ pub fn overlay(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let (stop, key) = match STOPS[showing.stop].target {
         Some("pane") if drawn(id, "agent-pane", now).is_some() => (&STOPS[showing.stop], Some("agent-pane")),
         Some("pane") => (&PLAIN_PANE, Some("pane")),
+        Some(REVIEW_STOP) if drawn(id, REVIEW_STOP, now).is_some() => (&STOPS[showing.stop], Some(REVIEW_STOP)),
+        Some(REVIEW_STOP) => (&STOPS[showing.stop], Some(PULL_REQUEST_REVIEW)),
         target => (&STOPS[showing.stop], target),
     };
     let lit = match key {
@@ -389,6 +405,10 @@ pub fn overlay(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         }
         None => None,
     };
+    // Shown in the tour, the Review stop never comes back on its own as a hint.
+    if stop.target == Some(REVIEW_STOP) && !is_seen(REVIEW_STOP) {
+        seen(REVIEW_STOP);
+    }
     let pose = match stop.target {
         _ if number == on.len() => Pose::Last,
         None => Pose::Sounds,
@@ -407,8 +427,21 @@ fn hint(id: WindowId, now: u64, view: gpui_kit::Size<Pixels>, window: &Window, c
         forced.map_or_else(|| !is_seen(key), |forced| forced == *key) && drawn(id, key, now).is_some()
     })?;
     // Read once a hint is due, which is seldom: every frame of the window comes by here.
-    if forced.is_none() && !crate::settings::load().show_hints {
-        return None;
+    if forced.is_none() {
+        let settings = crate::settings::load();
+        let due = if key == REVIEW_STOP {
+            akyba_core::onboarding::review_stop_due(
+                settings.onboarding_seen,
+                &settings.hints_seen,
+                drawn(id, key, now).is_some(),
+                settings.show_hints,
+            )
+        } else {
+            settings.show_hints
+        };
+        if !due {
+            return None;
+        }
     }
     let (part, _) = drawn(id, key, now)?;
     HINT_SHOWN.set(Some(key));

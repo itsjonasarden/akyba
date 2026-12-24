@@ -157,7 +157,7 @@ pub async fn conversation_at(
 }
 
 /// A pane's agent state, found by its id alone; none once it has closed.
-fn state_of(pane: &str, cx: &App) -> Option<AgentState> {
+pub(super) fn state_of(pane: &str, cx: &App) -> Option<AgentState> {
     workspace::all().into_iter().find_map(|(window, workspace)| {
         let tab = pane.strip_prefix(&format!("{}-", window.window_id().as_u64()))?.parse().ok()?;
         workspace.read(cx).phone_state(TabId(tab), cx)
