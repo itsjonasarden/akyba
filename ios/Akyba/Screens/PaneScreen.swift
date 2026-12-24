@@ -212,6 +212,10 @@ struct PaneScreen: View {
             ReviewScreen(session: session, paneID: model.paneID)
                 .environment(menus)
                 .environment(\.theme, theme)
+                // Over the whole screen, not beside the list as the pane is on an iPad: a file or a
+                // commit opened in it goes back to the review, not to hiding the list behind it.
+                .environment(\.inSplit, false)
+                .environment(\.listToggle, nil)
         }
         // Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes
         // with the next message, as one picked does.
