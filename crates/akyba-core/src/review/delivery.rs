@@ -94,6 +94,12 @@ impl Outbox {
         self.waiting.remove(&tab).filter(|(_, ids)| !ids.is_empty())
     }
 
+    /// The panes comments wait for.
+    #[must_use]
+    pub fn tabs(&self) -> Vec<u64> {
+        self.waiting.keys().copied().collect()
+    }
+
     /// How many comments wait for a pane's agent.
     #[must_use]
     pub fn waiting(&self, tab: u64) -> usize {
