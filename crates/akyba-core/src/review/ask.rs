@@ -82,7 +82,7 @@ pub fn prompt(purpose: Purpose, subject: &Subject, range: &str, patch: &str, dis
             "Write a guide for someone about to read this change: a title, one or two sentences on what \
              changed and why, the path through the code before and after as a few short steps (each a \
              code-ish label such as a route, a function or a state, and a few words; mark the step where \
-             it went wrong before), and chapters in the order to read them, each a title, one sentence \
+             it went wrong before, and the steps after that work as they did before), and chapters in the order to read them, each a title, one sentence \
              on what that part does, and its files from the diff (paths from the folder you're in), the \
              most important first. Every changed file belongs to one chapter. Leave out tests and \
              generated files.\n",
@@ -226,8 +226,8 @@ pub fn schema(purpose: Purpose) -> Value {
         Purpose::Guide => {
             let steps = json!({"type": "array", "items": {
                 "type": "object",
-                "properties": {"label": text, "words": text, "wrong": {"type": "boolean"}},
-                "required": ["label", "words", "wrong"],
+                "properties": {"label": text, "words": text, "wrong": {"type": "boolean"}, "same": {"type": "boolean"}},
+                "required": ["label", "words", "wrong", "same"],
                 "additionalProperties": false,
             }});
             json!({

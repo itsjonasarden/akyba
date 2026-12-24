@@ -295,6 +295,9 @@ pub struct PathStep {
     /// The step where it went wrong, marked red.
     #[serde(default)]
     pub wrong: bool,
+    /// A step after the change that works as it did before, drawn fainter so what's new stands out.
+    #[serde(default)]
+    pub same: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

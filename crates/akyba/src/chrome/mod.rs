@@ -127,15 +127,6 @@ pub fn text_width(words: &str, style: akyba_design::TextStyle, weight: FontWeigh
     gpui_kit::WindowTextSystem::new(cx.text_system().clone()).layout_line(words, px(style.size), &[run], None).width
 }
 
-/// How wide `code` is in code's face at `style`'s size and `weight`.
-pub fn code_width(code: &str, style: akyba_design::TextStyle, weight: FontWeight, cx: &App) -> Pixels {
-    let run = gpui_kit::TextRun {
-        font: gpui_kit::Font { weight, ..gpui_kit::font(akyba_design::font::MONO) },
-        ..text_run(code, weight)
-    };
-    gpui_kit::WindowTextSystem::new(cx.text_system().clone()).layout_line(code, px(style.size), &[run], None).width
-}
-
 fn text_run(words: &str, weight: FontWeight) -> gpui_kit::TextRun {
     gpui_kit::TextRun {
         len: words.len(),

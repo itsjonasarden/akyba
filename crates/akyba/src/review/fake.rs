@@ -569,8 +569,12 @@ fn turns() -> Vec<Turn> {
 }
 
 pub fn guide() -> Guide {
-    let step =
-        |label: &str, words: &str, wrong: bool| PathStep { label: label.to_owned(), words: words.to_owned(), wrong };
+    let step = |label: &str, words: &str, wrong: bool| PathStep {
+        label: label.to_owned(),
+        words: words.to_owned(),
+        wrong,
+        same: false,
+    };
     let chapter = |title: &str, about: &str, files: &[&str]| Chapter {
         title: title.to_owned(),
         about: about.to_owned(),
@@ -585,7 +589,7 @@ pub fn guide() -> Guide {
         },
         after: if big() { big_after(step) } else {
             vec![
-                step("/orders/18", "Signed out", false),
+                PathStep { same: true, ..step("/orders/18", "Signed out", false) },
                 step("/login?next=/orders/18", "Signs in", false),
                 step("safeNext()", "On this site?", false),
                 step("/orders/18", "The order", false),
@@ -636,7 +640,7 @@ fn leftovers() -> Chapter {
     }
 }
 
-/// The big branch's path before (`AKYBA_REVIEW_BIG=1`): long labels and descriptions, five boxes,
+/// The big branch's path before (`AKYBA_REVIEW_BIG=1`): long labels and descriptions, five steps,
 /// one naming code that's only in removed lines and one naming code that isn't in the patch.
 fn big_before(step: impl Fn(&str, &str, bool) -> PathStep) -> Vec<PathStep> {
     vec![
@@ -648,10 +652,13 @@ fn big_before(step: impl Fn(&str, &str, bool) -> PathStep) -> Vec<PathStep> {
     ]
 }
 
-/// The big branch's path after: six boxes, four naming code in the branch.
+/// The big branch's path after: six steps, four naming code in the branch, the first as it was.
 fn big_after(step: impl Fn(&str, &str, bool) -> PathStep) -> Vec<PathStep> {
     vec![
-        step("/checkout/international/payment-confirmation", "Pays in another currency", false),
+        PathStep {
+            same: true,
+            ..step("/checkout/international/payment-confirmation", "Pays in another currency", false)
+        },
         step(
             "SettlementQueueAdapter",
             "Puts the settlement on the regional queue instead of calling the provider",
