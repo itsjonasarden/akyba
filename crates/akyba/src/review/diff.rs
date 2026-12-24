@@ -10,7 +10,7 @@ use akyba_design::{color, icon, space, text};
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffSide};
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, div, prelude::FluentBuilder as _, px,
 };
 
@@ -32,7 +32,6 @@ struct Cards {
     moves: Vec<Moved>,
     writing: Option<Entity<InputState>>,
     dismissing: Option<(String, Entity<InputState>)>,
-    target: Option<&'static str>,
 }
 
 /// The diff of what's picked, with its cards.
@@ -46,7 +45,6 @@ pub(super) fn render(page: &ReviewPage, cx: &mut Context<ReviewPage>) -> AnyElem
         moves: moves.clone(),
         writing: page.writing.as_ref().map(|writing| writing.input.clone()),
         dismissing: page.dismissing.clone(),
-        target: page.chosen_target().map(|target| source::short_name(target.agent)),
     });
     let mut annotations = Vec::new();
     for comment in &page.comments {
@@ -85,6 +83,8 @@ pub(super) fn render(page: &ReviewPage, cx: &mut Context<ReviewPage>) -> AnyElem
             .unwrap_or_default(),
     );
     let (header_page, label_page, add_page, hover_page) = (weak.clone(), weak.clone(), weak.clone(), weak);
+    // Each fold its own id, counted as they're drawn.
+    let folds = std::cell::Cell::new(0_usize);
     // The header at the top lies over the lines, on the card's own surface.
     Diff::new(&page.diff)
         .size_full()
@@ -92,6 +92,12 @@ pub(super) fn render(page: &ReviewPage, cx: &mut Context<ReviewPage>) -> AnyElem
         .render_header(move |file, _, _| file_header(file, &reviewed, &kinds, header_page.clone()))
         .render_hunk_label(move |file, hunk, label, hidden, _, _| {
             hunk_label(file, hunk, label, hidden, label_page.clone())
+        })
+        // The lines folded between a change's own lines look as the ones folded above it do.
+        .render_fold(move |file, hidden, expand, _, _| {
+            let count = folds.replace(folds.get() + 1);
+            let id = SharedString::from(format!("review-fold-{}-in-{count}", file.path()));
+            fold(id, hidden).tooltip(chrome::tip("Show these lines")).on_click(move |_, _, cx| expand(cx))
         })
         .on_add_annotation(move |range, window, cx| {
             let _ = add_page.update(cx, |page, cx| page.start_comment(range, window, cx));
@@ -150,11 +156,13 @@ fn file_header(
         .child(div().flex_1())
         .when(counted, |row| {
             row.child(
-                word(
+                chrome::quiet_toggle(
                     SharedString::from(format!("review-mark-{path}")),
                     if done { "Reviewed" } else { "Mark reviewed" },
                     done,
                 )
+                // Its words end where the header's padding does; its fill reaches past them.
+                .mr(len(-space::SPACE_3))
                 .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
                     let _ = page.update(cx, |page, cx| page.toggle_reviewed(&toggled, cx));
@@ -164,25 +172,11 @@ fn file_header(
         .into_any_element()
 }
 
-/// A quiet word you can press: muted, ink under the pointer; `on` in ink with a tick before it.
-pub(super) fn word(
-    id: impl Into<ElementId>,
-    words: impl Into<SharedString>,
-    on: bool,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(len(space::SPACE_1))
-        .cursor_pointer()
-        .text_scale(text::META)
-        .font_weight(theme::weight(text::LABEL))
-        .text_color(theme::color(if on { color::INK } else { color::INK_MUTED }))
-        .hover(|style| style.text_color(theme::color(color::INK)))
-        .when(on, |word| word.child(chrome::icon("check", icon::XS, theme::color(color::INK))))
-        .child(words.into())
+/// A fold of `hidden` unchanged lines, under the code past the line numbers: the one look for
+/// the lines folded above a change and between its lines.
+fn fold(id: SharedString, hidden: usize) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let words = if hidden == 1 { "1 unchanged line".to_owned() } else { format!("{hidden} unchanged lines") };
+    chrome::fold_line(id, words, len(GUTTERS + space::SPACE_3)) // off-scale: under the code, past the line numbers
 }
 
 /// A change's own line: the unchanged lines above it folded (a click shows the file whole), then
@@ -196,21 +190,7 @@ fn hunk_label(
 ) -> AnyElement {
     let path = file.path().to_string();
     let fold = (hidden > 0).then(|| {
-        let words = if hidden == 1 { "1 unchanged line".to_owned() } else { format!("{hidden} unchanged lines") };
-        div()
-            .id(SharedString::from(format!("review-fold-{path}-{hunk}")))
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .h(len(chrome::CONTROL_HEIGHT))
-            .pl(len(GUTTERS + space::SPACE_3)) // off-scale: under the code, past the line numbers
-            .cursor_pointer()
-            .text_scale(text::META)
-            .text_color(theme::color(color::INK_MUTED))
-            .bg(theme::tone(akyba_design::tone::WASH))
-            .hover(|style| style.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
-            .child(chrome::icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
-            .child(words)
+        fold(SharedString::from(format!("review-fold-{path}-{hunk}")), hidden)
             .tooltip(chrome::tip("Show the whole file"))
             .on_click(move |_, _, cx| {
                 let _ = page.update(cx, |page, cx| page.expand(&path, cx));
@@ -255,14 +235,15 @@ fn card(annotation: &DiffAnnotation, cards: &Rc<Cards>) -> AnyElement {
             .child(chrome::surface(chrome::line::control(), theme::color(color::SURFACE), 1.))
             .child(chrome::search_input(input))
             .child(
+                // The buttons' own padding spaces them; the last one's words end at the card's.
                 div()
                     .flex()
                     .justify_end()
-                    .gap(len(space::SPACE_4))
-                    .child(word("review-cancel", "Cancel", false).on_click(move |_, _, cx| {
+                    .mr(len(-space::SPACE_3))
+                    .child(chrome::quiet_button("review-cancel", "Cancel").on_click(move |_, _, cx| {
                         let _ = cancel.update(cx, ReviewPage::cancel_comment);
                     }))
-                    .child(word("review-add", "Add to To send", false).on_click(move |_, _, cx| {
+                    .child(chrome::quiet_button("review-add", "Add to To send").on_click(move |_, _, cx| {
                         let _ = save.update(cx, ReviewPage::save_comment);
                     })),
             )
@@ -307,6 +288,11 @@ fn framed(inset: gpui_kit::Div, edge: gpui_kit::Hsla) -> gpui_kit::Div {
         .bg(theme::tone(akyba_design::tone::HOVER))
 }
 
+/// "In To send", before the buttons of a card that's in it.
+fn in_to_send() -> gpui_kit::Div {
+    div().mr(len(space::SPACE_1)).text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child("In To send")
+}
+
 /// Who wrote a card, and how sure: its first line.
 fn card_head() -> gpui_kit::Div {
     div()
@@ -342,9 +328,11 @@ fn finding_card(finding: &Finding, cards: &Rc<Cards>, inset: gpui_kit::Div) -> g
                 Some(reason) => format!("Dismissed: {}. {reason}", finding.headline),
                 None => format!("Dismissed: {}", finding.headline),
             }))
-            .child(word(SharedString::from(format!("restore-{id}")), "Restore", false).on_click(move |_, _, cx| {
-                let _ = restore.update(cx, |page, cx| page.restore(&id, cx));
-            }));
+            .child(chrome::quiet_button(SharedString::from(format!("restore-{id}")), "Restore").on_click(
+                move |_, _, cx| {
+                    let _ = restore.update(cx, |page, cx| page.restore(&id, cx));
+                },
+            ));
     }
     let head = card_head()
         .child(chrome::agent_mark(finding.agent, icon::SM, theme::color(color::INK_MUTED)))
@@ -362,16 +350,13 @@ fn finding_card(finding: &Finding, cards: &Rc<Cards>, inset: gpui_kit::Div) -> g
     let actions = match &finding.state {
         FindingState::Queued { comment } => {
             let comment = comment.clone();
-            div()
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_4))
-                .child(div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child("In To send"))
-                .child(word(SharedString::from(format!("take-off-{id}")), "Take it off", false).on_click(
+            div().flex().items_center().child(in_to_send()).child(
+                chrome::quiet_button(SharedString::from(format!("take-off-{id}")), "Take it off").on_click(
                     move |_, _, cx| {
                         let _ = page.update(cx, |page, cx| page.take_off(&comment, cx));
                     },
-                ))
+                ),
+            )
         }
         _ if cards.dismissing.as_ref().is_some_and(|(dismissing, _)| *dismissing == id) => {
             let input = cards.dismissing.as_ref().map(|(_, input)| input.clone());
@@ -379,28 +364,29 @@ fn finding_card(finding: &Finding, cards: &Rc<Cards>, inset: gpui_kit::Div) -> g
             div()
                 .flex()
                 .items_center()
-                .gap(len(space::SPACE_4))
-                .children(input.map(|input| div().flex_1().child(chrome::input(&input))))
-                .child(word("dismiss-cancel", "Cancel", false).on_click(move |_, _, cx| {
+                .mr(len(-space::SPACE_3))
+                .children(input.map(|input| div().flex_1().mr(len(space::SPACE_2)).child(chrome::input(&input))))
+                .child(chrome::quiet_button("dismiss-cancel", "Cancel").on_click(move |_, _, cx| {
                     let _ = cancel.update(cx, ReviewPage::cancel_dismiss);
                 }))
-                .child(word("dismiss-confirm", "Dismiss", false).on_click(move |_, _, cx| {
+                .child(chrome::quiet_button("dismiss-confirm", "Dismiss").on_click(move |_, _, cx| {
                     let _ = dismiss.update(cx, ReviewPage::dismiss);
                 }))
         }
         _ => {
             let (queue, dismiss) = (page.clone(), page);
             let (queued, dismissed) = (id.clone(), id.clone());
+            // The first button's words start where the card's do: its padding hangs out to the left.
             div()
                 .flex()
                 .items_center()
-                .gap(len(space::SPACE_4))
-                .child(word(SharedString::from(format!("queue-{id}")), "Send to agent", false).on_click(
+                .ml(len(-space::SPACE_3))
+                .child(chrome::quiet_button(SharedString::from(format!("queue-{id}")), "Send to agent").on_click(
                     move |_, _, cx| {
                         let _ = queue.update(cx, |page, cx| page.queue_finding(&queued, cx));
                     },
                 ))
-                .child(word(SharedString::from(format!("dismiss-{id}")), "Dismiss", false).on_click(
+                .child(chrome::quiet_button(SharedString::from(format!("dismiss-{id}")), "Dismiss").on_click(
                     move |_, window, cx| {
                         let _ = dismiss.update(cx, |page, cx| page.start_dismiss(&dismissed, window, cx));
                     },
@@ -431,16 +417,15 @@ fn comment_card(comment: &Comment, cards: &Rc<Cards>, inset: gpui_kit::Div) -> g
             div()
                 .flex()
                 .items_center()
-                .gap(len(space::SPACE_4))
-                .child(div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child("In To send"))
+                .child(in_to_send())
                 .when(comment.author == Author::You, |row| {
-                    row.child(word(SharedString::from(format!("edit-{id}")), "Edit", false).on_click(
+                    row.child(chrome::quiet_button(SharedString::from(format!("edit-{id}")), "Edit").on_click(
                         move |_, window, cx| {
                             let _ = edit.update(cx, |page, cx| page.edit_comment(&edited, window, cx));
                         },
                     ))
                 })
-                .child(word(SharedString::from(format!("take-off-{id}")), "Take it off", false).on_click(
+                .child(chrome::quiet_button(SharedString::from(format!("take-off-{id}")), "Take it off").on_click(
                     move |_, _, cx| {
                         let _ = take_off.update(cx, |page, cx| page.take_off(&taken, cx));
                     },
@@ -459,7 +444,6 @@ fn comment_card(comment: &Comment, cards: &Rc<Cards>, inset: gpui_kit::Div) -> g
             .text_color(theme::color(color::INK_MUTED))
             .child(format!("Addressed in turn {turn}")),
     };
-    let _ = cards.target;
     framed(inset, theme::color(color::INK_MUTED))
         .child(
             card_head()

@@ -19,6 +19,12 @@ pub fn quiet_button(
     id: impl Into<ElementId>,
     label: impl Into<gpui_kit::SharedString>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    quiet(id).hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK))).child(label.into())
+}
+
+/// What every quiet button is drawn on: a control's height, its words muted and `SPACE_3` in, no
+/// edge or fill. Each adds what lights it.
+fn quiet(id: impl Into<ElementId>) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
         .flex()
@@ -32,8 +38,55 @@ pub fn quiet_button(
         .text_scale(text::LABEL)
         .font_weight(theme::weight(text::LABEL))
         .text_color(theme::color(color::INK_MUTED))
+}
+
+/// A `quiet_button` that's on or off (Mark reviewed, then Reviewed): its words muted while off, in
+/// ink with a check before them while on, so a click reads as done without a box round it.
+pub fn quiet_toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<gpui_kit::SharedString>,
+    on: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    quiet(id)
+        .when(on, |button| button.text_color(theme::color(color::INK)))
         .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
+        .when(on, |button| button.child(crate::chrome::icon("check", akyba_design::icon::SM, theme::color(color::INK))))
         .child(label.into())
+}
+
+/// A quiet button with an icon before its words (Add a note), drawn as `quiet_button` is.
+pub fn quiet_icon_button(
+    id: impl Into<ElementId>,
+    name: &str,
+    label: impl Into<gpui_kit::SharedString>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let ink = theme::color(color::INK_MUTED);
+    quiet(id)
+        .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
+        .child(crate::chrome::icon(name, akyba_design::icon::SM, ink))
+        .child(label.into())
+}
+
+/// A quiet button that opens a menu (a second agent's review, what it found): a mark before its
+/// words when it has one, a chevron after them, pressed while its menu is open (`open`).
+pub fn quiet_menu_button(
+    id: impl Into<ElementId>,
+    mark: Option<gpui_kit::AnyElement>,
+    label: impl Into<gpui_kit::SharedString>,
+    open: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let ink = theme::color(color::INK_MUTED);
+    quiet(id)
+        .map(|button| {
+            if open {
+                button.bg(theme::fill_pressed()).text_color(theme::color(color::INK))
+            } else {
+                button.hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
+            }
+        })
+        .children(mark)
+        .child(label.into())
+        .child(crate::chrome::icon("chevron-down", akyba_design::icon::SM, ink))
 }
 
 /// A text button, its words alone: an outline, lit under the pointer. `primary` is the one action

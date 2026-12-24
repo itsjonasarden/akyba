@@ -180,23 +180,11 @@ impl ReviewPage {
         };
         let running = matches!(self.ask, Some(AskState::Running { .. }));
         let open = self.menu == Some(Menu::Ask);
-        let button = div()
-            .id("review-ask")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .h(len(chrome::CONTROL_HEIGHT))
-            .px(len(space::SPACE_3))
-            .cursor_pointer()
-            .text_color(theme::color(color::INK_MUTED))
-            .when(open, |button| button.bg(theme::fill_pressed()))
-            .hover(|style| style.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
-            .children(mark.map(|agent| {
-                chrome::agent_mark(agent, icon::SM, theme::color(if running { color::BLUE } else { color::INK_MUTED }))
-            }))
-            .child(words)
-            .child(chrome::icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
+        let mark = mark.map(|agent| {
+            chrome::agent_mark(agent, icon::SM, theme::color(if running { color::BLUE } else { color::INK_MUTED }))
+                .into_any_element()
+        });
+        let button = chrome::quiet_menu_button("review-ask", mark, words, open)
             .when_some(
                 match &self.ask {
                     Some(AskState::Failed { reason, .. }) => Some(reason.clone()),
@@ -227,9 +215,9 @@ impl ReviewPage {
                         let _ = page.update(cx, |page, cx| page.ask_for_review(agent, cx));
                     });
                     if Some(agent) == done {
-                        fact.detail(source::short_name(agent))
+                        fact.tag(source::short_name(agent))
                     } else if Some(agent) == author {
-                        fact.detail("wrote these changes")
+                        fact.tag("wrote these changes")
                     } else {
                         fact
                     }
@@ -273,7 +261,7 @@ impl ReviewPage {
                 .iter()
                 .map(|method| {
                     let (page, method) = (cx.weak_entity(), *method);
-                    crate::shell::menu::Fact::new(div(), method.label()).detail(method.detail(commits)).act(
+                    crate::shell::menu::Fact::new(div(), method.label()).tag(method.detail(commits)).act(
                         move |window, cx| {
                             let _ = page.update(cx, |page, cx| page.merge(method, window, cx));
                         },
@@ -350,12 +338,11 @@ impl ReviewPage {
                 let index = *index;
                 let done = self.chapter_done(index);
                 Some(
-                    super::diff::word(
+                    chrome::quiet_toggle(
                         "review-mark-chapter",
                         if done { "Chapter reviewed" } else { "Mark chapter reviewed" },
                         done,
                     )
-                    .text_scale(text::LABEL)
                     .on_click(cx.listener(move |this, _, _, cx| this.mark_chapter(index, cx))),
                 )
             }
@@ -418,15 +405,10 @@ impl ReviewPage {
                 .iter()
                 .map(|file| file.path.strip_prefix("src/").unwrap_or(&file.path).to_owned())
                 .collect();
-            div()
-                .id(("review-step", index))
-                .flex()
+            chrome::list_item(("review-step", index), false)
                 .items_baseline()
                 .gap(len(space::SPACE_4))
-                .h(len(chrome::CONTROL_HEIGHT))
                 .px(len(space::SPACE_3))
-                .cursor_pointer()
-                .hover(|style| style.bg(theme::fill_hover()))
                 .child(
                     div()
                         .flex_none()

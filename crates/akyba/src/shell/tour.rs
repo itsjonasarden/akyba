@@ -504,7 +504,7 @@ const CARD_WIDTH: f32 = 352.;
 const CARD_HEIGHT: f32 = 180.;
 
 /// Which side of the part the card is on.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Side {
     Below,
     Above,
@@ -512,28 +512,47 @@ enum Side {
     Left,
 }
 
-/// Yin and her card beside the part, in the dim, she on the side toward it: under or over a short part
-/// (the title bar's, the status bar), to the side of a tall one, flipping where there's no room;
-/// a stop about no one part in the middle of `room` (the panes), else of the window, she at the
-/// card's right.
-fn placed(
-    card: impl FnOnce(Beside) -> AnyElement,
-    lit: Result<Bounds<Pixels>, Option<Bounds<Pixels>>>,
-    view: gpui_kit::Size<Pixels>,
-) -> gpui_kit::Div {
+/// Where the card and Yin go: the side of the part, the left of the two together, which of the
+/// card's sides she stands on, and the height they're placed by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Placement {
+    side: Side,
+    left: Pixels,
+    beside: Beside,
+    edge: Edge,
+}
+
+/// The height the card and Yin are placed by: the top of the card, or the foot line she stands on
+/// (the card's foot too), whatever the card's words make its height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Edge {
+    Top(Pixels),
+    Foot(Pixels),
+}
+
+impl Placement {
+    /// How far down the window her square starts, for a card `card` tall: she stands on its foot.
+    #[cfg(test)]
+    fn her_top(self, card: Pixels) -> Pixels {
+        let foot = match self.edge {
+            Edge::Top(top) => top + card.max(px(STANDS)),
+            Edge::Foot(foot) => foot,
+        };
+        foot - px(STANDS)
+    }
+}
+
+/// How tall Yin stands.
+const STANDS: f32 = crate::assistants::corner::STANDS;
+
+/// Where the card and Yin go beside `part`: under or over a short part (the title bar's, the status
+/// bar), to the side of anything else, flipping where there's no room. To the side, she has a slot
+/// of her own: her feet are placed, not the card's top, so however tall its words make the card she
+/// stands under the part's row, never over the buttons beside the part (a pane header's).
+fn placement(part: Bounds<Pixels>, view: gpui_kit::Size<Pixels>) -> Placement {
     let gap = px(space::SPACE_4);
     let (width, height) = (px(CARD_WIDTH + guide::BESIDE), px(CARD_HEIGHT));
     let clamp_x = |x: Pixels| x.max(gap).min(view.width - width - gap);
-    let clamp_y = |y: Pixels| y.max(gap).min(view.height - height - gap);
-    let part = match lit {
-        Ok(part) => part,
-        Err(room) => {
-            let room = room.unwrap_or_else(|| Bounds::new(gpui_kit::point(px(0.), px(0.)), view));
-            let centre = room.center();
-            let card = card(Beside::Right);
-            return div().absolute().left(centre.x - width / 2.).top(centre.y - height / 2.).child(card);
-        }
-    };
     let centre = part.center();
     let tall = part.size.height > view.height / 3.;
     let right_room = part.right() + gap + width < view.width;
@@ -554,25 +573,22 @@ fn placed(
     // A small part (a state square, a button) has the arrow near the card's start, so the card
     // runs on into the part's own space; a wide one has it in the middle.
     let start = if part.size.width < px(64.) { centre.x - px(space::SPACE_5) } else { centre.x - width / 2. };
-    let (left, top) = match side {
-        Side::Below => (clamp_x(start), part.bottom() + gap),
-        Side::Above => (clamp_x(start), part.top() - gap - height),
-        Side::Right => (part.right() + gap, clamp_y(centre.y - height / 2.)),
-        Side::Left => (part.left() - gap - width, clamp_y(centre.y - height / 2.)),
+    // To the side, her slot is under the part's row: the foot as low as centres the tallest card on
+    // the part, but never so high that she'd reach up into the row. A part too near the window's
+    // foot for that has the card centred on it instead, inside the window.
+    let under_row = part.bottom() + gap + px(STANDS);
+    let to_the_side = if under_row <= view.height - gap {
+        Edge::Foot((centre.y + height / 2.).max(under_row).max(gap + height).min(view.height - gap))
+    } else {
+        Edge::Top((centre.y - height / 2.).max(gap).min(view.height - height - gap))
     };
-    // A spike says where the card went, for cropping its screenshot; a person's Akyba says nothing,
-    // since this runs on every frame the card shows.
-    if crate::spike::is_automated() {
-        eprintln!(
-            "tour card at {} {} beside {} {} {} {}",
-            f32::from(left),
-            f32::from(top),
-            f32::from(part.left()),
-            f32::from(part.top()),
-            f32::from(part.right()),
-            f32::from(part.bottom())
-        );
-    }
+    let (left, edge) = match side {
+        Side::Below => (clamp_x(start), Edge::Top(part.bottom() + gap)),
+        // Over a part it stands on its own foot, however tall its words make it.
+        Side::Above => (clamp_x(start), Edge::Foot(part.top() - gap)),
+        Side::Right => (part.right() + gap, to_the_side),
+        Side::Left => (part.left() - gap - width, to_the_side),
+    };
     // She stands toward the part: on the card's left when it's to the part's right, and over or
     // under it, on the side of the part's middle.
     let beside = match side {
@@ -580,9 +596,49 @@ fn placed(
         Side::Below | Side::Above if centre.x < left + width / 2. => Beside::Left,
         Side::Left | Side::Below | Side::Above => Beside::Right,
     };
+    Placement { side, left, beside, edge }
+}
+
+/// Yin and her card beside the part, in the dim, she on the side toward it: under or over a short part
+/// (the title bar's, the status bar), to the side of a tall one, flipping where there's no room;
+/// a stop about no one part in the middle of `room` (the panes), else of the window, she at the
+/// card's right.
+fn placed(
+    card: impl FnOnce(Beside) -> AnyElement,
+    lit: Result<Bounds<Pixels>, Option<Bounds<Pixels>>>,
+    view: gpui_kit::Size<Pixels>,
+) -> gpui_kit::Div {
+    let width = px(CARD_WIDTH + guide::BESIDE);
+    let height = px(CARD_HEIGHT);
+    let part = match lit {
+        Ok(part) => part,
+        Err(room) => {
+            let room = room.unwrap_or_else(|| Bounds::new(gpui_kit::point(px(0.), px(0.)), view));
+            let centre = room.center();
+            let card = card(Beside::Right);
+            return div().absolute().left(centre.x - width / 2.).top(centre.y - height / 2.).child(card);
+        }
+    };
+    let Placement { left, beside, edge, .. } = placement(part, view);
+    // A spike says where the card went, for cropping its screenshot; a person's Akyba says nothing,
+    // since this runs on every frame the card shows.
+    if crate::spike::is_automated() {
+        let (Edge::Top(at) | Edge::Foot(at)) = edge;
+        eprintln!(
+            "tour card at {} {} beside {} {} {} {}",
+            f32::from(left),
+            f32::from(at),
+            f32::from(part.left()),
+            f32::from(part.top()),
+            f32::from(part.right()),
+            f32::from(part.bottom())
+        );
+    }
     let place = div().absolute().left(left);
-    // Over a part it stands on its own foot, however tall its words make it.
-    let place = if side == Side::Above { place.bottom(view.height - part.top() + gap) } else { place.top(top) };
+    let place = match edge {
+        Edge::Top(top) => place.top(top),
+        Edge::Foot(foot) => place.bottom(view.height - foot),
+    };
     place.child(card(beside))
 }
 
@@ -729,7 +785,30 @@ fn callout(
 
 #[cfg(test)]
 mod tests {
-    use super::{Piece, pieces, shortcut_in};
+    use super::{Piece, Side, pieces, placement, shortcut_in};
+    use gpui_kit::{Bounds, point, px, size};
+
+    /// Beside a pane header's Review chip, she stands under the header's row, so she never covers
+    /// the buttons beside the chip, however tall the card's words make it.
+    #[test]
+    fn beside_a_short_part_she_stands_clear_of_its_row() {
+        let view = size(px(1600.), px(1000.));
+        let chip = Bounds::new(point(px(400.), px(240.)), size(px(90.), px(28.)));
+        let placed = placement(chip, view);
+        assert_eq!(placed.side, Side::Right);
+        for card in [120., 150., 180.] {
+            assert!(placed.her_top(px(card)) >= chip.bottom(), "a card {card} tall puts her over the chip's row");
+        }
+        // Low in the window the card stays in it, and she still stands under the row.
+        let low = Bounds::new(point(px(400.), px(700.)), size(px(90.), px(28.)));
+        let placed = placement(low, view);
+        assert!(placed.her_top(px(150.)) >= low.bottom());
+        // A part in the title bar has the card below it, and her with it.
+        let tab = Bounds::new(point(px(400.), px(10.)), size(px(90.), px(28.)));
+        let placed = placement(tab, view);
+        assert_eq!(placed.side, Side::Below);
+        assert!(placed.her_top(px(150.)) >= tab.bottom());
+    }
 
     #[test]
     fn a_part_of_akyba_in_braces_is_one_piece() {

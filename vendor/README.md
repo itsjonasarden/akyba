@@ -95,6 +95,9 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
 - `src/diff/mod.rs`: `Diff::render_hunk_label`, an element in place of each hunk's `@@` line, given
   the hunk and how many lines the patch leaves out before it, so the Review page shows the function
   a change is in and folds the unchanged lines above it.
+- `src/diff/mod.rs`: `Diff::render_fold`, an element in place of each fold of unchanged lines
+  between a hunk's changes, given how many lines it hides and a callback that shows them, so the
+  Review page draws those folds as it draws the one above a hunk: one height, indent and size.
 - `src/diff/mod.rs`: `Diff::pinned_header_background`, the colour of the header upstream pins at the
   top while its file's lines scroll under it, since Akyba's theme has a clear background.
 - `src/diff/state.rs`: stepping to a change puts it below that pinned header, not under it.
