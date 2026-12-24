@@ -3,7 +3,7 @@
 //! work on the saved review and share one outbox in the app, so a send from either goes once.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::model::{Author, Comment, Delivery, Finding, Severity, Subject, Target};
@@ -132,29 +132,131 @@ pub fn put_back_in(data: &Path, checkout: &Path, ids: &[String], tab: u64) -> Re
     state.save(data, &subject).map_err(|_| "Akyba couldn't save the review.".to_owned())
 }
 
-/// Comments by the target they wait for (or waited for).
-pub type ByTarget = Vec<(Target, Vec<String>)>;
+/// How many times [`Resume::step`] looks for a pane that isn't there yet before its comments go
+/// back to To send. The app looks once a second: long enough for restored panes to find their
+/// checkouts and for agents started again to report their sessions.
+pub const RESUME_TRIES: u32 = 30;
 
-/// What becomes of comments left waiting when Akyba quit before they went, given the panes there
-/// are now in the review's checkout (number and agent): those whose pane is still there, with the
-/// same agent, wait for it again; the rest go back to To send. Each list is grouped by target.
-#[must_use]
-pub fn resume(comments: &[Comment], panes: &[(u64, Agent)]) -> (ByTarget, ByTarget) {
-    let mut again: BTreeMap<u64, (Target, Vec<String>)> = BTreeMap::new();
-    let mut gone: BTreeMap<u64, (Target, Vec<String>)> = BTreeMap::new();
-    for comment in comments {
-        let Delivery::Waiting { target } = &comment.delivery else { continue };
-        let there = panes.iter().any(|(tab, agent)| *tab == target.tab && *agent == target.agent);
-        let list = if there { &mut again } else { &mut gone };
-        list.entry(target.tab).or_insert_with(|| (target.clone(), Vec::new())).1.push(comment.id.clone());
+/// Comments some saved review still had waiting for an agent when Akyba quit before they went:
+/// handed back at the next start, whether or not anyone opens that review, on the Mac or a phone.
+/// Panes are numbered afresh at each start, so a comment's pane is found by its checkout and agent
+/// (the same number preferred), once that pane has said which agent it runs; one whose agent
+/// doesn't turn up in time goes back to To send.
+#[derive(Debug, Default)]
+pub struct Resume {
+    left: Vec<Left>,
+    tries: u32,
+}
+
+/// Comments left waiting for one pane, in the review file they're saved in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    pub file: PathBuf,
+    /// The pane they waited for, as it was numbered before the quit.
+    pub target: Target,
+    pub ids: Vec<String>,
+}
+
+/// What one look at the panes hands back.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Handed {
+    /// Comments whose agent is there again, each with the pane it runs in now: saved as waiting
+    /// for that pane ([`wait_again_at`]), they go through the outbox again.
+    pub again: Vec<(Left, Target)>,
+    /// Comments whose agent didn't turn up: back to To send ([`put_back_at`]).
+    pub gone: Vec<Left>,
+}
+
+impl Resume {
+    /// Every review saved in the data folder `data` with comments still waiting. Blocks.
+    #[must_use]
+    pub fn read(data: &Path) -> Self {
+        let _saving = saving();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("reviews"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|repo| std::fs::read_dir(repo.path()).into_iter().flatten().flatten())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+            .collect();
+        files.sort();
+        let mut left = Vec::new();
+        for file in files {
+            let mut by_target: BTreeMap<u64, (Target, Vec<String>)> = BTreeMap::new();
+            for comment in ReviewState::load_at(&file).comments {
+                let Delivery::Waiting { target } = comment.delivery else { continue };
+                by_target.entry(target.tab).or_insert_with(|| (target, Vec::new())).1.push(comment.id);
+            }
+            left.extend(by_target.into_values().map(|(target, ids)| Left { file: file.clone(), target, ids }));
+        }
+        Self { left, tries: 0 }
     }
-    (again.into_values().collect(), gone.into_values().collect())
+
+    /// Whether everything has been handed back.
+    #[must_use]
+    pub fn is_done(&self) -> bool {
+        self.left.is_empty()
+    }
+
+    /// Looks at the panes once: `pane` finds the number of the pane running the target's agent in
+    /// its checkout now, none while no such pane is known. The last try gives up on the rest.
+    pub fn step(&mut self, pane: impl Fn(&Target) -> Option<u64>) -> Handed {
+        self.tries += 1;
+        let last = self.tries >= RESUME_TRIES;
+        let mut handed = Handed::default();
+        for left in std::mem::take(&mut self.left) {
+            match pane(&left.target) {
+                Some(tab) => {
+                    let now = Target { tab, ..left.target.clone() };
+                    handed.again.push((left, now));
+                }
+                None if !last => self.left.push(left),
+                None => handed.gone.push(left),
+            }
+        }
+        handed
+    }
+}
+
+/// The pane among `panes` (number, agent, checkout) that comments waiting for `target` go to
+/// after a restart: one running its agent in its checkout, the one with its old number first.
+#[must_use]
+pub fn pane_now(target: &Target, panes: &[(u64, Agent, PathBuf)]) -> Option<u64> {
+    let fits: Vec<u64> = panes
+        .iter()
+        .filter(|(_, agent, checkout)| *agent == target.agent && *checkout == target.checkout)
+        .map(|(tab, _, _)| *tab)
+        .collect();
+    fits.iter().find(|tab| **tab == target.tab).or(fits.first()).copied()
+}
+
+/// Comments `left` waited for, saved as waiting for `now`, the pane their agent runs in after a
+/// restart. The ids that still wait. Blocks.
+pub fn wait_again_at(left: &Left, now: &Target) -> Result<Vec<String>, String> {
+    let _saving = saving();
+    let mut state = ReviewState::load_at(&left.file);
+    let mut waiting = Vec::new();
+    for comment in state.comments.iter_mut().filter(|comment| left.ids.contains(&comment.id)) {
+        if matches!(&comment.delivery, Delivery::Waiting { target } if target.tab == left.target.tab) {
+            comment.delivery = Delivery::Waiting { target: now.clone() };
+            waiting.push(comment.id.clone());
+        }
+    }
+    state.save_at(&left.file).map_err(|_| "Akyba couldn't save the review.".to_owned())?;
+    Ok(waiting)
+}
+
+/// Puts comments `left` waited for back in To send, in the review file they're saved in. Blocks.
+pub fn put_back_at(left: &Left) -> Result<(), String> {
+    let _saving = saving();
+    let mut state = ReviewState::load_at(&left.file);
+    put_back(&mut state, &left.ids, left.target.tab);
+    state.save_at(&left.file).map_err(|_| "Akyba couldn't save the review.".to_owned())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::agents::Agent;
     use crate::agents::state::AgentState;
@@ -246,32 +348,93 @@ mod tests {
     }
 
     #[test]
-    fn comments_left_waiting_at_a_restart_wait_again_or_go_back_to_to_send() {
-        let at = |agent, tab| Target { agent, tab, checkout: PathBuf::from("/work/acme-web") };
+    fn a_start_hands_back_every_saved_review_s_waiting_comments_once_their_agents_are_known() {
+        let data = tempfile::tempdir().expect("a temporary folder");
+        let subject = |repo: &str, branch: &str| Subject {
+            repo: PathBuf::from(repo),
+            checkout: PathBuf::from(repo),
+            branch: branch.to_owned(),
+            base: "main".to_owned(),
+            pull_request: None,
+        };
+        let at = |agent, tab, checkout: &str| Target { agent, tab, checkout: PathBuf::from(checkout) };
+        // Two branches' reviews, saved with comments waiting when Akyba quit, neither open since.
+        let (web, api) = (subject("/work/acme-web", "fix-login"), subject("/work/acme-api", "add-rate-limit"));
         let mut state = ReviewState::default();
-        wait(&mut state, vec![comment("c1", Author::You, "a"), comment("c2", Author::You, "b")], &at(Agent::Claude, 1));
-        wait(&mut state, vec![comment("c3", Author::You, "c")], &at(Agent::Codex, 2));
-        wait(&mut state, vec![comment("c4", Author::You, "d")], &at(Agent::Antigravity, 3));
-        state.comments.push(comment("c5", Author::You, "still in To send"));
-        // After the restart pane 1 has Claude again, pane 2 has another agent now, pane 3 is gone.
-        let (again, gone) = resume(&state.comments, &[(1, Agent::Claude), (2, Agent::Antigravity)]);
-        assert_eq!(again, [(at(Agent::Claude, 1), vec!["c1".to_owned(), "c2".to_owned()])]);
-        assert_eq!(
-            gone,
-            [(at(Agent::Codex, 2), vec!["c3".to_owned()]), (at(Agent::Antigravity, 3), vec!["c4".to_owned()])]
-        );
+        let two = vec![comment("c1", Author::You, "a"), comment("c2", Author::You, "b")];
+        wait(&mut state, two, &at(Agent::Claude, 4, "/work/acme-web"));
+        wait(&mut state, vec![comment("c3", Author::You, "c")], &at(Agent::Codex, 5, "/work/acme-web"));
+        state.comments.push(comment("c4", Author::You, "still in To send"));
+        state.save(data.path(), &web).expect("saved");
+        let mut other = ReviewState::default();
+        wait(&mut other, vec![comment("c1", Author::You, "d")], &at(Agent::Antigravity, 1, "/work/acme-api"));
+        other.save(data.path(), &api).expect("saved");
 
-        // Those that wait again go once their agent can take them; the others are in To send.
+        let mut resume = Resume::read(data.path());
+        let mut panes: Vec<(u64, Agent, PathBuf)> = Vec::new();
+        // At first no pane has said its agent: nothing goes back to To send too early.
+        assert_eq!(resume.step(|target| pane_now(target, &panes)), Handed::default());
+
+        // The panes come back numbered afresh: Claude reports in acme-web's pane 1, pane 2 runs a
+        // shell there, the Codex pane hasn't said yet, acme-api's has another agent.
+        panes.push((1, Agent::Claude, PathBuf::from("/work/acme-web")));
+        panes.push((3, Agent::Claude, PathBuf::from("/work/acme-api")));
+        let handed = resume.step(|target| pane_now(target, &panes));
+        assert_eq!(handed.gone, Vec::<Left>::new());
+        let web_file = ReviewState::path(data.path(), &web);
+        let claude_now = at(Agent::Claude, 1, "/work/acme-web");
+        assert_eq!(
+            handed.again,
+            [(
+                Left {
+                    file: web_file.clone(),
+                    target: at(Agent::Claude, 4, "/work/acme-web"),
+                    ids: vec!["c1".to_owned(), "c2".to_owned()]
+                },
+                claude_now.clone()
+            )]
+        );
+        // Saved as waiting for the pane Claude runs in now, they go once it can take them.
         let mut outbox = Outbox::default();
-        for (target, ids) in again {
-            outbox.send(target, ids);
+        for (left, now) in &handed.again {
+            let ids = wait_again_at(left, now).expect("saved");
+            outbox.send(now.clone(), ids);
         }
         let (to, due) = outbox.agent_state(1, true).expect("Claude can take them");
-        assert_eq!(delivery(&state, &due, to.tab).map(|(_, ids)| ids), Some(vec!["c1".to_owned(), "c2".to_owned()]));
-        for (target, ids) in gone {
-            put_back(&mut state, &ids, target.tab);
+        let saved = ReviewState::load_at(&web_file);
+        assert_eq!(delivery(&saved, &due, to.tab).map(|(_, ids)| ids), Some(vec!["c1".to_owned(), "c2".to_owned()]));
+
+        // Codex reports a little later in pane 2, its old number taken by nobody.
+        panes.push((2, Agent::Codex, PathBuf::from("/work/acme-web")));
+        let handed = resume.step(|target| pane_now(target, &panes));
+        assert_eq!(handed.again.len(), 1);
+        assert_eq!(handed.again[0].1, at(Agent::Codex, 2, "/work/acme-web"));
+
+        // acme-api's Antigravity never turns up: after the last try its comment is in To send.
+        let mut gone = Vec::new();
+        while !resume.is_done() {
+            gone.extend(resume.step(|target| pane_now(target, &panes)).gone);
         }
-        let queued: Vec<&str> = state.queued().iter().map(|comment| comment.id.as_str()).collect();
-        assert_eq!(queued, ["c3", "c4", "c5"]);
+        assert_eq!(
+            gone.iter().map(|left| left.target.clone()).collect::<Vec<_>>(),
+            [at(Agent::Antigravity, 1, "/work/acme-api")]
+        );
+        for left in &gone {
+            put_back_at(left).expect("put back");
+        }
+        assert_eq!(ReviewState::load(data.path(), &api).queued().len(), 1);
+        assert_eq!(ReviewState::load(data.path(), &web).queued().len(), 1, "only the comment never sent");
+    }
+
+    #[test]
+    fn a_restarted_pane_is_found_by_its_checkout_and_agent_its_old_number_first() {
+        let target = Target { agent: Agent::Codex, tab: 3, checkout: PathBuf::from("/work/acme-web") };
+        let web = || PathBuf::from("/work/acme-web");
+        assert_eq!(
+            pane_now(&target, &[(3, Agent::Claude, web()), (7, Agent::Codex, PathBuf::from("/work/acme-api"))]),
+            None
+        );
+        assert_eq!(pane_now(&target, &[(1, Agent::Codex, web()), (3, Agent::Codex, web())]), Some(3));
+        assert_eq!(pane_now(&target, &[(1, Agent::Codex, web()), (2, Agent::Codex, web())]), Some(1));
     }
 }

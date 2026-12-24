@@ -503,7 +503,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **To send** (the side panel, ⌘I): your comments, the findings you chose and GitHub's comments,
   each with ✕ to take it off, a note on the whole review, the agent in that checkout who gets them,
   and "Send 3 to agent", one message with each one's file, lines and code. With the agent working,
-  they wait until it finishes. ⌘E opens the file under the pointer at its line, in the editor beside
+  they wait until it finishes, under Waiting, even across a quit: at the next start they go to that
+  agent once its pane is back, or return to To send if it isn't. ⌘E opens the file under the pointer at its line, in the editor beside
   the review.
 
 ![The Review page: a chapter's diff, a second agent's finding under its line, and To send](images/review.png)

@@ -49,22 +49,30 @@ impl ReviewState {
     /// The saved review, or a new one when there's none or it can't be read.
     #[must_use]
     pub fn load(folder: &Path, subject: &Subject) -> Self {
-        std::fs::read(Self::path(folder, subject))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        Self::load_at(&Self::path(folder, subject))
     }
 
     /// Saves it, whole or not at all: written beside and moved into place, so a crash mid-write
     /// never leaves half a file.
     pub fn save(&self, folder: &Path, subject: &Subject) -> io::Result<()> {
-        let path = Self::path(folder, subject);
+        self.save_at(&Self::path(folder, subject))
+    }
+
+    /// The review saved in the file at `path` (see [`Self::path`]), or a new one.
+    #[must_use]
+    pub fn load_at(path: &Path) -> Self {
+        std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+
+    /// [`Self::save`] into the file at `path`.
+    pub fn save_at(&self, path: &Path) -> io::Result<()> {
         let dir = path.parent().expect("a review's file is in its repository's folder");
         std::fs::create_dir_all(dir)?;
         let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        let temporary = dir.join(format!(".{}.{}.tmp", key(&subject.branch), std::process::id()));
+        let name = path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let temporary = dir.join(format!(".{name}.{}.tmp", std::process::id()));
         std::fs::write(&temporary, json)?;
-        std::fs::rename(&temporary, &path).inspect_err(|_| {
+        std::fs::rename(&temporary, path).inspect_err(|_| {
             let _ = std::fs::remove_file(&temporary);
         })
     }

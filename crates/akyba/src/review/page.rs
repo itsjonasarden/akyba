@@ -122,8 +122,6 @@ pub struct ReviewPage {
     reread: bool,
     /// Whether the scope was chosen here (or by a spike) rather than left as kept for the review.
     scope_chosen: bool,
-    /// Whether comments left waiting at the last quit have been handed back (`left_waiting`).
-    resumed: bool,
     /// The phone's changes seen so far (`source::changes_elsewhere`).
     pub seen_changes: u64,
     /// How wide To send's target dropdown is, as last drawn.
@@ -178,7 +176,6 @@ impl ReviewPage {
             send_width: gpui_kit::px(260.),
             reread: false,
             scope_chosen: false,
-            resumed: false,
             seen_changes: source::changes_elsewhere(),
             hovered: None,
             expanded: HashSet::new(),
@@ -808,23 +805,6 @@ impl ReviewPage {
         let change = self.comments_now(&touched);
         self.keep(vec![change], cx);
         cx.notify();
-    }
-
-    /// Once the review is first read: the comments it has waiting for an agent, which may have been
-    /// left so when Akyba quit, for the window to send again or put back in To send. None before
-    /// and after.
-    pub fn left_waiting(&mut self) -> Option<Vec<Comment>> {
-        if self.resumed || self.loaded.is_none() || crate::spike::fake_review() {
-            return None;
-        }
-        self.resumed = true;
-        Some(
-            self.comments
-                .iter()
-                .filter(|comment| matches!(comment.delivery, Delivery::Waiting { .. }))
-                .cloned()
-                .collect(),
-        )
     }
 
     /// The agents in the checkout, as the window sees them; the target stays while it's among them.
