@@ -258,6 +258,55 @@ impl ReviewPage {
         self.loaded = Some(loaded);
         self.files = files;
         self.show_picked(cx);
+        if first && crate::spike::is_automated() && std::env::var_os("AKYBA_REVIEW_DO").is_some() {
+            // Once the window has drawn the page again and said which agents are in the checkout.
+            cx.spawn(async move |this, cx| {
+                for _ in 0..30 {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    let known = this.update(cx, |this, cx| {
+                        cx.notify();
+                        !this.targets.is_empty()
+                    });
+                    if known.unwrap_or(true) {
+                        break;
+                    }
+                }
+                let _ = this.update(cx, Self::spike_do);
+            })
+            .detach();
+        }
+    }
+
+    /// For a spike (`AKYBA_REVIEW_DO=tick,note,send`): ticks the first file, writes a note, sends
+    /// To send, once the review has been read.
+    fn spike_do(&mut self, cx: &mut Context<Self>) {
+        let Ok(actions) = std::env::var("AKYBA_REVIEW_DO") else { return };
+        for action in actions.split(',') {
+            match action {
+                "tick" => {
+                    let first = self.review_files().into_iter().find(|file| file.kind.counted() && !file.reviewed);
+                    if let Some(file) = first {
+                        self.toggle_reviewed(&file.path, cx);
+                    }
+                }
+                "note" => {
+                    let id = self.next_id();
+                    self.comments.push(Comment {
+                        id: id.clone(),
+                        author: Author::You,
+                        anchor: Anchor::Note,
+                        code: Vec::new(),
+                        text: "Keep the old path working too.".to_owned(),
+                        delivery: Delivery::Queued,
+                        written: now(),
+                    });
+                    let change = self.comments_now(&[id]);
+                    self.keep(vec![change], cx);
+                }
+                "send" => self.send(cx),
+                _ => {}
+            }
+        }
     }
 
     /// Puts the files of what's picked in the diff.

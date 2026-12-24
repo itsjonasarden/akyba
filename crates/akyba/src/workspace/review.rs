@@ -45,6 +45,7 @@ impl Workspace {
                 ReviewEvent::Ticked => this.read_review_lines(cx),
             });
             self.reviewing.page = Some((page, [redraw, events]));
+            Self::escape_review_later(window, cx);
         } else if let Some((page, _)) = &self.reviewing.page {
             // Coming back to it: what the phone or another window changed meanwhile shows.
             page.update(cx, ReviewPage::reread);
@@ -91,7 +92,7 @@ impl Workspace {
     }
 
     /// Review this branch: the focused pane's checkout, else the folder the sidebar shows.
-    pub(super) fn review_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn review_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.layout.focused_tab();
         let checkout = tab
             .and_then(|tab| self.checkouts.get(&tab))
@@ -160,6 +161,32 @@ impl Workspace {
         if !page.update(cx, ReviewPage::close_open) {
             page.update(cx, ReviewPage::back);
         }
+    }
+
+    /// For a spike (`AKYBA_REVIEW_ESCAPE_AFTER`): Esc pressed after a while, with the keyboard the
+    /// window's own, as a click in the review's sidebar or To send leaves it.
+    fn escape_review_later(window: &mut Window, cx: &mut Context<Self>) {
+        let Some(seconds) = std::env::var("AKYBA_REVIEW_ESCAPE_AFTER").ok().and_then(|after| after.parse().ok()) else {
+            return;
+        };
+        if !crate::spike::is_automated() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(seconds)).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                window.focus(&this.focus, cx);
+                cx.notify();
+            });
+            // A frame drawn with the keyboard there, then Esc.
+            cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+            let _ = cx.update(|window, cx| {
+                if let Ok(escape) = gpui_kit::Keystroke::parse("escape") {
+                    window.dispatch_keystroke(escape, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// The window's key context: Esc goes back from the review while it's in front.
@@ -345,9 +372,8 @@ impl Workspace {
         )
     }
 
-    /// The made-up review a spike shows (`AKYBA_FAKE_REVIEW=1`): the made-up agents named as
-    /// acme-web's panes, then the review opened over them as `AKYBA_REVIEW_*` say.
-    pub fn open_fake_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// For a spike: the panes' made-up agents named as acme-web's, so To send lists them.
+    pub(crate) fn name_review_agents(&mut self) {
         let named = [
             (Agent::Claude, "fix-login-redirect"),
             (Agent::Codex, "add-session-test"),
@@ -360,6 +386,13 @@ impl Workspace {
             }
             self.names.insert(*tab, name.to_owned());
         }
+    }
+
+    /// The made-up review a spike shows (`AKYBA_FAKE_REVIEW=1`): the made-up agents named as
+    /// acme-web's panes, then the review opened over them as `AKYBA_REVIEW_*` say.
+    pub fn open_fake_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.name_review_agents();
+        let tabs: Vec<TabId> = self.layout.tabs().collect();
         if let Some(first) = tabs.first() {
             self.pull_requests.insert(
                 *first,

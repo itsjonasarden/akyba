@@ -19,7 +19,10 @@
 //!   middle shows, `AKYBA_REVIEW_SCOPE=last-turn` its scope, `AKYBA_REVIEW_SPLIT=1` side by side,
 //!   `AKYBA_REVIEW_OPEN_MENU=ask|merge` opens that menu, `AKYBA_REVIEW_ASK=none|running` has no
 //!   second agent's review yet or one under way, and `AKYBA_REVIEW_BACK=1` goes back to the agents
-//!   after opening it (the panes' Review chip).
+//!   after opening it (the panes' Review chip). `AKYBA_REVIEW_OPEN=1` opens the real review of the
+//!   first pane's branch instead. In either, `AKYBA_REVIEW_DO=tick,note,send` ticks the first file,
+//!   writes a note and sends To send once it's read, and `AKYBA_REVIEW_ESCAPE_AFTER=4` presses Esc
+//!   that many seconds after opening it, with the keyboard where a click in its sidebar leaves it.
 //! - `AKYBA_FILES_UNDO_GONE=1` undoes a made-up rename whose file has gone, so Files says why it can't.
 //! - `AKYBA_PICK=src/a.ts,README.md` picks those files in Files, or in Changes with
 //!   `AKYBA_SIDEBAR_TAB=changes`; `AKYBA_PICK_MENU=1` opens the right click's menu on them.
@@ -381,6 +384,7 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     start_fake_agents(window, cx);
     review_from_env(window, cx);
     fake_review_from_env(window, cx);
+    real_review_from_env(window, cx);
     if std::env::var_os("AKYBA_SAVE").is_some() {
         // After AKYBA_OPEN_FILE has opened its file.
         cx.spawn(async move |workspace, cx| {
@@ -616,6 +620,22 @@ fn fake_review_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     cx.spawn_in(window, async move |workspace, cx| {
         cx.background_executor().timer(Duration::from_millis(800)).await;
         let _ = workspace.update_in(cx, Workspace::open_fake_review);
+    })
+    .detach();
+}
+
+/// Opens the real review of the first pane's branch (`AKYBA_REVIEW_OPEN`), its made-up agents named
+/// so To send lists them.
+fn real_review_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
+    if std::env::var_os("AKYBA_REVIEW_OPEN").is_none() {
+        return;
+    }
+    cx.spawn_in(window, async move |workspace, cx| {
+        cx.background_executor().timer(Duration::from_millis(1500)).await;
+        let _ = workspace.update_in(cx, |workspace, window, cx| {
+            workspace.name_review_agents();
+            workspace.review_branch(window, cx);
+        });
     })
     .detach();
 }
