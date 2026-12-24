@@ -1,0 +1,7 @@
+//! The Review page's logic: a branch's changes read as a review, what you tick and write while you
+//! read, and what a second agent finds. See `model` for the data; the Mac's page and the phone both
+//! draw from here.
+
+pub mod model;
+
+pub use model::*;

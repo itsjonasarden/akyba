@@ -15,6 +15,7 @@ pub mod notification;
 pub mod onboarding;
 pub mod phone;
 pub mod program_status;
+pub mod review;
 pub mod sidebar;
 pub mod tracker;
 pub mod whats_new;
