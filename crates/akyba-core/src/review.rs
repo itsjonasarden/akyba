@@ -9,6 +9,7 @@ pub mod commits;
 pub mod delivery;
 pub mod files;
 pub mod findings;
+pub mod front;
 pub mod github;
 pub mod guide;
 pub mod model;

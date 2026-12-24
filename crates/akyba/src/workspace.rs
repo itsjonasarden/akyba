@@ -2534,6 +2534,8 @@ impl Workspace {
         let showing = self.repo_of_group(&self.page) == project;
         self.projects.retain(|p| p != project);
         self.groups.retain(|group| group.repo != project);
+        // Its review closes with it.
+        self.reviewing.fronts.remove(project);
         if showing || self.project == project {
             let first = self.projects[0].clone();
             self.switch_to(first, window, cx);
@@ -2919,8 +2921,7 @@ impl Workspace {
         let grid = match &reviewing {
             Some(page) => {
                 let beside = self
-                    .reviewing
-                    .editor
+                    .review_editor_shown()
                     .then(|| div().flex_1().min_w_0().pl(half_gap).child(editor.clone()).into_any_element());
                 div()
                     .flex()

@@ -32,7 +32,7 @@
 //! - `AKYBA_PICK=src/a.ts,README.md` picks those files in Files, or in Changes with
 //!   `AKYBA_SIDEBAR_TAB=changes`; `AKYBA_PICK_MENU=1` opens the right click's menu on them.
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`
-//!   clicks that repo's tab after 3 seconds; `AKYBA_CLOSE_REPO=a` asks to close it; `AKYBA_ADD_REPO=path` adds one as ⌘O does, its closed panes and all); `AKYBA_FAKE_AGENTS=1`
+//!   clicks that repo's tab after 3 seconds, `b@3;a@6` one and then the other; `AKYBA_CLOSE_REPO=a` asks to close it; `AKYBA_ADD_REPO=path` adds one as ⌘O does, its closed panes and all); `AKYBA_FAKE_AGENTS=1`
 //!   gives the panes made-up agents and pull requests (`AKYBA_FAKE_AGENTS_AFTER=3` after 3 seconds;
 //!   `AKYBA_FAKE_CONVERSATION=<transcript.jsonl>` a made-up Claude session each, for conversation mode, several comma-separated taken in turn
 //!   (`codex:<…/rollout-<id>.jsonl>` a Codex one, under the Codex home; `antigravity:<transcript.jsonl>` an Antigravity one);
@@ -277,15 +277,26 @@ fn close_or_add_repo(window: &mut Window, cx: &mut Context<Workspace>) {
 }
 
 /// Clicks the tab of the repo `AKYBA_SHOW_REPO` names, later than the panes' made-up states, so
-/// the repo left behind shows what waits in it.
+/// the repo left behind shows what waits in it. Several `;`-separated, each with its second
+/// (`b@3;a@6`), click one tab and then another, as going there and back does.
 fn show_repo(window: &mut Window, cx: &mut Context<Workspace>) {
     show_machine_repo(window, cx);
-    let Some(path) = std::env::var_os("AKYBA_SHOW_REPO").map(std::path::PathBuf::from) else { return };
-    cx.spawn_in(window, async move |workspace, cx| {
-        cx.background_executor().timer(Duration::from_secs(3)).await;
-        let _ = workspace.update_in(cx, |workspace, window, cx| workspace.select_project(path, window, cx));
-    })
-    .detach();
+    let Ok(repos) = std::env::var("AKYBA_SHOW_REPO") else { return };
+    let mut after = 0.0;
+    for repo in repos.split(';') {
+        // Without a second, each three after the one before.
+        after += 3.0;
+        let (path, at) = match repo.rsplit_once('@') {
+            Some((path, at)) => (path, at.parse().unwrap_or(after)),
+            None => (repo, after),
+        };
+        let path = std::path::PathBuf::from(path);
+        cx.spawn_in(window, async move |workspace, cx| {
+            cx.background_executor().timer(Duration::from_secs_f64(at)).await;
+            let _ = workspace.update_in(cx, |workspace, window, cx| workspace.select_project(path, window, cx));
+        })
+        .detach();
+    }
 }
 
 /// Clicks a linked Mac's repo tab, by its name (`AKYBA_SHOW_MACHINE_REPO=acme-api`), once the

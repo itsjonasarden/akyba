@@ -3,61 +3,98 @@
 //! agents, and handing what it sends to the agent's pane.
 
 use super::*;
+use akyba_core::review::front::Fronts;
 use akyba_core::review::sending;
 
 use crate::review::{ReviewEvent, ReviewPage, SendTarget, source};
 
-/// The review open in the window, and whether it's in front.
+/// A repo's review page, kept while its tab shows something else.
+pub(super) struct OpenReview {
+    pub page: Entity<ReviewPage>,
+    _follows: [Subscription; 2],
+    /// The editor beside the review (⌘E), apart from whether it shows over the agents.
+    pub editor: bool,
+}
+
+/// The reviews open in the window: each repo tab's own, in front of its grid or put aside, so
+/// switching tabs shows the tab's and switching back finds it where it was.
 #[derive(Default)]
 pub(super) struct Reviewing {
-    pub page: Option<(Entity<ReviewPage>, [Subscription; 2])>,
     /// In front: the grid, the sidebar and the side panel show the review's.
-    pub open: bool,
+    pub fronts: Fronts<OpenReview>,
     /// How many lines each checkout's branch has left to read, for its panes' Review chip.
     pub lines: HashMap<PathBuf, usize>,
     /// Some while counting: true once asked to count again meanwhile, which it does when done.
     pub reading_lines: Option<bool>,
     /// The changes from elsewhere (`source::changes_elsewhere`) the counts are up to.
     pub lines_seen: u64,
-    /// The editor beside the review (⌘E), apart from whether it shows over the agents.
-    pub editor: bool,
 }
 
 impl Workspace {
-    /// The review in front, when one is.
-    pub(super) fn review_in_front(&self) -> Option<Entity<ReviewPage>> {
-        self.reviewing.page.as_ref().filter(|_| self.reviewing.open).map(|(page, _)| page.clone())
+    /// The repo tab showing, whose review may be in front: none while a linked Mac's repo shows,
+    /// which has its grid and never one of this Mac's reviews.
+    fn shown_repo(&self) -> Option<&Path> {
+        self.remote.is_none().then_some(self.project.as_path())
     }
 
-    /// Opens the review of `subject`, or brings back the one already open for its checkout where
-    /// it was.
+    /// The review in front, when one is: the shown repo tab's own.
+    pub(super) fn review_in_front(&self) -> Option<Entity<ReviewPage>> {
+        self.reviewing.fronts.in_front(self.shown_repo()).map(|open| open.page.clone())
+    }
+
+    /// Whether the editor shows beside the review in front.
+    pub(super) fn review_editor_shown(&self) -> bool {
+        self.reviewing.fronts.in_front(self.shown_repo()).is_some_and(|open| open.editor)
+    }
+
+    /// The repo tab `subject`'s review belongs to; the one showing for a branch of no repo here.
+    fn review_repo(&self, subject: &akyba_core::review::Subject) -> PathBuf {
+        Fronts::<OpenReview>::owner(self.projects.iter().map(PathBuf::as_path), subject)
+            .unwrap_or_else(|| self.project.clone())
+    }
+
+    /// Opens the review of `subject` in its repo's tab, or brings back the one already open for its
+    /// checkout where it was. Another repo's tab, or a linked Mac's, gives way to that repo's.
     pub fn open_review(&mut self, subject: akyba_core::review::Subject, window: &mut Window, cx: &mut Context<Self>) {
-        let same = self.reviewing.page.as_ref().is_some_and(|(page, _)| page.read(cx).reviews(&subject.checkout));
-        if !same {
+        let repo = self.review_repo(&subject);
+        let same = self.reviewing.fronts.get(&repo).is_some_and(|open| open.page.read(cx).reviews(&subject.checkout));
+        if same {
+            if let Some(open) = self.reviewing.fronts.get(&repo) {
+                // Coming back to it: what the phone or another window changed meanwhile shows.
+                open.page.update(cx, ReviewPage::reread);
+            }
+            self.reviewing.fronts.show(&repo);
+        } else {
             let page = cx.new(|cx| ReviewPage::new(subject, cx));
             let redraw = cx.observe(&page, |_, _, cx| cx.notify());
-            let events = cx.subscribe_in(&page, window, |this, _, event: &ReviewEvent, window, cx| match event {
-                ReviewEvent::Back => this.back_to_agents(window, cx),
-                ReviewEvent::GoToPane(tab) => {
-                    let tab = *tab;
-                    this.back_to_agents(window, cx);
-                    this.go_to_tab(tab, window, cx);
-                }
-                ReviewEvent::StartAgent { message } => this.start_review_agent(message, window, cx),
-                ReviewEvent::Ticked => this.read_review_lines(cx),
-            });
-            self.reviewing.page = Some((page, [redraw, events]));
+            let of = repo.clone();
+            let events =
+                cx.subscribe_in(&page, window, move |this, page, event: &ReviewEvent, window, cx| match event {
+                    ReviewEvent::Back => this.put_review_aside(&of, window, cx),
+                    ReviewEvent::GoToPane(tab) => {
+                        let tab = *tab;
+                        this.put_review_aside(&of, window, cx);
+                        this.go_to_tab(tab, window, cx);
+                    }
+                    ReviewEvent::StartAgent { message } => {
+                        let checkout = page.read(cx).subject.checkout.clone();
+                        this.start_review_agent(&of, &checkout, message, window, cx);
+                    }
+                    ReviewEvent::Ticked => this.read_review_lines(cx),
+                });
+            self.reviewing.fronts.put(repo.clone(), OpenReview { page, _follows: [redraw, events], editor: false });
             Self::escape_review_later(window, cx);
-        } else if let Some((page, _)) = &self.reviewing.page {
-            // Coming back to it: what the phone or another window changed meanwhile shows.
-            page.update(cx, ReviewPage::reread);
         }
-        self.reviewing.open = true;
+        if self.shown_repo() != Some(repo.as_path()) {
+            self.leave_remote(cx);
+            self.switch_to(repo.clone(), window, cx);
+            self.after_layout_change(window, cx);
+        }
         // To send is the side panel while the review is in front.
         self.panels.tickets = true;
         self.uncover();
-        if let Some((page, _)) = &self.reviewing.page {
-            let focus = page.read(cx).focus_handle(cx);
+        if let Some(open) = self.reviewing.fronts.get(&repo) {
+            let focus = open.page.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
         }
         cx.notify();
@@ -71,16 +108,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.reviewing.page.as_ref().is_some_and(|(page, _)| page.read(cx).reviews(&checkout)) {
-            self.open_review(
-                self.reviewing
-                    .page
-                    .as_ref()
-                    .map(|(page, _)| page.read(cx).subject.clone())
-                    .expect("a review page is open"),
-                window,
-                cx,
-            );
+        let kept = self.reviewing.fronts.all().map(|(_, open)| open.page.read(cx)).find(|page| page.reviews(&checkout));
+        if let Some(subject) = kept.map(|page| page.subject.clone()) {
+            self.open_review(subject, window, cx);
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
@@ -133,13 +163,15 @@ impl Workspace {
         .detach();
     }
 
-    /// Back to the agents: the review stays where it was, for when it's opened again.
-    pub(super) fn back_to_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.reviewing.open {
+    /// Back to `repo`'s agents: its review stays where it was, for when it's opened again.
+    pub(super) fn put_review_aside(&mut self, repo: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let showing = self.shown_repo() == Some(repo);
+        if !self.reviewing.fronts.hide(repo) {
             return;
         }
-        self.reviewing.open = false;
-        window.focus(&self.focus, cx);
+        if showing {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
@@ -193,15 +225,20 @@ impl Workspace {
 
     /// The window's key context: Esc goes back from the review while it's in front.
     pub(super) fn key_context(&self) -> &'static str {
-        if self.reviewing.open { "Workspace reviewing" } else { "Workspace" }
+        if self.review_in_front().is_some() { "Workspace reviewing" } else { "Workspace" }
     }
 
     /// Starts an agent in the review's checkout with what To send sends: none works there.
-    fn start_review_agent(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(checkout) = self.reviewing.page.as_ref().map(|(page, _)| page.read(cx).subject.checkout.clone()) {
-            self.send_to_agent(&checkout, message, window, cx);
-            self.reviewing.open = true;
-        }
+    fn start_review_agent(
+        &mut self,
+        repo: &Path,
+        checkout: &Path,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_to_agent(checkout, message, window, cx);
+        self.reviewing.fronts.show(repo);
     }
 
     /// A pane's terminal, for the review's outbox to paste into.
@@ -319,8 +356,11 @@ impl Workspace {
     /// beside the review; again, the editor hides. Whether it was the review's to take.
     pub(super) fn review_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(page) = self.review_in_front() else { return false };
-        if self.reviewing.editor {
-            self.reviewing.editor = false;
+        let repo = self.project.clone();
+        if self.review_editor_shown() {
+            if let Some(open) = self.reviewing.fronts.get_mut(&repo) {
+                open.editor = false;
+            }
             cx.notify();
             return true;
         }
@@ -329,7 +369,9 @@ impl Workspace {
                 lsp_types::Position { line: u32::try_from(line.saturating_sub(1)).unwrap_or(0), character: 0 };
             self.editor.update(cx, |editor, cx| editor.open_at(&path, position, window, cx));
         }
-        self.reviewing.editor = true;
+        if let Some(open) = self.reviewing.fronts.get_mut(&repo) {
+            open.editor = true;
+        }
         cx.notify();
         true
     }
@@ -453,14 +495,15 @@ impl Workspace {
             base: "main".to_owned(),
             pull_request: Some(42),
         };
-        let fresh = self.reviewing.page.is_none();
+        let repo = self.review_repo(&subject);
+        let fresh = self.reviewing.fronts.get(&repo).is_none();
         self.open_review(subject, window, cx);
-        if fresh && let Some((page, _)) = &self.reviewing.page {
+        if fresh && let Some(page) = self.reviewing.fronts.get(&repo).map(|open| open.page.clone()) {
             page.update(cx, ReviewPage::spike);
         }
         self.read_review_lines(cx);
         if fresh && std::env::var_os("AKYBA_REVIEW_BACK").is_some() {
-            self.back_to_agents(window, cx);
+            self.put_review_aside(&repo, window, cx);
         }
     }
 }
