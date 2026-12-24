@@ -668,6 +668,244 @@ diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
         }
     }
 
+    /// A review with every file kind and status, anchor, author, delivery and finding state the Mac
+    /// can send, for the phone's fixture.
+    const EVERY_PATCH: &str = "diff --git a/src/upload.ts b/src/upload.ts
+index 1111111..2222222 100644
+--- a/src/upload.ts
++++ b/src/upload.ts
+@@ -1,3 +1,4 @@
+ import { send } from './send'
+-export const upload = send
++import { retry } from './retry'
++export const upload = retry(send)
+ export default upload
+diff --git a/tests/upload.test.ts b/tests/upload.test.ts
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/tests/upload.test.ts
+@@ -0,0 +1,2 @@
++test('retries a failed upload');
++expect(sent).toBe(3);
+diff --git a/src/api.generated.ts b/src/api.generated.ts
+deleted file mode 100644
+index 4444444..0000000
+--- a/src/api.generated.ts
++++ /dev/null
+@@ -1 +0,0 @@
+-export const api = 1;
+diff --git a/src/backoff.ts b/src/retry.ts
+similarity index 80%
+rename from src/backoff.ts
+rename to src/retry.ts
+index 5555555..6666666 100644
+--- a/src/backoff.ts
++++ b/src/retry.ts
+@@ -1,2 +1,2 @@
+ export function wait(attempt: number) {
+-  return 100;
++  return 100 * 2 ** attempt;
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 7777777..8888888 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -1 +1 @@
+-lock: 1
++lock: 2
+";
+
+    /// A comment of every author, anchor and delivery.
+    fn every_comment() -> Vec<Comment> {
+        let lines = |path: &str, start, end, removed| Anchor::Lines { path: path.to_owned(), start, end, removed };
+        let comment = |id: &str, author, anchor, text: &str, delivery| Comment {
+            id: id.to_owned(),
+            author,
+            anchor,
+            code: Vec::new(),
+            text: text.to_owned(),
+            delivery,
+            written: 1_798_000_100,
+        };
+        vec![
+            comment("c1", Author::You, lines("src/upload.ts", 3, 4, false), "Wait longer each time.", Delivery::Queued),
+            comment(
+                "c2",
+                Author::GitHub { login: "sam-acme".to_owned(), thread: Some("PRRT_1".to_owned()) },
+                lines("src/upload.ts", 2, 2, true),
+                "Why did this go?",
+                Delivery::Sent { target: target(Agent::Claude, 1), at: 1_798_000_200, turn: 1 },
+            ),
+            comment(
+                "c3",
+                Author::Finding { agent: Agent::Codex, id: "f1".to_owned() },
+                lines("src/upload.ts", 4, 4, false),
+                "A failed upload is never reported",
+                Delivery::Queued,
+            ),
+            comment(
+                "c4",
+                Author::You,
+                Anchor::File { path: "tests/upload.test.ts".to_owned() },
+                "Test the third failure too.",
+                Delivery::Waiting { target: target(Agent::Antigravity, 2) },
+            ),
+            comment(
+                "c5",
+                Author::You,
+                Anchor::Commit { hash: "a1b2c3d4e5f6a7b8c9d0".to_owned() },
+                "Split this commit.",
+                Delivery::Addressed { turn: 2 },
+            ),
+            comment("c6", Author::You, Anchor::Turn { number: 1 }, "Keep the old name.", Delivery::Queued),
+            comment("c7", Author::You, Anchor::Note, "Squash before merging.", Delivery::Queued),
+        ]
+    }
+
+    /// A finding of every state, severity, confidence and agent.
+    fn every_finding() -> Vec<Finding> {
+        let finding = |id: &str, agent, line, severity, confidence, headline: &str, state| Finding {
+            id: id.to_owned(),
+            agent,
+            path: "src/upload.ts".to_owned(),
+            line,
+            severity,
+            confidence,
+            headline: headline.to_owned(),
+            scenario: format!("Seen on line {line}."),
+            state,
+        };
+        vec![
+            finding(
+                "f1",
+                Agent::Codex,
+                4,
+                Severity::High,
+                Confidence::Proven,
+                "A failed upload is never reported",
+                FindingState::Queued { comment: "c3".to_owned() },
+            ),
+            finding(
+                "f2",
+                Agent::Claude,
+                3,
+                Severity::Medium,
+                Confidence::WorthChecking,
+                "The retry never gives up",
+                FindingState::Open,
+            ),
+            finding(
+                "f3",
+                Agent::Antigravity,
+                1,
+                Severity::Low,
+                Confidence::WorthChecking,
+                "The import is unused",
+                FindingState::Dismissed { reason: Some("Not reachable".to_owned()) },
+            ),
+            finding(
+                "f4",
+                Agent::Claude,
+                5,
+                Severity::Low,
+                Confidence::Proven,
+                "The default export is new",
+                FindingState::Dismissed { reason: None },
+            ),
+        ]
+    }
+
+    fn every_state() -> (Subject, ReviewState, Vec<Turn>, HashMap<String, String>) {
+        let subject = Subject {
+            repo: PathBuf::from("/work/acme-web"),
+            checkout: PathBuf::from("/work/acme-web"),
+            branch: "abc-123-retry-uploads".to_owned(),
+            base: "main".to_owned(),
+            pull_request: Some(166),
+        };
+        let mut state = ReviewState {
+            comments: every_comment(),
+            findings: every_finding(),
+            last_looked: Some(1),
+            ..ReviewState::default()
+        };
+        state.set_reviewed("src/retry.ts", "b4", true);
+        let turn = |number, agent, asked: Option<&str>, files: &[&str]| Turn {
+            number,
+            agent,
+            ended: 1_798_000_000 + i64::from(number) * 600,
+            asked: asked.map(str::to_owned),
+            before: format!("b{number}"),
+            after: format!("a{number}"),
+            files: files.iter().map(|file| (*file).to_owned()).collect(),
+        };
+        let turns = vec![
+            turn(1, Agent::Claude, Some("Retry failed uploads"), &["src/upload.ts", "src/retry.ts"]),
+            turn(2, Agent::Antigravity, None, &["tests/upload.test.ts"]),
+        ];
+        let blobs =
+            [("src/upload.ts", "b1"), ("tests/upload.test.ts", "b2"), ("src/retry.ts", "b4"), ("pnpm-lock.yaml", "b5")]
+                .into_iter()
+                .map(|(path, blob)| (path.to_owned(), blob.to_owned()))
+                .collect();
+        (subject, state, turns, blobs)
+    }
+
+    /// The phone's test reads this file as the review the Mac sends (ios/AkybaTests/Fixtures), so it
+    /// must be what `answer` writes today: a change to the message fails here until the fixture is
+    /// written again (`AKYBA_WRITE_FIXTURES=1`) and the phone's test checked against it.
+    #[test]
+    fn the_phones_fixture_is_the_review_the_mac_sends() {
+        let (subject, state, turns, blobs) = every_state();
+        let sent = serde_json::to_value(answer(
+            "4294967297-2",
+            DiffScope::Branch,
+            &subject,
+            EVERY_PATCH,
+            &state,
+            &turns,
+            &blobs,
+        ))
+        .expect("json");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ios/AkybaTests/Fixtures/review.json");
+        if std::env::var_os("AKYBA_WRITE_FIXTURES").is_some() {
+            let written = serde_json::to_string_pretty(&sent).expect("json");
+            fs::write(&fixture, written + "\n").expect("write the fixture");
+        }
+        let checked_in: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&fixture).expect("the fixture is checked in"))
+                .expect("the fixture is JSON");
+        assert_eq!(
+            checked_in, sent,
+            "ios/AkybaTests/Fixtures/review.json is stale: write it again with AKYBA_WRITE_FIXTURES=1 and update ReviewTests.swift"
+        );
+        // It covers every state the phone reads.
+        let words = |list: &str, key: &str| -> Vec<String> {
+            sent[list]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .map(|item| item[key].as_str().unwrap_or("").to_owned())
+                .collect()
+        };
+        for (list, key, every) in [
+            ("files", "kind", &["code", "test", "generated", "lockfile"][..]),
+            ("files", "status", &["added", "modified", "deleted", "moved"]),
+            ("comments", "author", &["you", "github", "finding"]),
+            ("comments", "anchor", &["lines", "file", "commit", "turn", "note"]),
+            ("comments", "delivery", &["queued", "waiting", "sent", "addressed"]),
+            ("findings", "state", &["open", "queued", "dismissed"]),
+            ("findings", "severity", &["high", "medium", "low"]),
+            ("findings", "confidence", &["proven", "worth_checking"]),
+            ("findings", "agent", &["claude", "codex", "antigravity"]),
+        ] {
+            let found = words(list, key);
+            for word in every {
+                assert!(found.iter().any(|found| found == word), "no {list} with {key} {word}");
+            }
+        }
+    }
+
     /// Runs git in `dir`, the way a person's settings can't change.
     fn git(dir: &Path, args: &[&str]) {
         let output = crate::git::command(dir)

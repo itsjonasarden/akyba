@@ -4,58 +4,109 @@ import Testing
 
 /// The review's messages as docs/phone-protocol.md shows them and the Rust side reads them.
 struct ReviewTests {
-    private static let example = """
-    {"type":"review","pane":"4294967297-2","scope":"branch","branch":"abc-123-retry-uploads","base":"main",
-     "pull_request":166,
-     "files":[{"path":"src/upload.ts","kind":"code","status":"modified","added":4,"removed":1,"reviewed":false},
-              {"path":"tests/upload.test.ts","kind":"test","status":"added","added":18,"removed":0,"reviewed":false},
-              {"path":"src/old.ts","from":"src/older.ts","kind":"code","status":"moved","added":0,"removed":0,"reviewed":true}],
-     "left":5,"total":5,
-     "turns":[{"number":1,"agent":"claude","ended":1798000000,"asked":"Retry failed uploads","files":2}],
-     "comments":[{"id":"c1","author":"you","anchor":"lines","path":"src/upload.ts","line":5,"end":5,
-                  "text":"Wait a little longer each time.","delivery":"queued"},
-                 {"id":"c2","author":"github","by":"sam-acme","anchor":"lines","path":"src/upload.ts","line":2,"end":2,
-                  "removed":true,"text":"Why?","delivery":"sent"},
-                 {"id":"c3","author":"finding","by":"codex","anchor":"file","path":"src/upload.ts","text":"Split it","delivery":"teleported"}],
-     "findings":[{"id":"f3a9","agent":"codex","path":"src/upload.ts","line":7,"severity":"high","confidence":"proven",
-                  "headline":"A failed upload is never reported","scenario":"send() throws three times; the error is swallowed.",
-                  "state":"open"},
-                 {"id":"f4","agent":"antigravity","path":"src/upload.ts","line":9,"severity":"low","confidence":"worth_checking",
-                  "headline":"x","scenario":"y","state":"dismissed","reason":"Not reachable"}],
-     "last_looked":1}
-    """
+    /// The review exactly as the Mac writes it, every file kind and status, anchor, author, delivery
+    /// and finding state in it: akyba-core's `the_phones_fixture_is_the_review_the_mac_sends` fails
+    /// when this file falls behind what the Mac sends.
+    private static func macReview() throws -> Data {
+        try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/review.json"))
+    }
 
     private func read(_ json: String) throws -> MacMessage {
         try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8))
     }
 
-    @Test func readsTheReviewAsTheMacWritesIt() throws {
-        guard case .review(let review) = try read(Self.example) else {
-            Issue.record("not a review")
-            return
+    private func review() throws -> Review {
+        guard case .review(let review) = try JSONDecoder().decode(MacMessage.self, from: Self.macReview()) else {
+            throw CocoaError(.coderReadCorrupt)
         }
+        return review
+    }
+
+    @Test func readsTheReviewAsTheMacWritesIt() throws {
+        let review = try review()
         #expect(review.pane == "4294967297-2")
         #expect(review.scope == .branch)
         #expect(review.branch == "abc-123-retry-uploads")
         #expect(review.base == "main")
         #expect(review.pullRequest == 166)
-        #expect(review.left == 5 && review.total == 5)
+        #expect(review.left == 3 && review.total == 5)
         #expect(review.lastLooked == 1)
-        #expect(review.files.map(\.kind) == [.code, .test, .code])
-        #expect(review.files[2].status == .moved && review.files[2].from == "src/older.ts" && review.files[2].reviewed)
-        #expect(review.codeFiles.map(\.path) == ["src/upload.ts", "src/old.ts"])
-        #expect(review.foldedFiles.map(\.path) == ["tests/upload.test.ts"])
-        #expect(review.turns.first?.agent == .claude)
-        #expect(review.turns.first?.ended == Date(timeIntervalSince1970: 1_798_000_000))
-        #expect(review.comments[1].author == .github && review.comments[1].by == "sam-acme" && review.comments[1].removed)
-        #expect(review.comments[2].anchor == .file && review.comments[2].line == nil)
-        // A state a newer Mac knows reads as on its way, not in To send.
-        #expect(review.comments[2].delivery == .sent)
-        #expect(review.toSend.map(\.id) == ["c1"])
-        #expect(review.findings[0].severity == .high && review.findings[0].confidence == .proven && review.findings[0].agent == .codex)
-        #expect(review.findings[1].confidence == .worthChecking && review.findings[1].reason == "Not reachable")
+
+        #expect(review.files.map(\.path) == ["src/upload.ts", "tests/upload.test.ts", "src/api.generated.ts", "src/retry.ts", "pnpm-lock.yaml"])
+        #expect(review.files.map(\.kind) == [.code, .test, .generated, .code, .lockfile])
+        #expect(review.files.map(\.status) == [.modified, .added, .deleted, .moved, .modified])
+        #expect(review.files.map(\.added) == [2, 2, 0, 1, 1])
+        #expect(review.files.map(\.removed) == [1, 0, 1, 1, 1])
+        #expect(review.files.map(\.reviewed) == [false, false, false, true, false])
+        #expect(review.files.map(\.from) == [nil, nil, nil, "src/backoff.ts", nil])
+        #expect(review.codeFiles.map(\.path) == ["src/upload.ts", "src/retry.ts"])
+        #expect(review.foldedFiles.map(\.path) == ["tests/upload.test.ts", "src/api.generated.ts", "pnpm-lock.yaml"])
+
+        #expect(review.turns.map(\.number) == [1, 2])
+        #expect(review.turns.map(\.agent) == [.claude, .antigravity])
+        #expect(review.turns.map(\.ended) == [Date(timeIntervalSince1970: 1_798_000_600), Date(timeIntervalSince1970: 1_798_001_200)])
+        #expect(review.turns.map(\.asked) == ["Retry failed uploads", nil])
+        #expect(review.turns.map(\.files) == [2, 1])
+
+        let comments = review.comments
+        #expect(comments.map(\.id) == ["c1", "c2", "c3", "c4", "c5", "c6", "c7"])
+        #expect(comments.map(\.author) == [.you, .github, .finding, .you, .you, .you, .you])
+        #expect(comments.map(\.by) == [nil, "sam-acme", "codex", nil, nil, nil, nil])
+        #expect(comments.map(\.anchor) == [.lines, .lines, .lines, .file, .commit, .turn, .note])
+        #expect(comments.map(\.path) == ["src/upload.ts", "src/upload.ts", "src/upload.ts", "tests/upload.test.ts", nil, nil, nil])
+        #expect(comments.map(\.line) == [3, 2, 4, nil, nil, nil, nil])
+        #expect(comments.map(\.end) == [4, 2, 4, nil, nil, nil, nil])
+        #expect(comments.map(\.removed) == [false, true, false, false, false, false, false])
+        #expect(comments.map(\.commit) == [nil, nil, nil, nil, "a1b2c3d4e5f6a7b8c9d0", nil, nil])
+        #expect(comments.map(\.turn) == [nil, nil, nil, nil, nil, 1, nil])
+        #expect(comments.map(\.text) == [
+            "Wait longer each time.", "Why did this go?", "A failed upload is never reported", "Test the third failure too.",
+            "Split this commit.", "Keep the old name.", "Squash before merging.",
+        ])
+        #expect(comments.map(\.delivery) == [.queued, .sent, .queued, .waiting, .addressed, .queued, .queued])
+        #expect(comments.map(\.place) == ["upload.ts:3", "upload.ts:2", "upload.ts:4", "upload.test.ts", "a1b2c3d", "Turn 1", "The whole change"])
+        #expect(review.toSend.map(\.id) == ["c1", "c3", "c6", "c7"])
+        // An addressed comment isn't shown in its file any more.
+        #expect(review.comments(on: "src/upload.ts").map(\.id) == ["c1", "c2", "c3"])
+
+        let findings = review.findings
+        #expect(findings.map(\.id) == ["f1", "f2", "f3", "f4"])
+        #expect(findings.map(\.agent) == [.codex, .claude, .antigravity, .claude])
+        #expect(findings.allSatisfy { $0.path == "src/upload.ts" })
+        #expect(findings.map(\.line) == [4, 3, 1, 5])
+        #expect(findings.map(\.severity) == [.high, .medium, .low, .low])
+        #expect(findings.map(\.confidence) == [.proven, .worthChecking, .worthChecking, .proven])
+        #expect(findings.map(\.headline) == [
+            "A failed upload is never reported", "The retry never gives up", "The import is unused", "The default export is new",
+        ])
+        #expect(findings.map(\.scenario) == ["Seen on line 4.", "Seen on line 3.", "Seen on line 1.", "Seen on line 5."])
+        #expect(findings.map(\.state) == [.queued, .open, .dismissed, .dismissed])
+        #expect(findings.map(\.reason) == [nil, nil, "Not reachable", nil])
         // A dismissed finding isn't shown in its file.
-        #expect(review.findings(on: "src/upload.ts").map(\.id) == ["f3a9"])
+        #expect(review.findings(on: "src/upload.ts").map(\.id) == ["f1", "f2"])
+    }
+
+    @Test func readsWhatANewerMacKnowsAsSomethingItKnows() throws {
+        let newer = """
+        {"type":"review","pane":"1-2","scope":"branch","branch":"abc-123","base":"main",
+         "files":[{"path":"src/a.ts","kind":"schema","status":"copied","added":1,"removed":0,"reviewed":false}],
+         "left":1,"total":1,"turns":[],
+         "comments":[{"id":"c1","author":"bot","anchor":"range","text":"Split it","delivery":"teleported"}],
+         "findings":[{"id":"f1","agent":"other","path":"src/a.ts","line":1,"severity":"critical","confidence":"sure",
+                      "headline":"x","scenario":"y","state":"snoozed"}]}
+        """
+        guard case .review(let review) = try read(newer) else {
+            Issue.record("not a review")
+            return
+        }
+        // A kind a newer Mac knows is counted, as code is: better read than hidden.
+        #expect(review.files[0].kind == .code && review.files[0].status == .modified)
+        // A state a newer Mac knows reads as on its way, not in To send.
+        #expect(review.comments[0].delivery == .sent && review.comments[0].author == .you && review.comments[0].anchor == .note)
+        #expect(review.toSend.isEmpty)
+        #expect(review.findings[0].agent == nil && review.findings[0].severity == .medium && review.findings[0].confidence == .worthChecking)
+        #expect(review.findings[0].state == .open)
+        #expect(review.pullRequest == nil && review.lastLooked == nil)
     }
 
     @Test func readsTheNewScopesInADiff() throws {
@@ -68,16 +119,13 @@ struct ReviewTests {
     }
 
     @Test func aTickShowsAtOnceAndCountsOnlyCode() throws {
-        guard case .review(let review) = try read(Self.example) else {
-            Issue.record("not a review")
-            return
-        }
+        let review = try review()
         let ticked = review.marking("src/upload.ts", reviewed: true)
         #expect(ticked.files[0].reviewed)
         #expect(ticked.left == 0)
         // The test file isn't counted, ticked or not.
         #expect(ticked.marking("tests/upload.test.ts", reviewed: true).left == 0)
-        #expect(ticked.marking("src/upload.ts", reviewed: false).left == 5)
+        #expect(ticked.marking("src/retry.ts", reviewed: false).left == 2)
         #expect(review.marking("nowhere.ts", reviewed: true) == review)
     }
 

@@ -1,0 +1,182 @@
+{
+  "type": "review",
+  "pane": "4294967297-2",
+  "scope": "branch",
+  "branch": "abc-123-retry-uploads",
+  "base": "main",
+  "pull_request": 166,
+  "files": [
+    {
+      "path": "src/upload.ts",
+      "kind": "code",
+      "status": "modified",
+      "added": 2,
+      "removed": 1,
+      "reviewed": false
+    },
+    {
+      "path": "tests/upload.test.ts",
+      "kind": "test",
+      "status": "added",
+      "added": 2,
+      "removed": 0,
+      "reviewed": false
+    },
+    {
+      "path": "src/api.generated.ts",
+      "kind": "generated",
+      "status": "deleted",
+      "added": 0,
+      "removed": 1,
+      "reviewed": false
+    },
+    {
+      "path": "src/retry.ts",
+      "from": "src/backoff.ts",
+      "kind": "code",
+      "status": "moved",
+      "added": 1,
+      "removed": 1,
+      "reviewed": true
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "kind": "lockfile",
+      "status": "modified",
+      "added": 1,
+      "removed": 1,
+      "reviewed": false
+    }
+  ],
+  "left": 3,
+  "total": 5,
+  "turns": [
+    {
+      "number": 1,
+      "agent": "claude",
+      "ended": 1798000600,
+      "asked": "Retry failed uploads",
+      "files": 2
+    },
+    {
+      "number": 2,
+      "agent": "antigravity",
+      "ended": 1798001200,
+      "files": 1
+    }
+  ],
+  "comments": [
+    {
+      "id": "c1",
+      "author": "you",
+      "anchor": "lines",
+      "path": "src/upload.ts",
+      "line": 3,
+      "end": 4,
+      "text": "Wait longer each time.",
+      "delivery": "queued"
+    },
+    {
+      "id": "c2",
+      "author": "github",
+      "by": "sam-acme",
+      "anchor": "lines",
+      "path": "src/upload.ts",
+      "line": 2,
+      "end": 2,
+      "removed": true,
+      "text": "Why did this go?",
+      "delivery": "sent"
+    },
+    {
+      "id": "c3",
+      "author": "finding",
+      "by": "codex",
+      "anchor": "lines",
+      "path": "src/upload.ts",
+      "line": 4,
+      "end": 4,
+      "text": "A failed upload is never reported",
+      "delivery": "queued"
+    },
+    {
+      "id": "c4",
+      "author": "you",
+      "anchor": "file",
+      "path": "tests/upload.test.ts",
+      "text": "Test the third failure too.",
+      "delivery": "waiting"
+    },
+    {
+      "id": "c5",
+      "author": "you",
+      "anchor": "commit",
+      "commit": "a1b2c3d4e5f6a7b8c9d0",
+      "text": "Split this commit.",
+      "delivery": "addressed"
+    },
+    {
+      "id": "c6",
+      "author": "you",
+      "anchor": "turn",
+      "turn": 1,
+      "text": "Keep the old name.",
+      "delivery": "queued"
+    },
+    {
+      "id": "c7",
+      "author": "you",
+      "anchor": "note",
+      "text": "Squash before merging.",
+      "delivery": "queued"
+    }
+  ],
+  "findings": [
+    {
+      "id": "f1",
+      "agent": "codex",
+      "path": "src/upload.ts",
+      "line": 4,
+      "severity": "high",
+      "confidence": "proven",
+      "headline": "A failed upload is never reported",
+      "scenario": "Seen on line 4.",
+      "state": "queued"
+    },
+    {
+      "id": "f2",
+      "agent": "claude",
+      "path": "src/upload.ts",
+      "line": 3,
+      "severity": "medium",
+      "confidence": "worth_checking",
+      "headline": "The retry never gives up",
+      "scenario": "Seen on line 3.",
+      "state": "open"
+    },
+    {
+      "id": "f3",
+      "agent": "antigravity",
+      "path": "src/upload.ts",
+      "line": 1,
+      "severity": "low",
+      "confidence": "worth_checking",
+      "headline": "The import is unused",
+      "scenario": "Seen on line 1.",
+      "state": "dismissed",
+      "reason": "Not reachable"
+    },
+    {
+      "id": "f4",
+      "agent": "claude",
+      "path": "src/upload.ts",
+      "line": 5,
+      "severity": "low",
+      "confidence": "proven",
+      "headline": "The default export is new",
+      "scenario": "Seen on line 5.",
+      "state": "dismissed"
+    }
+  ],
+  "last_looked": 1
+}
