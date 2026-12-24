@@ -2,11 +2,13 @@
 //! their agent, then, once it can take a message, one message written from what still waits. Both
 //! work on the saved review and share one outbox in the app, so a send from either goes once.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::model::{Author, Comment, Delivery, Finding, Severity, Subject, Target};
 use super::store::ReviewState;
+use crate::agents::Agent;
 
 /// Saved reviews are read, changed and written one at a time, by the page, the phone and the
 /// outbox alike, so none saves over another's change.
@@ -130,6 +132,25 @@ pub fn put_back_in(data: &Path, checkout: &Path, ids: &[String], tab: u64) -> Re
     state.save(data, &subject).map_err(|_| "Akyba couldn't save the review.".to_owned())
 }
 
+/// Comments by the target they wait for (or waited for).
+pub type ByTarget = Vec<(Target, Vec<String>)>;
+
+/// What becomes of comments left waiting when Akyba quit before they went, given the panes there
+/// are now in the review's checkout (number and agent): those whose pane is still there, with the
+/// same agent, wait for it again; the rest go back to To send. Each list is grouped by target.
+#[must_use]
+pub fn resume(comments: &[Comment], panes: &[(u64, Agent)]) -> (ByTarget, ByTarget) {
+    let mut again: BTreeMap<u64, (Target, Vec<String>)> = BTreeMap::new();
+    let mut gone: BTreeMap<u64, (Target, Vec<String>)> = BTreeMap::new();
+    for comment in comments {
+        let Delivery::Waiting { target } = &comment.delivery else { continue };
+        let there = panes.iter().any(|(tab, agent)| *tab == target.tab && *agent == target.agent);
+        let list = if there { &mut again } else { &mut gone };
+        list.entry(target.tab).or_insert_with(|| (target.clone(), Vec::new())).1.push(comment.id.clone());
+    }
+    (again.into_values().collect(), gone.into_values().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -222,5 +243,35 @@ mod tests {
         put_back(&mut state, &ids, 7);
         assert_eq!(state.queued().len(), 1);
         assert_eq!(delivery(&state, &ids, 7), None);
+    }
+
+    #[test]
+    fn comments_left_waiting_at_a_restart_wait_again_or_go_back_to_to_send() {
+        let at = |agent, tab| Target { agent, tab, checkout: PathBuf::from("/work/acme-web") };
+        let mut state = ReviewState::default();
+        wait(&mut state, vec![comment("c1", Author::You, "a"), comment("c2", Author::You, "b")], &at(Agent::Claude, 1));
+        wait(&mut state, vec![comment("c3", Author::You, "c")], &at(Agent::Codex, 2));
+        wait(&mut state, vec![comment("c4", Author::You, "d")], &at(Agent::Antigravity, 3));
+        state.comments.push(comment("c5", Author::You, "still in To send"));
+        // After the restart pane 1 has Claude again, pane 2 has another agent now, pane 3 is gone.
+        let (again, gone) = resume(&state.comments, &[(1, Agent::Claude), (2, Agent::Antigravity)]);
+        assert_eq!(again, [(at(Agent::Claude, 1), vec!["c1".to_owned(), "c2".to_owned()])]);
+        assert_eq!(
+            gone,
+            [(at(Agent::Codex, 2), vec!["c3".to_owned()]), (at(Agent::Antigravity, 3), vec!["c4".to_owned()])]
+        );
+
+        // Those that wait again go once their agent can take them; the others are in To send.
+        let mut outbox = Outbox::default();
+        for (target, ids) in again {
+            outbox.send(target, ids);
+        }
+        let (to, due) = outbox.agent_state(1, true).expect("Claude can take them");
+        assert_eq!(delivery(&state, &due, to.tab).map(|(_, ids)| ids), Some(vec!["c1".to_owned(), "c2".to_owned()]));
+        for (target, ids) in gone {
+            put_back(&mut state, &ids, target.tab);
+        }
+        let queued: Vec<&str> = state.queued().iter().map(|comment| comment.id.as_str()).collect();
+        assert_eq!(queued, ["c3", "c4", "c5"]);
     }
 }

@@ -241,12 +241,40 @@ impl Workspace {
         }
         let Some(page) = self.review_in_front() else { return };
         let targets = self.review_targets(&page, cx);
+        if let Some(waiting) = page.update(cx, |page, _| page.left_waiting()) {
+            Self::resume_review(&waiting, &targets, cx);
+        }
         page.update(cx, |page, cx| {
             page.set_targets(targets);
             if std::mem::replace(&mut page.seen_changes, changes) != changes {
                 page.reread(cx);
             }
         });
+    }
+
+    /// Comments a review had waiting when it was first read (left so when Akyba quit): sent again
+    /// through the outbox when their pane is still there with its agent, else put back in To send.
+    fn resume_review(waiting: &[akyba_core::review::Comment], targets: &[SendTarget], cx: &mut Context<Self>) {
+        if waiting.is_empty() {
+            return;
+        }
+        let panes: Vec<(u64, Agent)> = targets.iter().map(|target| (target.tab.0, target.agent)).collect();
+        let (again, gone) = akyba_core::review::sending::resume(waiting, &panes);
+        for (target, ids) in again {
+            crate::review::outbox::send(target, ids, None, cx);
+        }
+        let Some(data) = crate::settings::data_dir() else { return };
+        if gone.is_empty() {
+            return;
+        }
+        cx.background_spawn(async move {
+            for (target, ids) in gone {
+                let _ = akyba_core::review::sending::put_back_in(&data, &target.checkout, &ids, target.tab);
+            }
+            // The page reads its review again, with them in To send.
+            crate::review::source::changed_elsewhere();
+        })
+        .detach();
     }
 
     /// The review's sidebar, while it's in front.
