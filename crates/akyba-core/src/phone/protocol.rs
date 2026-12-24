@@ -413,9 +413,66 @@ pub enum FromPhone {
     },
     /// Closes a pane, as its × does once the person said yes: its program stops.
     ClosePane { pane: String },
+    /// The pane's branch as a review at `scope` (the whole branch when left out): its files with
+    /// what's ticked, the lines left, its turns, To send and findings. Answered by `review`.
+    Review {
+        pane: String,
+        #[serde(default = "whole_branch")]
+        scope: DiffScope,
+    },
+    /// A comment on a line of the review (on the old side when `removed`), or on a whole file
+    /// without one, into To send. Answered by `review` at `scope`.
+    ReviewComment {
+        pane: String,
+        path: String,
+        #[serde(default)]
+        line: Option<usize>,
+        #[serde(default)]
+        removed: bool,
+        text: String,
+        #[serde(default = "whole_branch")]
+        scope: DiffScope,
+    },
+    /// Takes a comment out of To send.
+    ReviewRemove {
+        pane: String,
+        id: String,
+        #[serde(default = "whole_branch")]
+        scope: DiffScope,
+    },
+    /// Ticks a file as reviewed at the version it is now, or unticks it.
+    ReviewMark {
+        pane: String,
+        path: String,
+        reviewed: bool,
+        #[serde(default = "whole_branch")]
+        scope: DiffScope,
+    },
+    /// Puts a finding in To send, or dismisses it for good, with a reason when one is given.
+    ReviewFinding {
+        pane: String,
+        id: String,
+        action: super::review::FindingAction,
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default = "whole_branch")]
+        scope: DiffScope,
+    },
+    /// Sends To send to the pane's agent as one message, pasted once the agent is idle. Answered by
+    /// `review` at once (its comments `waiting`), and again once it's pasted (`sent`).
+    ReviewSend {
+        pane: String,
+        #[serde(default = "whole_branch")]
+        scope: DiffScope,
+    },
 }
 
-/// Which changes a phone asks about, as the Changes tab's two views.
+/// A review's scope when a phone leaves it out: the whole branch, as the Mac's page opens.
+fn whole_branch() -> DiffScope {
+    DiffScope::Branch
+}
+
+/// Which changes a phone asks about: the Changes tab's two views, and the review's turn scopes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiffScope {
@@ -424,6 +481,10 @@ pub enum DiffScope {
     Uncommitted,
     /// Everything since the branch left its base.
     Branch,
+    /// What the author agent's last turn changed.
+    LastTurn,
+    /// What changed since the review was last marked looked at.
+    SinceLastLooked,
 }
 
 /// A pane whose conversation a phone follows without having it open (`chats`), and the turn it
@@ -522,6 +583,26 @@ pub enum ToPhone {
     },
     /// One file's diff, cut at a hunk when it's long (`truncated`).
     Diff { pane: String, path: String, scope: DiffScope, hunks: Vec<Hunk>, binary: bool, truncated: bool },
+    /// A pane's branch as a review at `scope` (`review::answer`): what it goes into, its files,
+    /// the lines of code left to read and in all, the author's turns, the comments (To send and
+    /// sent) and what a second agent's review found.
+    Review {
+        pane: String,
+        scope: DiffScope,
+        branch: String,
+        base: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pull_request: Option<u64>,
+        files: Vec<super::review::FileRow>,
+        left: usize,
+        total: usize,
+        turns: Vec<super::review::TurnRow>,
+        comments: Vec<super::review::CommentRow>,
+        findings: Vec<super::review::FindingRow>,
+        /// The turn the review was last marked looked at.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_looked: Option<u32>,
+    },
     /// A page of the pane's conversation, oldest first; `earlier` is the `before` for the page
     /// before it, `null` at the start.
     Conversation {
@@ -2173,6 +2254,85 @@ mod tests {
         assert_eq!(
             read(r#"{"type":"conversation","pane":"1-2","agent":"a7f"}"#),
             Some(FromPhone::Conversation { pane: "1-2".into(), before: None, agent: Some("a7f".into()) })
+        );
+    }
+
+    #[test]
+    fn reads_what_a_phone_does_to_a_review() {
+        use super::super::review::FindingAction;
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"review","pane":"1-2"}"#),
+            Some(FromPhone::Review { pane: "1-2".into(), scope: DiffScope::Branch })
+        );
+        assert_eq!(
+            read(r#"{"type":"review","pane":"1-2","scope":"last_turn"}"#),
+            Some(FromPhone::Review { pane: "1-2".into(), scope: DiffScope::LastTurn })
+        );
+        assert_eq!(
+            read(r#"{"type":"diff","pane":"1-2","path":"src/a.ts","scope":"since_last_looked"}"#),
+            Some(FromPhone::Diff { pane: "1-2".into(), path: "src/a.ts".into(), scope: DiffScope::SinceLastLooked })
+        );
+        assert_eq!(
+            read(r#"{"type":"review_comment","pane":"1-2","path":"src/a.ts","line":12,"removed":true,"text":"Why?"}"#),
+            Some(FromPhone::ReviewComment {
+                pane: "1-2".into(),
+                path: "src/a.ts".into(),
+                line: Some(12),
+                removed: true,
+                text: "Why?".into(),
+                scope: DiffScope::Branch,
+            })
+        );
+        // On the whole file: no line.
+        assert_eq!(
+            read(r#"{"type":"review_comment","pane":"1-2","path":"src/a.ts","text":"Split it","scope":"uncommitted"}"#),
+            Some(FromPhone::ReviewComment {
+                pane: "1-2".into(),
+                path: "src/a.ts".into(),
+                line: None,
+                removed: false,
+                text: "Split it".into(),
+                scope: DiffScope::Uncommitted,
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"review_mark","pane":"1-2","path":"src/a.ts","reviewed":true}"#),
+            Some(FromPhone::ReviewMark {
+                pane: "1-2".into(),
+                path: "src/a.ts".into(),
+                reviewed: true,
+                scope: DiffScope::Branch
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"review_finding","pane":"1-2","id":"f1","action":"dismiss","reason":"Not reachable"}"#),
+            Some(FromPhone::ReviewFinding {
+                pane: "1-2".into(),
+                id: "f1".into(),
+                action: FindingAction::Dismiss,
+                reason: Some("Not reachable".into()),
+                scope: DiffScope::Branch,
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"review_finding","pane":"1-2","id":"f1","action":"send"}"#),
+            Some(FromPhone::ReviewFinding {
+                pane: "1-2".into(),
+                id: "f1".into(),
+                action: FindingAction::Send,
+                reason: None,
+                scope: DiffScope::Branch,
+            })
+        );
+        assert_eq!(read(r#"{"type":"review_finding","pane":"1-2","id":"f1","action":"explode"}"#), None);
+        assert_eq!(
+            read(r#"{"type":"review_remove","pane":"1-2","id":"c3"}"#),
+            Some(FromPhone::ReviewRemove { pane: "1-2".into(), id: "c3".into(), scope: DiffScope::Branch })
+        );
+        assert_eq!(
+            read(r#"{"type":"review_send","pane":"1-2","scope":"branch"}"#),
+            Some(FromPhone::ReviewSend { pane: "1-2".into(), scope: DiffScope::Branch })
         );
     }
 

@@ -232,7 +232,8 @@ asking for permission any more.").
 | `{"type":"resolve_conflicts","pane"}`   | `failed` only when it can't |
 
 `scope` is `uncommitted` (the default) or `branch` (everything since the branch left its base), the
-Changes tab's two views. Both are read from the checkout the pane's agent works in:
+Changes tab's two views, or one of the review's turn scopes, `last_turn` and `since_last_looked` (see
+[A pane's review](#a-panes-review)). Both are read from the checkout the pane's agent works in:
 its folder's, or the worktree the agent went to.
 
 ```json
@@ -310,6 +311,112 @@ aborts the operation itself.
 
 - At most 2,000 lines or 256 KB, cut at a hunk; `truncated` when it was. A line is at most 1,000
   characters, cut with "…".
+
+## A pane's review
+
+The pane's branch read as a review, the way the Mac's Review page reads it, from the same saved
+state: a comment written on the phone is in the Mac's To send, and a file ticked on the Mac is ticked
+here. It works the same whichever agent the pane runs.
+
+| Phone sends                                                               | Akyba answers                                |
+| ------------------------------------------------------------------------- | -------------------------------------------- |
+| `{"type":"review","pane","scope"}`                                        | `review`, or `failed`                        |
+| `{"type":"review_comment","pane","path","line","removed","text","scope"}` | `review`, or `failed`                        |
+| `{"type":"review_remove","pane","id","scope"}`                            | `review`                                     |
+| `{"type":"review_mark","pane","path","reviewed","scope"}`                 | `review`                                     |
+| `{"type":"review_finding","pane","id","action","reason","scope"}`         | `review`, or `failed`                        |
+| `{"type":"review_send","pane","scope"}`                                   | `review` at once, and again once it's pasted |
+
+- `scope`: `branch` (the default here: everything since the branch left its base), `uncommitted`,
+  `last_turn` (what the author agent's last turn changed) or `since_last_looked` (since the review was
+  last marked looked at). The turn scopes are empty until the branch has turns. A file's diff is
+  `diff` with the same `scope`. Each change is answered with the review at the `scope` it names.
+- `review_comment` puts a comment in To send, on line `line` of `path` (one-based, on the old
+  side when `removed`), or on the whole file without `line`. Empty words are refused.
+- `review_mark` ticks a file as reviewed (`reviewed: false` unticks it). A tick is for the file as it
+  is: when the agent changes it again, it comes back unticked.
+- `review_finding`: `action` is `send` (into To send, as a comment on its line) or `dismiss` (for
+  good: a later review that finds the same thing doesn't bring it back), with an optional `reason`.
+- `review_send` sends To send to the pane's agent as one message. A busy agent keeps it waiting
+  (`waiting`), and it's pasted once the agent is idle (`sent`); sending again meanwhile sends
+  nothing twice. An agent that asks something waits too: pasted keys would answer it.
+
+```json
+{
+  "type": "review",
+  "pane": "4294967297-2",
+  "scope": "branch",
+  "branch": "abc-123-retry-uploads",
+  "base": "main",
+  "pull_request": 166,
+  "files": [
+    {
+      "path": "src/upload.ts",
+      "kind": "code",
+      "status": "modified",
+      "added": 4,
+      "removed": 1,
+      "reviewed": false
+    },
+    {
+      "path": "tests/upload.test.ts",
+      "kind": "test",
+      "status": "added",
+      "added": 18,
+      "removed": 0,
+      "reviewed": false
+    }
+  ],
+  "left": 5,
+  "total": 5,
+  "turns": [
+    {
+      "number": 1,
+      "agent": "claude",
+      "ended": 1798000000,
+      "asked": "Retry failed uploads",
+      "files": 2
+    }
+  ],
+  "comments": [
+    {
+      "id": "c1",
+      "author": "you",
+      "anchor": "lines",
+      "path": "src/upload.ts",
+      "line": 5,
+      "end": 5,
+      "text": "Wait a little longer each time.",
+      "delivery": "queued"
+    }
+  ],
+  "findings": [
+    {
+      "id": "f3a9",
+      "agent": "codex",
+      "path": "src/upload.ts",
+      "line": 7,
+      "severity": "high",
+      "confidence": "proven",
+      "headline": "A failed upload is never reported",
+      "scenario": "send() throws three times; the error is swallowed.",
+      "state": "open"
+    }
+  ],
+  "last_looked": 1
+}
+```
+
+- `kind`: `code`, `test`, `generated` or `lockfile`. Only code counts in `left` (lines of code not
+  ticked) and `total`; the rest is folded away as tests and generated files.
+- `status`: `added`, `modified`, `deleted` or `moved` (with `from`).
+- A comment's `author` is `you`, `github` or `finding`, with `by` the GitHub login or the
+  agent whose review found it. `anchor` is `lines` (`path`, `line`, `end`, `removed` only when
+  true), `file` (`path`), `commit` (`commit`), `turn` (`turn`) or `note`. `delivery` is `queued`
+  (in To send), `waiting`, `sent` or `addressed` (a later turn changed its lines).
+- A finding's `severity` is `high`, `medium` or `low`; `confidence` `proven` or `worth_checking`;
+  `state` `open`, `queued` (in To send) or `dismissed`, with the `reason` given.
+- `pull_request` and `last_looked` are left out when there's none.
 
 ## A pane's conversation
 

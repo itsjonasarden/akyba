@@ -50,6 +50,19 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case changes(pane: String, scope: ChangeScope)
     /// One file's diff.
     case diff(pane: String, path: String, scope: ChangeScope)
+    /// A pane's branch as a review at `scope`; the Mac answers `review`.
+    case review(pane: String, scope: ChangeScope)
+    /// A comment into To send on a line (on the old side when `removed`), or on the whole file
+    /// without one.
+    case reviewComment(pane: String, path: String, line: Int?, removed: Bool, text: String, scope: ChangeScope)
+    /// Takes a comment out of To send.
+    case reviewRemove(pane: String, id: String, scope: ChangeScope)
+    /// Ticks a file as reviewed at the version it is now, or unticks it.
+    case reviewMark(pane: String, path: String, reviewed: Bool, scope: ChangeScope)
+    /// Puts a finding in To send, or dismisses it for good, with the reason given.
+    case reviewFinding(pane: String, id: String, action: Review.FindingAction, reason: String?, scope: ChangeScope)
+    /// Sends To send to the pane's agent; the Mac pastes it once the agent is idle.
+    case reviewSend(pane: String, scope: ChangeScope)
     /// A page of a pane's conversation: the newest with nil, else the page before `before`.
     case conversation(pane: String, before: String?, agent: String? = nil)
     /// Follows a pane's conversation as it grows, or stops.
@@ -121,6 +134,7 @@ nonisolated extension PhoneMessage: Encodable {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
         case submit, group, number, on, account, to
         case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, uploads, mime, size, insert, sha256, offset, length, panes
+        case line, removed, reviewed, action, reason
         case activityStart = "activity_start"
         case needsYou = "needs_you"
         case yourTurn = "your_turn"
@@ -248,6 +262,40 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode(pane, forKey: .pane)
             try container.encode(path, forKey: .path)
             try container.encode(scope, forKey: .scope)
+        case .review(let pane, let scope):
+            try container.encode("review", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(scope, forKey: .scope)
+        case .reviewComment(let pane, let path, let line, let removed, let text, let scope):
+            try container.encode("review_comment", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(path, forKey: .path)
+            try container.encodeIfPresent(line, forKey: .line)
+            if removed { try container.encode(true, forKey: .removed) }
+            try container.encode(text, forKey: .text)
+            try container.encode(scope, forKey: .scope)
+        case .reviewRemove(let pane, let id, let scope):
+            try container.encode("review_remove", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(id, forKey: .id)
+            try container.encode(scope, forKey: .scope)
+        case .reviewMark(let pane, let path, let reviewed, let scope):
+            try container.encode("review_mark", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(path, forKey: .path)
+            try container.encode(reviewed, forKey: .reviewed)
+            try container.encode(scope, forKey: .scope)
+        case .reviewFinding(let pane, let id, let action, let reason, let scope):
+            try container.encode("review_finding", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(id, forKey: .id)
+            try container.encode(action, forKey: .action)
+            try container.encodeIfPresent(reason, forKey: .reason)
+            try container.encode(scope, forKey: .scope)
+        case .reviewSend(let pane, let scope):
+            try container.encode("review_send", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(scope, forKey: .scope)
         case .conversation(let pane, let before, let agent):
             try container.encode("conversation", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -357,6 +405,8 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case delivery(id: String, pane: String, state: DeliveryState)
     case changes(Changes)
     case diff(FileDiff)
+    /// A pane's branch as a review.
+    case review(Review)
     case conversation(Conversation)
     case tickets(TicketList)
     /// A repo's open pull requests.
@@ -448,6 +498,8 @@ nonisolated extension MacMessage: Decodable {
             self = .changes(try Changes(from: decoder))
         case "diff":
             self = .diff(try FileDiff(from: decoder))
+        case "review":
+            self = .review(try Review(from: decoder))
         case "conversation":
             self = .conversation(try Conversation(from: decoder))
         case "tickets":
@@ -924,10 +976,14 @@ nonisolated enum CheckState: String, Decodable, Equatable, Sendable {
     }
 }
 
-/// Uncommitted changes, or everything since the branch left its base: the Changes tab's two views.
-nonisolated enum ChangeScope: String, Codable, Equatable, Sendable {
-    case uncommitted
+/// Uncommitted changes, or everything since the branch left its base: the Changes tab's two views;
+/// and the review's turn scopes, what the agent's last turn changed and what changed since the
+/// review was last looked at.
+nonisolated enum ChangeScope: String, Codable, Equatable, Sendable, CaseIterable {
     case branch
+    case lastTurn = "last_turn"
+    case sinceLastLooked = "since_last_looked"
+    case uncommitted
 }
 
 /// A pane's changed files.
