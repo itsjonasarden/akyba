@@ -93,7 +93,9 @@ private struct ReviewFiles: View {
                 Message(icon: "diff", title: String(localized: "Reading the review…"), words: String(localized: "The branch's changes are on their way from \(session.macName ?? session.mac.name).")) { EmptyView() }
             }
         }
-        .akybaScreen()
+        // Rows of files, turns and commits: on an iPad's width a column whose counts stay near the
+        // names, as the Mac's sidebar keeps them, instead of at the far edge.
+        .akybaScreen(readable: true)
     }
 
     private func title(_ review: Review?) -> String {

@@ -148,7 +148,8 @@ struct ReviewCommitScreen: View {
 
             if let branch { ToSendBar(review: branch) }
         }
-        .akybaScreen()
+        // A list of files, as the review's first page: a readable column on an iPad's width.
+        .akybaScreen(readable: true)
         .task { session.askCommit(model.paneID, commit: hash, scope: model.scope) }
     }
 }

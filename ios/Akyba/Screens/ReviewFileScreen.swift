@@ -50,7 +50,8 @@ struct ReviewFileScreen: View {
 
             if let review { ToSendBar(review: review) }
         }
-        .akybaScreen()
+        // In the review's column on an iPad, so its header and To send stay where the files' were.
+        .akybaScreen(readable: true)
         .task(id: model.scope) { session.askDiff(model.paneID, path: path, scope: model.scope, commit: commit) }
     }
 
