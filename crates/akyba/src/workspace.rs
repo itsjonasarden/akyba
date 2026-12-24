@@ -2736,6 +2736,10 @@ impl Workspace {
         let antigravity_tools = self.settings.antigravity_simulator_tools;
         let phone = self.settings.phone;
         let pane_view = self.settings.pane_view;
+        // The change goes on top of what's saved, not this window's copy from when it opened: what
+        // other parts of Akyba saved since (a hint put away, onboarding seen, a project remembered)
+        // would otherwise be written back over by the next change, quitting's included.
+        self.settings = settings::load();
         change(&mut self.settings);
         settings::save(&self.settings);
         // Every window shows its agents the same way, and a pane switched by hand goes back to it.

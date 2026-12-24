@@ -39,6 +39,28 @@ pub fn plan(data_dir: &Path, seen: u32) -> Plan {
     }
 }
 
+/// The name the Review stop is remembered by among the hints seen, once the tour has shown it or
+/// its card was put away; also the key its chip notes for the tour.
+pub const REVIEW_STOP: &str = "review";
+
+/// Whether the Review stop shows on its own, as a single card beside a pane's "Review" chip: for
+/// someone who took the tour before it had that stop (`onboarding_seen` at this version), the
+/// first time a chip is on screen. Never once it was seen, by the tour or as this card, and not
+/// with hints turned off. Someone who hasn't seen onboarding yet gets the stop in the tour instead.
+#[must_use]
+pub fn review_stop_due(onboarding_seen: u32, hints_seen: &[String], chip_on_screen: bool, hints_on: bool) -> bool {
+    onboarding_seen >= VERSION && chip_on_screen && hints_on && !hints_seen.iter().any(|seen| seen == REVIEW_STOP)
+}
+
+/// Remembers `key` among the hints seen; true when it's new, and the settings need saving.
+pub fn remember_seen(hints_seen: &mut Vec<String>, key: &str) -> bool {
+    if hints_seen.iter().any(|seen| seen == key) {
+        return false;
+    }
+    hints_seen.push(key.to_owned());
+    true
+}
+
 /// What someone who used Akyba before still lacks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "one yes or no per step of setup")]
@@ -145,6 +167,32 @@ mod tests {
         assert!(!is_first_run(dir.path()));
         assert_eq!(plan(dir.path(), 0), Plan::Short);
         assert_eq!(plan(dir.path(), VERSION), Plan::Nothing);
+    }
+
+    #[test]
+    fn the_review_stop_shows_once_to_someone_who_took_the_tour_before() {
+        let mut seen = vec!["needs-you".to_owned()];
+        // Took the tour before the stop existed: the first chip on screen brings the card.
+        assert!(review_stop_due(VERSION, &seen, true, true));
+        // No chip on screen, hints off, or onboarding still to come (the tour will show it): not now.
+        assert!(!review_stop_due(VERSION, &seen, false, true));
+        assert!(!review_stop_due(VERSION, &seen, true, false));
+        assert!(!review_stop_due(0, &seen, true, true));
+        // Put away: never again, and remembering it twice saves nothing.
+        assert!(remember_seen(&mut seen, REVIEW_STOP));
+        assert!(!review_stop_due(VERSION, &seen, true, true));
+        assert!(!remember_seen(&mut seen, REVIEW_STOP));
+        assert_eq!(seen, ["needs-you", REVIEW_STOP]);
+    }
+
+    #[test]
+    fn the_full_tour_showing_the_review_stop_means_no_card_after() {
+        // A new Mac: the tour shows the stop and remembers it, then onboarding is marked seen.
+        let mut seen = Vec::new();
+        assert!(remember_seen(&mut seen, REVIEW_STOP));
+        assert!(!review_stop_due(VERSION, &seen, true, true));
+        // A tour that left the stop out (no chip then) still owes it, the first time a chip shows.
+        assert!(review_stop_due(VERSION, &[], true, true));
     }
 
     #[test]
