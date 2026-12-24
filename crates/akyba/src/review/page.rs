@@ -222,6 +222,11 @@ impl ReviewPage {
             // A review opens where it reads best: the guide's overview, or its files without one.
             if loaded.guide.is_none() {
                 self.tab = Tab::Files;
+                if self.picked == Picked::Overview
+                    && let Some(first) = loaded.files.first()
+                {
+                    self.picked = Picked::File(first.path.clone());
+                }
             }
         }
         self.loaded = Some(loaded);
