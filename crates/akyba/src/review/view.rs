@@ -1,5 +1,4 @@
-                .child(div().flex_none().text_color(chrome::row_name()).child(chapter.title.clone()))
-                .child(div().min_w_0().truncate().text_color(theme::color(color::INK_MUTED)).child(files.join(", ")))//! The middle of the Review page: the top row (the branch, its pull request and author, a second
+//! The middle of the Review page: the top row (the branch, its pull request and author, a second
 //! agent's review, the scope, Approve and Merge), then a card with what's picked: the overview, or a
 //! chapter's, a file's or a turn's diff.
 
