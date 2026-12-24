@@ -343,8 +343,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 ## Terminals
 
-- Every terminal is a pane of its own, with its session's name at the top; there are no tabs
-  inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": the account it runs on ("Work account", once its agent has more than one), its issue, its pull request with the checks in
+- Every terminal is a pane of its own, with its session's name at the top (a second pane of the same
+  name is numbered, `acme-web 2`); there are no tabs inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": the account it runs on ("Work account", once its agent has more than one), its issue, its pull request with the checks in
   words, the preview, review comments, files other worktrees also change, its attempt, the
   same work in other repositories, its servers and the checks run there, each opening what it names. Then
   it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to
@@ -503,7 +503,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **To send** (the side panel, ⌘I): your comments, the findings you chose and GitHub's comments,
   each with ✕ to take it off, a note on the whole review, the agent in that checkout who gets them,
   and "Send 3 to agent", one message with each one's file, lines and code. With the agent working,
-  they wait until it finishes. ⌘E opens the file under the pointer at its line, in the editor beside
+  they wait until it finishes, under Waiting, even across a quit: at the next start they go to that
+  agent once its pane is back, or return to To send if it isn't. ⌘E opens the file under the pointer at its line, in the editor beside
   the review.
 
 ![The Review page: a chapter's diff, a second agent's finding under its line, and To send](images/review.png)

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// To send, as the Mac's right panel has it: the comments waiting to go, each to take off, who
-/// they go to, and the one button that sends them all to the pane's agent as one message.
+/// To send, as the Mac's right panel has it: the comments still to go, each to take off, those
+/// sent and waiting for the agent apart under them, who they go to, and the one button that sends
+/// them all to the pane's agent as one message.
 struct ReviewToSendSheet: View {
     @Environment(\.theme) private var theme
     let review: Review?
@@ -17,13 +18,15 @@ struct ReviewToSendSheet: View {
             SectionLabel(text: String(localized: "To send"), count: queued.count)
 
             ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(Array((queued + waiting).enumerated()), id: \.element.id) { index, comment in
-                        if index > 0 { Hairline() }
-                        Row(comment: comment, remove: remove)
+                VStack(alignment: .leading, spacing: Spacing.between) {
+                    if !queued.isEmpty { rows(queued) }
+                    // Sent, waiting for the agent to be idle: apart from what's still to send.
+                    if !waiting.isEmpty {
+                        SectionLabel(text: String(localized: "Waiting"), count: waiting.count)
+                            .padding(.top, queued.isEmpty ? 0 : Spacing.between)
+                        rows(waiting)
                     }
                 }
-                .panel()
             }
             .scrollBounceBehavior(.basedOnSize)
 
@@ -49,6 +52,17 @@ struct ReviewToSendSheet: View {
 }
 
 extension ReviewToSendSheet {
+    /// Comments in a panel, a hairline between each.
+    fileprivate func rows(_ comments: [Review.Comment]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(comments.enumerated()), id: \.element.id) { index, comment in
+                if index > 0 { Hairline() }
+                Row(comment: comment, remove: remove)
+            }
+        }
+        .panel()
+    }
+
     /// One comment: who and where, its words, and × while it can still be taken off.
     fileprivate struct Row: View {
         @Environment(\.theme) private var theme

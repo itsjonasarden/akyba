@@ -21,6 +21,7 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     let this = page.read(cx);
     let queued: Vec<Comment> =
         this.queued().into_iter().filter(|comment| comment.anchor != Anchor::Note).cloned().collect();
+    let waiting: Vec<Comment> = this.waiting().into_iter().cloned().collect();
     let sent: Vec<Comment> = this.sent().into_iter().cloned().collect();
     let count = this.queued().len();
     let head = div()
@@ -49,6 +50,14 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     for comment in &queued {
         list = list.child(item(page, this, comment, true));
     }
+    // Sent but not yet given to the agent, which is busy: apart from what it has, as it can still
+    // go back to To send if its pane closes.
+    if !waiting.is_empty() {
+        list = list.child(chrome::heading("Waiting", Some(waiting.len())));
+        for comment in &waiting {
+            list = list.child(item(page, this, comment, false));
+        }
+    }
     if !sent.is_empty() {
         list = list.child(chrome::heading("Sent", Some(sent.len())));
         for comment in &sent {
@@ -66,7 +75,7 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
 }
 
 /// One thing to send: who and where, its words, and ✕ to take it off.
-fn item(page: &Entity<ReviewPage>, this: &ReviewPage, comment: &Comment, waiting: bool) -> AnyElement {
+fn item(page: &Entity<ReviewPage>, this: &ReviewPage, comment: &Comment, queued: bool) -> AnyElement {
     let muted = theme::color(color::INK_MUTED);
     let (mark, who) = match &comment.author {
         Author::You => (chrome::icon("user", icon::SM, muted).into_any_element(), "You".to_owned()),
@@ -126,7 +135,7 @@ fn item(page: &Entity<ReviewPage>, this: &ReviewPage, comment: &Comment, waiting
                 .child(mark)
                 .child(div().flex_none().text_color(theme::color(color::INK)).child(who))
                 .child(div().flex_1().min_w_0().truncate().text_color(muted).child(place))
-                .when(waiting, |row| {
+                .when(queued, |row| {
                     row.child(
                         chrome::icon_button(SharedString::from(format!("review-unsend-{id}")), "x", true)
                             .size(px(akyba_design::size::CONTROL_SMALL))
@@ -138,7 +147,7 @@ fn item(page: &Entity<ReviewPage>, this: &ReviewPage, comment: &Comment, waiting
         .child(
             div()
                 .text_scale(text::LABEL)
-                .text_color(theme::color(if waiting { color::INK } else { color::INK_MUTED }))
+                .text_color(theme::color(if queued { color::INK } else { color::INK_MUTED }))
                 .child(text),
         )
         .children(

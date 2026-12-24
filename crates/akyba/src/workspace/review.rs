@@ -3,6 +3,8 @@
 //! agents, and handing what it sends to the agent's pane.
 
 use super::*;
+use akyba_core::review::sending;
+
 use crate::review::{ReviewEvent, ReviewPage, SendTarget, source};
 
 /// The review open in the window, and whether it's in front.
@@ -239,11 +241,9 @@ impl Workspace {
         if std::mem::replace(&mut self.reviewing.lines_seen, changes) != changes {
             self.read_review_lines(cx);
         }
+        Self::resume_left_waiting(cx);
         let Some(page) = self.review_in_front() else { return };
         let targets = self.review_targets(&page, cx);
-        if let Some(waiting) = page.update(cx, |page, _| page.left_waiting()) {
-            Self::resume_review(&waiting, &targets, cx);
-        }
         page.update(cx, |page, cx| {
             page.set_targets(targets);
             if std::mem::replace(&mut page.seen_changes, changes) != changes {
@@ -252,27 +252,53 @@ impl Workspace {
         });
     }
 
-    /// Comments a review had waiting when it was first read (left so when Akyba quit): sent again
-    /// through the outbox when their pane is still there with its agent, else put back in To send.
-    fn resume_review(waiting: &[akyba_core::review::Comment], targets: &[SendTarget], cx: &mut Context<Self>) {
-        if waiting.is_empty() {
+    /// Once per run, at the first window's first frame: comments any saved review still had waiting
+    /// for an agent when Akyba quit go to it again, whether or not anyone opens that review. Panes
+    /// are looked at once a second while their agents report in (`sending::Resume`); comments whose
+    /// agent doesn't turn up go back to To send.
+    fn resume_left_waiting(cx: &mut Context<Self>) {
+        static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if crate::spike::fake_review() || STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             return;
-        }
-        let panes: Vec<(u64, Agent)> = targets.iter().map(|target| (target.tab.0, target.agent)).collect();
-        let (again, gone) = akyba_core::review::sending::resume(waiting, &panes);
-        for (target, ids) in again {
-            crate::review::outbox::send(target, ids, None, cx);
         }
         let Some(data) = crate::settings::data_dir() else { return };
-        if gone.is_empty() {
-            return;
-        }
-        cx.background_spawn(async move {
-            for (target, ids) in gone {
-                let _ = akyba_core::review::sending::put_back_in(&data, &target.checkout, &ids, target.tab);
+        cx.spawn(async move |_, cx| {
+            let mut resume = cx.background_spawn(async move { sending::Resume::read(&data) }).await;
+            while !resume.is_done() {
+                let handed = cx.update(|cx| {
+                    let panes = agent_panes(cx);
+                    resume.step(|target| {
+                        let checkout = target.checkout.canonicalize().unwrap_or_else(|_| target.checkout.clone());
+                        sending::pane_now(&akyba_core::review::Target { checkout, ..target.clone() }, &panes)
+                    })
+                });
+                if !handed.again.is_empty() || !handed.gone.is_empty() {
+                    let again = cx
+                        .background_spawn(async move {
+                            for left in &handed.gone {
+                                let _ = sending::put_back_at(left);
+                            }
+                            let again: Vec<_> = handed
+                                .again
+                                .into_iter()
+                                .filter_map(|(left, now)| Some((sending::wait_again_at(&left, &now).ok()?, now)))
+                                .collect();
+                            // An open page reads its review again: what went back is in To send.
+                            crate::review::source::changed_elsewhere();
+                            again
+                        })
+                        .await;
+                    cx.update(|cx| {
+                        for (ids, now) in again {
+                            crate::review::outbox::send(now, ids, None, cx);
+                        }
+                    });
+                }
+                if resume.is_done() {
+                    break;
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
             }
-            // The page reads its review again, with them in To send.
-            crate::review::source::changed_elsewhere();
         })
         .detach();
     }
@@ -437,4 +463,23 @@ impl Workspace {
             self.back_to_agents(window, cx);
         }
     }
+}
+
+/// Every window's panes whose agent is known, with the checkouts it works in (its own and the
+/// worktree it went to), for comments left waiting at a quit to find their pane again.
+fn agent_panes(cx: &gpui_kit::App) -> Vec<(u64, Agent, PathBuf)> {
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let mut panes = Vec::new();
+    for (_, workspace) in super::all() {
+        let workspace = workspace.read(cx);
+        for tab in workspace.all_tabs() {
+            let Some(agent) = workspace.agent_in(tab) else { continue };
+            let own = workspace.checkouts.get(&tab).map(|checkout| checkout.root.clone());
+            let went = workspace.workplace(tab, cx).map(|place| place.checkout.clone());
+            for checkout in own.into_iter().chain(went) {
+                panes.push((tab.0, agent, canonical(&checkout)));
+            }
+        }
+    }
+    panes
 }

@@ -11,8 +11,8 @@ use akyba_core::agents::Agent;
 use akyba_core::agents::state::AgentState;
 use akyba_core::grid::layout::TabId;
 use akyba_core::review::{
-    Anchor, AskState, Author, Comment, Delivery, FileKind, Finding, FindingState, ReviewFile, Scope, Shown, Subject,
-    Target,
+    Anchor, AskState, Author, Comment, Delivery, FileKind, Finding, FindingState, Guide, ReviewFile, Scope, Shown,
+    Subject, Target,
 };
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -122,8 +122,6 @@ pub struct ReviewPage {
     reread: bool,
     /// Whether the scope was chosen here (or by a spike) rather than left as kept for the review.
     scope_chosen: bool,
-    /// Whether comments left waiting at the last quit have been handed back (`left_waiting`).
-    resumed: bool,
     /// The phone's changes seen so far (`source::changes_elsewhere`).
     pub seen_changes: u64,
     /// How wide To send's target dropdown is, as last drawn.
@@ -178,7 +176,6 @@ impl ReviewPage {
             send_width: gpui_kit::px(260.),
             reread: false,
             scope_chosen: false,
-            resumed: false,
             seen_changes: source::changes_elsewhere(),
             hovered: None,
             expanded: HashSet::new(),
@@ -258,6 +255,9 @@ impl ReviewPage {
                 }
             }
         }
+        // A file the new scope doesn't touch would leave the middle saying it has no changes.
+        let picked = std::mem::replace(&mut self.picked, Picked::Overview);
+        self.picked = still_shown(picked, &loaded.files, loaded.guide.as_ref(), self.tab);
         self.loaded = Some(loaded);
         self.files = files;
         self.show_picked(cx);
@@ -623,13 +623,14 @@ impl ReviewPage {
         self.comments.iter().filter(|comment| comment.delivery == Delivery::Queued).collect()
     }
 
-    /// Comments sent and not yet addressed, newest first.
+    /// Comments sent and waiting for their agent to take them, oldest first.
+    pub(super) fn waiting(&self) -> Vec<&Comment> {
+        self.comments.iter().filter(|comment| matches!(comment.delivery, Delivery::Waiting { .. })).collect()
+    }
+
+    /// Comments the agent was given and hasn't addressed yet, newest first.
     pub(super) fn sent(&self) -> Vec<&Comment> {
-        self.comments
-            .iter()
-            .rev()
-            .filter(|comment| matches!(comment.delivery, Delivery::Sent { .. } | Delivery::Waiting { .. }))
-            .collect()
+        self.comments.iter().rev().filter(|comment| matches!(comment.delivery, Delivery::Sent { .. })).collect()
     }
 
     // --- Findings -------------------------------------------------------------------------------
@@ -807,23 +808,6 @@ impl ReviewPage {
         let change = self.comments_now(&touched);
         self.keep(vec![change], cx);
         cx.notify();
-    }
-
-    /// Once the review is first read: the comments it has waiting for an agent, which may have been
-    /// left so when Akyba quit, for the window to send again or put back in To send. None before
-    /// and after.
-    pub fn left_waiting(&mut self) -> Option<Vec<Comment>> {
-        if self.resumed || self.loaded.is_none() || crate::spike::fake_review() {
-            return None;
-        }
-        self.resumed = true;
-        Some(
-            self.comments
-                .iter()
-                .filter(|comment| matches!(comment.delivery, Delivery::Waiting { .. }))
-                .cloned()
-                .collect(),
-        )
     }
 
     /// The agents in the checkout, as the window sees them; the target stays while it's among them.
@@ -1074,6 +1058,22 @@ pub(super) fn sidebar_order(files: &[ReviewFile]) -> Vec<&ReviewFile> {
     ordered
 }
 
+/// What stays picked once a new reading is in: a file no longer among `files` (the scope changed
+/// under it) gives way to the first one that is, as the sidebar's tab lists them.
+pub(super) fn still_shown(picked: Picked, files: &[ReviewFile], guide: Option<&Guide>, tab: Tab) -> Picked {
+    let Picked::File(path) = &picked else { return picked };
+    let shown = |path: &str| files.iter().any(|file| file.path == path);
+    if shown(path) {
+        return picked;
+    }
+    let in_guide = guide
+        .filter(|_| tab == Tab::Guide)
+        .and_then(|guide| guide.chapters.iter().flat_map(|chapter| &chapter.files).find(|path| shown(path)).cloned());
+    in_guide
+        .or_else(|| sidebar_order(files).first().map(|file| file.path.clone()))
+        .map_or(Picked::Overview, Picked::File)
+}
+
 /// Where a comment sits in the diff: under the line it's about.
 pub(super) fn position_of(anchor: &Anchor) -> Option<DiffLinePosition> {
     match anchor {
@@ -1093,4 +1093,51 @@ pub(super) fn now() -> i64 {
         .ok()
         .and_then(|since| i64::try_from(since.as_secs()).ok())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use akyba_core::review::{Chapter, FileStatus};
+
+    use super::*;
+
+    fn file(path: &str) -> ReviewFile {
+        ReviewFile {
+            path: path.to_owned(),
+            moved_from: None,
+            kind: FileKind::Code,
+            added: 1,
+            removed: 0,
+            status: FileStatus::Modified,
+            reviewed: false,
+        }
+    }
+
+    #[test]
+    fn a_scope_without_the_file_shown_moves_to_its_first_file() {
+        let picked = || Picked::File("src/login.ts".to_owned());
+        let uncommitted = [file("src/session.ts"), file("README.md"), file("api/routes.ts")];
+        assert_eq!(still_shown(picked(), &[file("src/login.ts")], None, Tab::Files), picked());
+        // The sidebar lists folders by name, top-level files last.
+        assert_eq!(still_shown(picked(), &uncommitted, None, Tab::Files), Picked::File("api/routes.ts".to_owned()));
+        let guide = Guide {
+            head: "abc".to_owned(),
+            title: String::new(),
+            summary: String::new(),
+            before: Vec::new(),
+            after: Vec::new(),
+            chapters: vec![Chapter {
+                title: "Sessions".to_owned(),
+                about: String::new(),
+                files: vec!["src/login.ts".to_owned(), "src/session.ts".to_owned()],
+            }],
+        };
+        assert_eq!(
+            still_shown(picked(), &uncommitted, Some(&guide), Tab::Guide),
+            Picked::File("src/session.ts".to_owned()),
+            "the guide's first file there"
+        );
+        assert_eq!(still_shown(picked(), &[], None, Tab::Files), Picked::Overview);
+        assert_eq!(still_shown(Picked::Chapter(0), &[], None, Tab::Guide), Picked::Chapter(0));
+    }
 }

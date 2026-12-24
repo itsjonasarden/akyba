@@ -916,11 +916,25 @@ impl Workspace {
     }
 
     /// A name typed by hand, else (when the setting is on) the session's or terminal's title,
-    /// else the folder the terminal is in.
+    /// else the folder the terminal is in. Two panes would often read the same (two agents in one
+    /// repo, before their sessions are named), and To send, a phone and notifications name panes
+    /// by it: a later pane with a name an earlier one has is numbered, `acme-web 2`.
     pub(super) fn tab_name(&self, tab: TabId, cx: &gpui_kit::App) -> String {
         if let Some(name) = self.names.get(&tab) {
             return name.clone();
         }
+        let name = self.automatic_name(tab, cx);
+        let earlier = self
+            .all_tabs()
+            .into_iter()
+            .filter(|other| other.0 < tab.0 && !self.names.contains_key(other))
+            .filter(|other| self.automatic_name(*other, cx) == name)
+            .count();
+        if earlier == 0 { name } else { format!("{name} {}", earlier + 1) }
+    }
+
+    /// A pane's name when none was typed: see [`Self::tab_name`].
+    fn automatic_name(&self, tab: TabId, cx: &gpui_kit::App) -> String {
         let Some(view) = self.terminals.get(&tab).map(|view| view.read(cx)) else { return "zsh".to_owned() };
         let codex = self.agent_in(tab) == Some(Agent::Codex);
         let title = self
