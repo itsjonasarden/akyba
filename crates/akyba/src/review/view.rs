@@ -14,7 +14,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::page::{Menu, Picked, ReviewPage};
+use super::page::{GuideRun, Menu, Picked, ReviewPage};
 use super::source;
 use crate::chrome;
 use crate::theme::TypeScale as _;
@@ -331,6 +331,14 @@ impl ReviewPage {
                 let time = turn.map(|turn| super::nav::clock(turn.ended));
                 (title_words(Some(format!("Turn {number}")), &asked, time), None, super::diff::render(self, cx))
             }
+            Picked::Commit(hash) => {
+                let commit =
+                    self.loaded.as_ref().and_then(|loaded| loaded.log.iter().find(|commit| commit.hash == *hash));
+                let subject = commit.map_or_else(String::new, |commit| commit.subject.clone());
+                let time = commit.map(|commit| super::nav::when(commit.time));
+                let short = hash.get(..7).unwrap_or(hash).to_owned();
+                (title_words(Some(short), &subject, time), None, super::diff::render(self, cx))
+            }
         };
         let body = if self.loaded.is_none() { quiet_middle("Reading the branch…") } else { body };
         let mark = match &self.picked {
@@ -394,9 +402,9 @@ impl ReviewPage {
     #[expect(clippy::too_many_lines, reason = "one part of the page, read top to bottom as it's drawn")]
     fn overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(loaded) = &self.loaded else { return quiet_middle("Reading the branch…") };
-        let Some(guide) = &loaded.guide else {
-            return quiet_middle("No guide for this branch yet. Its files are in the sidebar, in Files.");
-        };
+        let Some(guide) = &loaded.guide else { return self.no_guide(cx) };
+        let progress = matches!(self.guide_run, Some(GuideRun::Running { .. }))
+            .then(|| self.guide_progress("Making a new guide for the latest commit", cx));
         let chapters = self.chapters();
         let steps = chapters.iter().enumerate().map(|(at, (index, chapter))| {
             let index = *index;
@@ -480,6 +488,7 @@ impl ReviewPage {
                     .flex_col()
                     .max_w(px(760.)) // off-scale: a reading width
                     .gap(len(space::SPACE_3))
+                    .children(progress)
                     .child(
                         div().text_scale(text::TITLE).text_color(theme::color(color::INK)).child(guide.title.clone()),
                     )
@@ -513,6 +522,147 @@ impl ReviewPage {
                     }),
             )
             .into_any_element()
+    }
+}
+
+impl ReviewPage {
+    /// The overview of a branch with no guide yet: Make a guide (with the agent menu) and how long it
+    /// may take, the guide being made with a way to stop it, or why it wasn't, with Try again.
+    fn no_guide(&self, cx: &mut Context<Self>) -> AnyElement {
+        let estimate = self.loaded.as_ref().map(|loaded| source::guide_estimate(&loaded.files)).unwrap_or_default();
+        let (title, body): (&str, AnyElement) = match &self.guide_run {
+            Some(GuideRun::Running { .. }) => ("Making the guide…", self.guide_progress("", cx).into_any_element()),
+            Some(GuideRun::Failed { reason, .. }) => (
+                "The guide wasn't made",
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(len(space::SPACE_5))
+                    .child(chrome::problem(reason.clone()).text_scale(text::BODY))
+                    .child(self.guide_button("Try again", cx))
+                    .into_any_element(),
+            ),
+            None => (
+                "No guide for this branch yet",
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(len(space::SPACE_5))
+                    .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(format!(
+                        "An agent reads the branch and writes chapters to read it in order. {estimate}."
+                    )))
+                    .child(self.guide_button("Make a guide", cx))
+                    .into_any_element(),
+            ),
+        };
+        // Centred in the card, so the agent menu, which hangs from the button's right edge, opens
+        // under it rather than over the sidebar.
+        div()
+            .id("review-overview")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .p(len(space::SPACE_6))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .max_w(px(560.)) // off-scale: a reading width for a few lines
+                    .gap(len(space::SPACE_3))
+                    .text_center()
+                    .child(div().text_scale(text::TITLE).text_color(theme::color(color::INK)).child(title))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    /// The guide being made: the agent's mark, working blue, how long it may take, and Stop.
+    /// `words` say what's made when it isn't the first guide.
+    fn guide_progress(&self, words: &str, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let Some(GuideRun::Running { agent, started, .. }) = &self.guide_run else { return div() };
+        let minutes = self.loaded.as_ref().map_or(1, |loaded| {
+            akyba_core::review::guide::minutes(
+                loaded.files.len(),
+                loaded.files.iter().map(akyba_core::review::ReviewFile::lines).sum(),
+            )
+        });
+        let wait = if minutes == 1 { "about a minute".to_owned() } else { format!("about {minutes} minutes") };
+        // The sentence's first word, when it starts one.
+        let wait_starting = format!("A{}", &wait[1..]);
+        let who = source::short_name(*agent);
+        let said = if words.is_empty() {
+            format!(
+                "{who} has been reading the branch since {}. {wait_starting} for a branch this size.",
+                super::nav::clock(*started)
+            )
+        } else {
+            format!("{words}: {who}, {wait}.")
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_3))
+            .text_scale(text::BODY)
+            .child(chrome::agent_mark(*agent, icon::SM, theme::color(color::BLUE)))
+            .child(div().min_w_0().text_color(theme::color(color::INK_MUTED)).child(said))
+            .child(
+                chrome::button("review-guide-stop", "Stop", false)
+                    .flex_none()
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_guide(cx))),
+            )
+    }
+
+    /// Make a guide (or Try again) with the agent it would use, and beside it the menu of every
+    /// agent: the others first, the one that wrote the changes last.
+    fn guide_button(&self, words: &str, cx: &mut Context<Self>) -> AnyElement {
+        let agent = self.guide_agent(cx);
+        let author = self.loaded.as_ref().and_then(|loaded| loaded.author);
+        let open = self.menu == Some(Menu::Guide);
+        let split = chrome::split_button(
+            "review-make-guide",
+            format!("{words} with {}", source::short_name(agent)),
+            true,
+            open,
+            cx.listener(move |this, _, _, cx| this.make_guide(agent, cx)),
+            cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Guide, cx)),
+        );
+        let menu = open.then(|| {
+            let mut order: Vec<Agent> = Agent::ALL.into_iter().filter(|known| Some(*known) != author).collect();
+            order.extend(author);
+            let facts = order
+                .into_iter()
+                .map(|choice| {
+                    let page = cx.weak_entity();
+                    let fact = crate::shell::menu::Fact::new(
+                        chrome::agent_mark(choice, icon::SM, theme::color(color::INK_MUTED)),
+                        source::short_name(choice),
+                    )
+                    .act(move |_, cx| {
+                        let _ = page.update(cx, |page, cx| page.make_guide(choice, cx));
+                    });
+                    if Some(choice) == author { fact.tag("wrote these changes") } else { fact }
+                })
+                .collect();
+            let page = cx.weak_entity();
+            crate::shell::menu::render(
+                "review-guide-menu",
+                None,
+                facts,
+                Vec::new(),
+                |_, _, _| {},
+                move |_, cx| {
+                    let _ = page.update(cx, ReviewPage::close_menu);
+                },
+                cx,
+            )
+        });
+        div().relative().flex_none().child(split).children(menu).into_any_element()
     }
 }
 

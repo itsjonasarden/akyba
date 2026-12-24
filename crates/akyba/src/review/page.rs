@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use akyba_core::agents::Agent;
 use akyba_core::agents::state::AgentState;
+use akyba_core::assistants::wire::Stop;
 use akyba_core::grid::layout::TabId;
 use akyba_core::review::{
     Anchor, AskState, Author, Comment, Delivery, FileKind, Finding, FindingState, Guide, ReviewFile, Scope, Shown,
@@ -36,6 +37,30 @@ pub enum Picked {
     Chapter(usize),
     File(String),
     Turn(u32),
+    /// A commit on the branch, by its hash: what the Turns list shows where no turns were kept.
+    Commit(String),
+}
+
+impl Picked {
+    /// Whether it's one turn or commit, read on its own rather than at the scope.
+    pub fn is_one_step(&self) -> bool {
+        matches!(self, Self::Turn(_) | Self::Commit(_))
+    }
+}
+
+/// A guide being made, or one that wasn't.
+pub enum GuideRun {
+    Running {
+        agent: Agent,
+        /// When it started, in seconds since 1970.
+        started: i64,
+        /// Asked when the person stops it.
+        stop: Stop,
+    },
+    Failed {
+        agent: Agent,
+        reason: String,
+    },
 }
 
 /// A menu of the top row that's open.
@@ -43,6 +68,8 @@ pub enum Picked {
 pub enum Menu {
     Ask,
     Merge,
+    /// Which agent makes the guide.
+    Guide,
 }
 
 /// An agent working in the review's checkout: where To send can send.
@@ -110,6 +137,10 @@ pub struct ReviewPage {
     pub(super) comments: Vec<Comment>,
     pub(super) findings: Vec<Finding>,
     pub(super) ask: Option<AskState>,
+    /// The guide being made, or why it wasn't.
+    pub(super) guide_run: Option<GuideRun>,
+    /// Guides started so far, so a stopped one's late answer isn't taken for the next one's.
+    guide_tries: u64,
     pub(super) writing: Option<Writing>,
     /// The finding being dismissed, with the reason being typed.
     pub(super) dismissing: Option<(String, Entity<InputState>)>,
@@ -122,6 +153,8 @@ pub struct ReviewPage {
     reread: bool,
     /// Whether the scope was chosen here (or by a spike) rather than left as kept for the review.
     scope_chosen: bool,
+    /// Whether the sidebar's tab was chosen before the first reading: it stays, guide or not.
+    tab_chosen: bool,
     /// The phone's changes seen so far (`source::changes_elsewhere`).
     pub seen_changes: u64,
     /// How wide To send's target dropdown is, as last drawn.
@@ -168,6 +201,8 @@ impl ReviewPage {
             comments: Vec::new(),
             findings: Vec::new(),
             ask: None,
+            guide_run: None,
+            guide_tries: 0,
             writing: None,
             dismissing: None,
             noting: None,
@@ -176,6 +211,7 @@ impl ReviewPage {
             send_width: gpui_kit::px(260.),
             reread: false,
             scope_chosen: false,
+            tab_chosen: false,
             seen_changes: source::changes_elsewhere(),
             hovered: None,
             expanded: HashSet::new(),
@@ -197,6 +233,7 @@ impl ReviewPage {
     pub(super) fn shown(&self) -> Shown {
         match &self.picked {
             Picked::Turn(number) => Shown::Turn(*number),
+            Picked::Commit(hash) => Shown::Commit(hash.clone()),
             _ => Shown::Scope(self.scope),
         }
     }
@@ -204,7 +241,7 @@ impl ReviewPage {
     /// Reads the review again for what's shown, off the main thread. Until the first reading is in,
     /// a scope nobody chose here is the one kept for the review.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let kept_scope = !self.taken && !self.scope_chosen && !matches!(self.picked, Picked::Turn(_));
+        let kept_scope = !self.taken && !self.scope_chosen && !self.picked.is_one_step();
         let (subject, shown) = (self.subject.clone(), (!kept_scope).then(|| self.shown()));
         let expanded: Vec<String> = self.expanded.iter().cloned().collect();
         cx.spawn(async move |this, cx| {
@@ -235,7 +272,7 @@ impl ReviewPage {
             self.reviewed = loaded.files.iter().filter(|file| file.reviewed).map(|file| file.path.clone()).collect();
         }
         if first {
-            if !self.scope_chosen && !matches!(self.picked, Picked::Turn(_)) {
+            if !self.scope_chosen && !self.picked.is_one_step() {
                 self.scope = loaded.scope;
             }
             self.comments.clone_from(&loaded.comments);
@@ -246,7 +283,7 @@ impl ReviewPage {
                 self.reviewed.insert(file.path.clone());
             }
             // A review opens where it reads best: the guide's overview, or its files without one.
-            if loaded.guide.is_none() {
+            if loaded.guide.is_none() && !self.tab_chosen {
                 self.tab = Tab::Files;
                 if self.picked == Picked::Overview
                     && let Some(first) = sidebar_order(&loaded.files).first()
@@ -258,9 +295,17 @@ impl ReviewPage {
         // A file the new scope doesn't touch would leave the middle saying it has no changes.
         let picked = std::mem::replace(&mut self.picked, Picked::Overview);
         self.picked = still_shown(picked, &loaded.files, loaded.guide.as_ref(), self.tab);
+        // A guide for an older head, or none: one is made as the review opens, when the settings say so.
+        let make_guide = first
+            && loaded.make_guide
+            && !loaded.files.is_empty()
+            && loaded.guide.as_ref().is_none_or(|guide| guide.head != loaded.head);
         self.loaded = Some(loaded);
         self.files = files;
         self.show_picked(cx);
+        if make_guide && self.guide_run.is_none() {
+            self.make_guide(self.guide_agent(cx), cx);
+        }
         if first && crate::spike::is_automated() && std::env::var_os("AKYBA_REVIEW_DO").is_some() {
             // Once the window has drawn the page again and said which agents are in the checkout.
             cx.spawn(async move |this, cx| {
@@ -307,6 +352,7 @@ impl ReviewPage {
                     self.keep(vec![change], cx);
                 }
                 "send" => self.send(cx),
+                "guide" => self.make_guide(self.guide_agent(cx), cx),
                 _ => {}
             }
         }
@@ -326,8 +372,8 @@ impl ReviewPage {
             Picked::Overview => Vec::new(),
             Picked::Chapter(index) => self.chapter_files(*index).iter().filter_map(|file| find(&file.path)).collect(),
             Picked::File(path) => find(path).into_iter().collect(),
-            // A turn's own changes, the counted files first.
-            Picked::Turn(_) => {
+            // A turn's or commit's own changes, the counted files first.
+            Picked::Turn(_) | Picked::Commit(_) => {
                 let (counted, rest): (Vec<_>, Vec<_>) =
                     self.review_files().into_iter().partition(|file| file.kind.counted());
                 counted.iter().chain(&rest).filter_map(|file| find(&file.path)).collect()
@@ -388,7 +434,7 @@ impl ReviewPage {
     }
 
     pub fn pick(&mut self, picked: Picked, cx: &mut Context<Self>) {
-        let turn_changed = matches!(picked, Picked::Turn(_)) || matches!(self.picked, Picked::Turn(_));
+        let turn_changed = picked.is_one_step() || self.picked.is_one_step();
         let reload = turn_changed && picked != self.picked;
         self.picked = picked;
         self.writing = None;
@@ -402,19 +448,24 @@ impl ReviewPage {
 
     pub fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+        self.tab_chosen = true;
         match (tab, &self.picked) {
-            (Tab::Turns, Picked::Turn(_))
+            (Tab::Turns, Picked::Turn(_) | Picked::Commit(_))
             | (Tab::Guide | Tab::Files, Picked::Overview | Picked::Chapter(_) | Picked::File(_)) => {
                 cx.notify();
             }
+            // The last turn, or the last commit on a branch without turns.
             (Tab::Turns, _) => {
-                let last = self.loaded.as_ref().and_then(|loaded| loaded.turns.last()).map(|turn| turn.number);
+                let last = self.loaded.as_ref().and_then(|loaded| {
+                    let turn = loaded.turns.last().map(|turn| Picked::Turn(turn.number));
+                    turn.or_else(|| loaded.log.last().map(|commit| Picked::Commit(commit.hash.clone())))
+                });
                 match last {
-                    Some(number) => self.pick(Picked::Turn(number), cx),
+                    Some(picked) => self.pick(picked, cx),
                     None => cx.notify(),
                 }
             }
-            (_, Picked::Turn(_)) => self.pick(Picked::Overview, cx),
+            (_, Picked::Turn(_) | Picked::Commit(_)) => self.pick(Picked::Overview, cx),
         }
     }
 
@@ -422,7 +473,7 @@ impl ReviewPage {
         self.scope = scope;
         self.scope_chosen = true;
         self.keep(vec![source::Change::Scope(scope)], cx);
-        if matches!(self.picked, Picked::Turn(_)) {
+        if self.picked.is_one_step() {
             self.picked = Picked::Overview;
             self.tab = Tab::Guide;
         }
@@ -744,6 +795,66 @@ impl ReviewPage {
         .detach();
     }
 
+    // --- The guide ------------------------------------------------------------------------------
+
+    /// The agent a guide is made with: the one that last tried, else one of another kind than the
+    /// author (which reads code it didn't write more freshly), among the agents ready on this Mac.
+    pub(super) fn guide_agent(&self, cx: &gpui_kit::App) -> Agent {
+        if let Some(GuideRun::Failed { agent, .. } | GuideRun::Running { agent, .. }) = &self.guide_run {
+            return *agent;
+        }
+        let ready = crate::agents::agent_choice::ready(cx);
+        let author = self.loaded.as_ref().and_then(|loaded| loaded.author);
+        author
+            .and_then(|author| akyba_core::review::ask::default_reviewer(author, &ready))
+            .or_else(|| ready.first().copied())
+            .unwrap_or(Agent::Claude)
+    }
+
+    /// Has `agent` read the whole branch and write its guide, off the main thread: progress shows in
+    /// the Guide while Files stays usable, and the chapters replace it when it's done.
+    pub fn make_guide(&mut self, agent: Agent, cx: &mut Context<Self>) {
+        self.menu = None;
+        if matches!(self.guide_run, Some(GuideRun::Running { .. })) {
+            return;
+        }
+        let stop = Stop::default();
+        self.guide_tries += 1;
+        let (try_number, subject, asked) = (self.guide_tries, self.subject.clone(), stop.clone());
+        self.guide_run = Some(GuideRun::Running { agent, started: now(), stop });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let made = cx.background_spawn(async move { source::make_guide(agent, &subject, &asked) }).await;
+            let _ = this.update(cx, |this, cx| {
+                // Stopped, or a later one started: this answer is no one's.
+                let running = matches!(this.guide_run, Some(GuideRun::Running { .. }));
+                if !running || this.guide_tries != try_number {
+                    return;
+                }
+                match made {
+                    Ok(guide) => {
+                        this.guide_run = None;
+                        if let Some(loaded) = this.loaded.as_mut() {
+                            loaded.guide = Some(guide.clone());
+                        }
+                        this.keep(vec![source::Change::Guide(guide)], cx);
+                    }
+                    Err(reason) => this.guide_run = Some(GuideRun::Failed { agent, reason }),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Stops the guide being made.
+    pub fn stop_guide(&mut self, cx: &mut Context<Self>) {
+        if let Some(GuideRun::Running { stop, .. }) = self.guide_run.take() {
+            stop.ask();
+        }
+        cx.notify();
+    }
+
     // --- To send --------------------------------------------------------------------------------
 
     pub fn start_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1011,6 +1122,7 @@ impl ReviewPage {
     /// `AKYBA_REVIEW_OPEN_MENU`'s menu.
     pub fn spike(&mut self, cx: &mut Context<Self>) {
         if let Ok(tab) = std::env::var("AKYBA_REVIEW_TAB") {
+            self.tab_chosen = true;
             self.tab = match tab.as_str() {
                 "files" => Tab::Files,
                 "turns" => Tab::Turns,
@@ -1030,6 +1142,7 @@ impl ReviewPage {
                 "chapter" => Picked::Chapter(value.parse::<usize>().unwrap_or(1).saturating_sub(1)),
                 "file" => Picked::File(value.to_owned()),
                 "turn" => Picked::Turn(value.parse().unwrap_or(1)),
+                "commit" => Picked::Commit(value.to_owned()),
                 _ => Picked::Overview,
             };
         }
@@ -1039,8 +1152,15 @@ impl ReviewPage {
         self.menu = match std::env::var("AKYBA_REVIEW_OPEN_MENU").as_deref() {
             Ok("ask") => Some(Menu::Ask),
             Ok("merge") => Some(Menu::Merge),
+            Ok("guide") => Some(Menu::Guide),
             _ => None,
         };
+        if std::env::var("AKYBA_REVIEW_GUIDE").as_deref() == Ok("failed") {
+            self.guide_run = Some(GuideRun::Failed {
+                agent: Agent::Codex,
+                reason: "Codex stopped: its plan's limit is reached until 14:00.".to_owned(),
+            });
+        }
         self.reload(cx);
     }
 }

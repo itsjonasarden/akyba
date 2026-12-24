@@ -18,7 +18,12 @@
 //!   sidebar's tab, `AKYBA_REVIEW_SHOW=overview|chapter:2|file:src/middleware.ts|turn:4` what the
 //!   middle shows, `AKYBA_REVIEW_SCOPE=last-turn` its scope, `AKYBA_REVIEW_SPLIT=1` side by side,
 //!   `AKYBA_REVIEW_OPEN_MENU=ask|merge` opens that menu, `AKYBA_REVIEW_ASK=none|running` has no
-//!   second agent's review yet or one under way, and `AKYBA_REVIEW_BACK=1` goes back to the agents
+//!   second agent's review yet or one under way, `AKYBA_REVIEW_GUIDE=none|manual|failed` no guide
+//!   (being made by a made-up agent in `AKYBA_REVIEW_GUIDE_TAKES` seconds, not made, or a failed run;
+//!   `AKYBA_REVIEW_GUIDE_FAIL=1` makes a run fail), `AKYBA_REVIEW_TURNS=none` no turns but commits,
+//!   `AKYBA_REVIEW_BIG=1` 178 more files in long folders (`AKYBA_REVIEW_SHOW=commit:<hash>`,
+//!   `AKYBA_REVIEW_OPEN_MENU=guide` and `AKYBA_REVIEW_DO=guide` show a commit, open the guide's
+//!   agent menu and make a guide with the made-up agent), and `AKYBA_REVIEW_BACK=1` goes back to the agents
 //!   after opening it (the panes' Review chip). `AKYBA_REVIEW_OPEN=1` opens the real review of the
 //!   first pane's branch instead. In either, `AKYBA_REVIEW_DO=tick,note,send` ticks the first file,
 //!   writes a note and sends To send once it's read, and `AKYBA_REVIEW_ESCAPE_AFTER=4` presses Esc
