@@ -33,9 +33,9 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
   show. Someone who took the tour before it had the Review stop sees that stop once, beside the
   first pane with something to review. Got it puts one away for good; Settings → General turns them off.
 
-| ![Setup: Yin says one ready agent is enough, over the agents on this Mac, each ready or one click from it](images/setup.png) | ![The tour: an agent's pane lit, and Yin saying what its square means](images/tour.png) |
-| :--------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
-|                                                          **Setup**                                                           |                                      **The tour**                                       |
+| ![Setup: Yin says one ready agent is enough, over the agents on this Mac, each ready or one click from it](images/setup.png) | ![The tour: an agent's pane lit, and Yin saying what its square means](images/tour.png) | ![The tour's Review stop: a pane's Review chip lit, and Yin saying what Review is for](images/tour-review.png) |
+| :--------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------: |
+|                                                          **Setup**                                                           |                                      **The tour**                                       |                                           **The tour's Review stop**                                           |
 
 ## Agents
 
@@ -527,7 +527,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   whenever the sidebar is hidden); ⌘B then opens the sidebar over the middle. Both come back as the
   window widens, except a panel you hid yourself.
 
-![The Review page: a chapter's diff, a second agent's finding under its line, and To send](images/review.png)
+| ![The Review page's guide: what changed and why, its steps, and the path before and after](images/review-guide.png) | ![A chapter's diff: a second agent's finding and your comment under their lines, and To send beside them](images/review.png) |
+| :-----------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------: |
+|                                              **The guide's overview**                                               |                                                    **Reading a chapter**                                                     |
 
 - **Changes**: every changed file, for your uncommitted work or the whole branch, with a diff for
   each and checkboxes to stage them. The review icon at their top opens the branch's Review page (on
