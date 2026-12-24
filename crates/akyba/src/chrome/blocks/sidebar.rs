@@ -188,11 +188,56 @@ pub fn group_list(
             .overflow_y_scroll()
             .child(probe)
             .map(card_list)
-            // Every row is a row high with its words in its middle, the first and last too: the
-            // room over the first (the gap under the header) and under the last stays the list's,
-            // the same 2px each way, so no row's fill is taller on one side of its words. The
-            // sidebar's gap under it is taken in to that.
-            .mb(len(space::SPACE_0) - len(space::SPACE_1))
+            // Every row is a row high with its words in its middle, the first and last too, so no
+            // row's fill is taller on one side of its words. The last ends at the section line
+            // under the list, as the rows of every other list do: the sidebar's gap under it is
+            // taken in.
+            .mb(px(0.) - len(space::SPACE_1))
             .children(rows)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{
+        Empty, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
+        VisualTestContext, div, px, size,
+    };
+
+    /// The sidebar with `groups` rows and the Files / Changes tabs, as the workspace lays it out.
+    struct Sidebar {
+        groups: usize,
+    }
+
+    impl Render for Sidebar {
+        fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            let rows = (0..self.groups)
+                .map(|index| {
+                    let row = div().id(("group", index)).flex_none().h(px(akyba_design::size::ROW));
+                    if index + 1 == self.groups { row.debug_selector(|| "last group".to_owned()) } else { row }
+                })
+                .collect();
+            let groups = super::group_list(div().h(px(crate::chrome::CONTROL_HEIGHT)), Some(rows), None, Empty);
+            let switch = crate::chrome::tab_strip()
+                .child(crate::chrome::tab("files", true).flex_1().debug_selector(|| "files tab".to_owned()));
+            div().size_full().child(super::sidebar(div(), groups, switch, Some(div().into_any_element()), None, Empty))
+        }
+    }
+
+    /// The last group's row meets the section line under the groups, and the tabs stand right under
+    /// that line: no strip of card under the row or over the tabs, whatever the number of groups
+    /// (within the list's eight rows, so none scrolls).
+    #[test]
+    fn the_last_group_and_the_tabs_meet_the_line_between_them() {
+        for groups in [1, 3, 8] {
+            let mut app = TestAppContext::single();
+            app.update(gpui_kit::init);
+            let window = app.open_window(size(px(300.), px(800.)), move |_, _| Sidebar { groups });
+            let cx = &mut VisualTestContext::from_window(window.into(), &app);
+            cx.run_until_parked();
+            let row = cx.debug_bounds("last group").expect("the last group's row is drawn");
+            let tab = cx.debug_bounds("files tab").expect("the tab is drawn");
+            assert_eq!(tab.top() - row.bottom(), px(1.), "{groups} groups: only the 1pt line between them");
+        }
+    }
 }
