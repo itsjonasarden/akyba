@@ -1033,6 +1033,9 @@ impl ReviewPage {
                 _ => Picked::Overview,
             };
         }
+        if std::env::var_os("AKYBA_REVIEW_HIDDEN").is_some() {
+            self.hidden_open = true;
+        }
         if std::env::var_os("AKYBA_REVIEW_SPLIT").is_some() {
             self.diff.update(cx, |diff, cx| diff.set_mode(DiffMode::Split, cx));
         }

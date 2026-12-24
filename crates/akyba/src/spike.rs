@@ -16,7 +16,7 @@
 //!   fix-login-redirect into main, pull request #42, with turns, chapters, findings and comments)
 //!   instead of reading git or asking GitHub; `AKYBA_REVIEW_TAB=guide|files|turns` picks its
 //!   sidebar's tab, `AKYBA_REVIEW_SHOW=overview|chapter:2|file:src/middleware.ts|turn:4` what the
-//!   middle shows, `AKYBA_REVIEW_SCOPE=last-turn` its scope, `AKYBA_REVIEW_SPLIT=1` side by side,
+//!   middle shows, `AKYBA_REVIEW_SCOPE=last-turn` its scope, `AKYBA_REVIEW_SPLIT=1` side by side, `AKYBA_REVIEW_HIDDEN=1` unfolds its tests and generated files, `AKYBA_REVIEW_BIG=1` adds a big branch (long paths, thousands of lines), `AKYBA_REVIEW_EMPTY=1` starts with nothing in To send,
 //!   `AKYBA_REVIEW_OPEN_MENU=ask|merge` opens that menu, `AKYBA_REVIEW_ASK=none|running` has no
 //!   second agent's review yet or one under way, and `AKYBA_REVIEW_BACK=1` goes back to the agents
 //!   after opening it (the panes' Review chip). `AKYBA_REVIEW_OPEN=1` opens the real review of the
