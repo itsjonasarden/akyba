@@ -12,6 +12,7 @@ pub mod guide;
 pub mod model;
 pub mod moves;
 pub mod outline;
+pub mod patch;
 pub mod scope;
 pub mod store;
 pub mod turns;
