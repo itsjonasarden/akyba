@@ -5,7 +5,7 @@
 //! agents are in front, so coming back finds it where it was.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -15,7 +15,7 @@ use akyba_core::assistants::wire::Stop;
 use akyba_core::grid::layout::TabId;
 use akyba_core::review::{
     Anchor, AskState, Author, Comment, Delivery, FileKind, Finding, FindingState, Guide, ReviewFile, Scope, Shown,
-    Subject, Target, delivery, pathway::CodeAt,
+    Subject, Target, delivery, file_list, pathway::CodeAt,
 };
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -129,8 +129,8 @@ pub struct ReviewPage {
     pub(super) scope: Scope,
     /// The files ticked as reviewed, by path.
     pub(super) reviewed: HashSet<String>,
-    /// Tests and generated files unfolded in the guide.
-    pub(super) hidden_open: bool,
+    /// The groups of tests and generated files a person opened or closed in the sidebar.
+    pub(super) opened: BTreeMap<file_list::Group, bool>,
     pub(super) menu: Option<Menu>,
     /// What the last action did, on the title row for a while ("Approved #42").
     pub(super) said: Option<String>,
@@ -215,7 +215,7 @@ impl ReviewPage {
             picked: Picked::Overview,
             scope: Scope::WholeBranch,
             reviewed: HashSet::new(),
-            hidden_open: false,
+            opened: BTreeMap::new(),
             menu: None,
             said: None,
             problem: None,
@@ -444,6 +444,12 @@ impl ReviewPage {
     /// Tests, generated files and lock files in what's shown: left out of the count.
     pub(super) fn hidden_files(&self) -> Vec<ReviewFile> {
         self.review_files().into_iter().filter(|file| !file.kind.counted()).collect()
+    }
+
+    /// Opens a group of the sidebar's files, or closes it.
+    pub(super) fn toggle_group(&mut self, group: file_list::Group, open: bool, cx: &mut Context<Self>) {
+        self.opened.insert(group, !open);
+        cx.notify();
     }
 
     /// Lines left to read and lines in all, of what's shown.
@@ -1217,7 +1223,7 @@ impl ReviewPage {
             };
         }
         if std::env::var_os("AKYBA_REVIEW_HIDDEN").is_some() {
-            self.hidden_open = true;
+            self.opened = file_list::Group::ALL.map(|group| (group, true)).into();
         }
         if std::env::var_os("AKYBA_REVIEW_SPLIT").is_some() {
             self.diff.update(cx, |diff, cx| diff.set_mode(DiffMode::Split, cx));
@@ -1238,17 +1244,10 @@ impl ReviewPage {
     }
 }
 
-/// Files in the order the sidebar's Files lists them: by folder, the folders by name and files at
-/// the top level last, each folder's files in the patch's order.
+/// Files in the order the sidebar's Files lists them: the code by path, then the tests and the
+/// generated files, folded or not.
 pub(super) fn sidebar_order(files: &[ReviewFile]) -> Vec<&ReviewFile> {
-    let folder = |file: &ReviewFile| file.path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
-    let mut ordered: Vec<&ReviewFile> = files.iter().collect();
-    // A stable sort: within a folder, files keep the patch's order.
-    ordered.sort_by(|a, b| {
-        let (a, b) = (folder(a), folder(b));
-        a.is_empty().cmp(&b.is_empty()).then_with(|| a.cmp(&b))
-    });
-    ordered
+    file_list::order(files)
 }
 
 /// What stays picked once a new reading is in: a file no longer among `files` (the scope changed
