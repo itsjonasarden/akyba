@@ -134,24 +134,27 @@ fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, indent: bool, picked: 
             icon::SM,
             theme::color(color::INK_MUTED),
         ))
+        // The name takes the room it needs and the folder what's left, each cut short with an
+        // ellipsis (the folder first) before the counts, which keep theirs.
         .child(
             div()
                 .flex()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .items_baseline()
                 .gap(len(space::SPACE_2))
                 .child(
                     div()
-                        .flex_none()
-                        .max_w_full()
+                        .flex_shrink(1.)
+                        .min_w_0()
                         .truncate()
                         .text_color(if file.kind.counted() { chrome::row_name() } else { chrome::row_quiet() })
                         .when(gone, gpui_kit::Styled::line_through)
                         .child(name),
                 )
                 .when(folder && !dir.is_empty(), |names| {
-                    names.child(chrome::tag(dir).text_scale(text::META).min_w_0().truncate())
+                    names.child(chrome::tag(dir).text_scale(text::META).flex_1().min_w_0().truncate())
                 }),
         )
         .child(crate::git::changes_view::stats(file.added, file.removed))
@@ -182,7 +185,7 @@ fn guide(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
         row("review-overview-row", this.picked == Picked::Overview)
             .child(chrome::icon("book-open", icon::SM, theme::color(color::INK_MUTED)))
             .child(div().flex_none().text_color(chrome::row_name()).child("Overview"))
-            .child(chrome::tag("What changed and why").text_scale(text::META).min_w_0().truncate())
+            .child(chrome::tag("What changed and why").text_scale(text::META).flex_shrink(1.).min_w_0().truncate())
             .on_click(move |_, _, cx| overview.update(cx, |page, cx| page.pick(Picked::Overview, cx)))
             .into_any_element(),
     );
@@ -233,8 +236,9 @@ fn guide(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
         rows.push(
             row("review-hidden", false)
                 .child(chrome::fold_chevron(open))
-                .child(div().flex_none().text_color(chrome::row_quiet()).child("Tests and generated"))
-                .child(chrome::tag(files).text_scale(text::META).flex_1().min_w_0().truncate())
+                // The title gives way; how many files and lines are never cut.
+                .child(div().flex_1().min_w_0().truncate().text_color(chrome::row_quiet()).child("Tests and generated"))
+                .child(chrome::tag(files).text_scale(text::META))
                 .child(count(lines.to_string()))
                 .tooltip(chrome::tip("Tests and generated files, left out of the count"))
                 .on_click(move |_, _, cx| {
