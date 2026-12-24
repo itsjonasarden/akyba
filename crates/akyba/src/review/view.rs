@@ -604,8 +604,8 @@ impl ReviewPage {
             .flex()
             .when(!across, gpui_kit::Styled::flex_col)
             .gap(len(space::SPACE_4))
-            // The headings and the rows' words line up with the overview's words, as the chapters'
-            // rows above do; the problem's red bar stands in the margin.
+            // The rows' words line up with the overview's words, as the chapters' rows above do; the
+            // problem's red bar stands in the margin.
             .mx(len(-space::SPACE_3))
             .child(self.path_probe())
             .children(before)
@@ -614,8 +614,10 @@ impl ReviewPage {
             .into_any_element()
     }
 
-    /// One side of the path, under its heading. `first` is its first step's place among the
-    /// guide's steps, before then after, as `path_code` keeps them.
+    /// One side of the path, under its label. `first` is its first step's place among the
+    /// guide's steps, before then after, as `path_code` keeps them. The label is a level under the
+    /// section's heading, so it isn't another one: in words and ink, and it starts where the
+    /// steps' identifiers do, past the row's padding, the rail and its gap.
     fn path_side(
         &self,
         (label, id): (&'static str, &'static str),
@@ -628,7 +630,16 @@ impl ReviewPage {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(chrome::heading(label, None).pt_0())
+            .child(
+                div()
+                    .pl(len(space::SPACE_3 + RAIL + space::SPACE_3))
+                    .pr(len(space::SPACE_3))
+                    .pb(len(space::SPACE_1))
+                    .text_scale(text::LABEL)
+                    .font_weight(theme::name_weight())
+                    .text_color(theme::color(color::INK))
+                    .child(label),
+            )
             .children(steps.iter().zip(pathway::rows(steps)).enumerate().map(|(at, (step, row))| {
                 let code = self.path_code.get(first + at).cloned().flatten();
                 path_step((id, at), step, row, code, cx)
