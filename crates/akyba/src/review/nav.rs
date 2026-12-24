@@ -161,12 +161,18 @@ fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, indent: bool, picked: 
             theme::color(color::INK_MUTED),
         ))
         // The name takes the room it needs and the folder what's left, each cut short with an
-        // ellipsis (the folder first) before the counts, which keep theirs.
+        // ellipsis (the folder first) before the counts, which keep theirs. A folder with less room
+        // than a few letters would be a lone "…": it wraps to a second line instead, which the one
+        // line's height hides, so a long name stands alone.
         .child(
             div()
                 .flex()
+                .flex_wrap()
+                .content_start()
                 .flex_1()
                 .min_w_0()
+                .h(px(text::LABEL.line_height))
+                .line_height(px(text::LABEL.line_height))
                 .overflow_hidden()
                 .items_baseline()
                 .gap(len(space::SPACE_2))
@@ -180,7 +186,7 @@ fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, indent: bool, picked: 
                         .child(name),
                 )
                 .when(folder && !dir.is_empty(), |names| {
-                    names.child(chrome::tag(dir).text_scale(text::META).flex_1().min_w_0().truncate())
+                    names.child(chrome::tag(dir).text_scale(text::META).flex_1().min_w(len(space::SPACE_6)).truncate())
                 }),
         )
         .child(crate::git::changes_view::stats(file.added, file.removed))
