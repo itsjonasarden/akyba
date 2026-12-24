@@ -50,7 +50,7 @@ pub use primitives::icon_button::{clear_button, close_square, corner_button, ico
 pub use primitives::outline::{hover_outline, notice_outline, picked_fill, primary_surface, raised, selection};
 pub use primitives::row::{
     dropdown_row, dropdown_row_with, fold_chevron, fold_line, group_row, group_row_end, list_item, menu_check,
-    menu_label, menu_line, menu_list, menu_row, menu_separator, menu_shortcut,
+    menu_label, menu_line, menu_list, menu_row, menu_separator, menu_shortcut, opens,
 };
 pub use primitives::tab::{tab, tab_close};
 pub use primitives::text::{
@@ -125,6 +125,15 @@ pub fn digit_width(style: akyba_design::TextStyle, cx: &App) -> Pixels {
 pub fn text_width(words: &str, style: akyba_design::TextStyle, weight: FontWeight, cx: &App) -> Pixels {
     let run = text_run(words, weight);
     gpui_kit::WindowTextSystem::new(cx.text_system().clone()).layout_line(words, px(style.size), &[run], None).width
+}
+
+/// How wide `code` is in code's face at `style`'s size and `weight`.
+pub fn code_width(code: &str, style: akyba_design::TextStyle, weight: FontWeight, cx: &App) -> Pixels {
+    let run = gpui_kit::TextRun {
+        font: gpui_kit::Font { weight, ..gpui_kit::font(akyba_design::font::MONO) },
+        ..text_run(code, weight)
+    };
+    gpui_kit::WindowTextSystem::new(cx.text_system().clone()).layout_line(code, px(style.size), &[run], None).width
 }
 
 fn text_run(words: &str, weight: FontWeight) -> gpui_kit::TextRun {

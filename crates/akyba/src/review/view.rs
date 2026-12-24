@@ -1,4 +1,5 @@
-//! The middle of the Review page: the top row (the branch, its pull request and author, a second
+                .child(div().flex_none().text_color(chrome::row_name()).child(chapter.title.clone()))
+                .child(div().min_w_0().truncate().text_color(theme::color(color::INK_MUTED)).child(files.join(", ")))//! The middle of the Review page: the top row (the branch, its pull request and author, a second
 //! agent's review, the scope, Approve and Merge), then a card with what's picked: the overview, or a
 //! chapter's, a file's or a turn's diff.
 
@@ -6,7 +7,7 @@ use std::fmt::Write as _;
 
 use akyba_core::agents::Agent;
 use akyba_core::git::pull_request::ChecksState;
-use akyba_core::review::{AskState, Scope};
+use akyba_core::review::{AskState, Scope, pathway};
 use akyba_design::{color, icon, space, text};
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::{
@@ -403,7 +404,6 @@ impl ReviewPage {
     }
 
     /// What changed and why, in the guide's words: its steps, and the path before and after.
-    #[expect(clippy::too_many_lines, reason = "one part of the page, read top to bottom as it's drawn")]
     fn overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(loaded) = &self.loaded else { return quiet_middle("Reading the branch…") };
         let Some(guide) = &loaded.guide else { return self.no_guide(cx) };
@@ -428,47 +428,19 @@ impl ReviewPage {
                         .text_color(theme::color(color::INK_FAINT))
                         .child(format!("{:02}", at + 1)),
                 )
-                .child(div().flex_none().text_color(chrome::row_name()).child(chapter.title.clone()))
-                .child(div().min_w_0().truncate().text_color(theme::color(color::INK_MUTED)).child(files.join(", ")))
+                // The title gives way only once the files have no room left, so a narrow card cuts
+                // neither off its right edge.
+                .child(div().min_w_0().truncate().text_color(chrome::row_name()).child(chapter.title.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme::color(color::INK_MUTED))
+                        .child(files.join(", ")),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.pick(Picked::Chapter(index), cx)))
         });
-        let path = |label: &'static str, steps: &[akyba_core::review::PathStep]| {
-            div()
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_3))
-                .child(div().w(px(96.)).flex_none().text_color(theme::color(color::INK_MUTED)).child(label)) // off-scale: the labels' column
-                .children(steps.iter().enumerate().flat_map(|(at, step)| {
-                    let arrow = (at > 0).then(|| {
-                        chrome::icon("chevron-right", icon::SM, theme::color(color::INK_FAINT)).into_any_element()
-                    });
-                    let words = div()
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_2))
-                        .text_color(theme::color(if step.wrong { color::INK } else { color::INK_MUTED }))
-                        .when(step.wrong, |words| {
-                            words.child(chrome::icon("circle-alert", icon::SM, theme::color(color::RED)))
-                        })
-                        .child(step.words.clone());
-                    let card = div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .gap(len(space::SPACE_1))
-                        .px(len(space::SPACE_4))
-                        .py(len(space::SPACE_3))
-                        .child(chrome::surface(chrome::line::control(), gpui_kit::transparent_black(), 1.))
-                        .child(
-                            div()
-                                .font_family(akyba_design::font::MONO)
-                                .text_color(theme::color(color::INK))
-                                .child(step.label.clone()),
-                        )
-                        .child(words);
-                    arrow.into_iter().chain([card.into_any_element()])
-                }))
-        };
         let hidden = self.hidden_files().len();
         let open = self.open_findings();
         let mut footnote = String::new();
@@ -505,14 +477,20 @@ impl ReviewPage {
                     .child(chrome::heading("Steps", None).px_0())
                     .child(div().flex().flex_col().mx(len(-space::SPACE_3)).text_scale(text::LABEL).children(steps))
                     .when(!guide.before.is_empty() || !guide.after.is_empty(), |overview| {
+                        let before = (!guide.before.is_empty())
+                            .then(|| self.path(("Before", "review-path-before"), &guide.before, 0, cx));
+                        let after = (!guide.after.is_empty())
+                            .then(|| self.path(("After", "review-path-after"), &guide.after, guide.before.len(), cx));
                         overview.child(chrome::heading("The path, before and after", None).px_0()).child(
                             div()
+                                .relative()
                                 .flex()
                                 .flex_col()
-                                .gap(len(space::SPACE_3))
+                                .gap(len(space::SPACE_5))
                                 .text_scale(text::LABEL)
-                                .when(!guide.before.is_empty(), |paths| paths.child(path("Before", &guide.before)))
-                                .when(!guide.after.is_empty(), |paths| paths.child(path("After", &guide.after))),
+                                .child(self.path_probe())
+                                .children(before)
+                                .children(after),
                         )
                     })
                     .when(!footnote.is_empty(), |overview| {
@@ -527,6 +505,152 @@ impl ReviewPage {
             )
             .into_any_element()
     }
+}
+
+/// The column the path's labels ("Before") stand in, beside its boxes.
+const PATH_LABEL: f32 = 96.;
+/// The narrowest a path's box may be before the path stands one box a line.
+const PATH_NARROWEST: f32 = 140.;
+
+impl ReviewPage {
+    /// One path of the guide, before or after: its boxes in as many lines as the overview's width
+    /// needs (`pathway::place`), each line's boxes as tall as its tallest, or one box a line with
+    /// the arrows pointing down when it's narrow. `first` is its first box's place among the
+    /// guide's boxes, before then after, as `path_code` keeps them.
+    fn path(
+        &self,
+        (label, id): (&'static str, &'static str),
+        steps: &[akyba_core::review::PathStep],
+        first: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let natural: Vec<f32> = steps.iter().map(|step| box_width(step, cx)).collect();
+        // Before the first frame has measured the room, the reading width stands in.
+        let width = Some(self.path_room.get()).filter(|width| *width > 0.).unwrap_or(760.);
+        let placement = pathway::place(
+            &natural,
+            pathway::Room { width, label: PATH_LABEL, arrow: icon::SM, gap: space::SPACE_3, narrowest: PATH_NARROWEST },
+        );
+        let mut boxes: Vec<Option<AnyElement>> = steps
+            .iter()
+            .enumerate()
+            .map(|(at, step)| {
+                let code = self.path_code.get(first + at).cloned().flatten();
+                Some(path_box((id, at), step, placement.widths[at], code, cx))
+            })
+            .collect();
+        let faint = theme::color(color::INK_FAINT);
+        let name = div().flex_none().text_color(theme::color(color::INK_MUTED)).child(label);
+        if placement.column {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(len(space::SPACE_2))
+                .child(name)
+                .children(boxes.into_iter().enumerate().flat_map(|(at, card)| {
+                    // The arrow down sits under the boxes' words, where they start.
+                    let arrow = (at > 0).then(|| {
+                        div()
+                            .pl(len(space::SPACE_4))
+                            .child(chrome::icon("chevron-down", icon::SM, faint))
+                            .into_any_element()
+                    });
+                    arrow.into_iter().chain(card)
+                }))
+                .into_any_element();
+        }
+        let lines = placement.lines.iter().map(|line| {
+            div().flex().gap(len(space::SPACE_3)).children(line.clone().flat_map(|at| {
+                let arrow = (at > 0).then(|| {
+                    div().flex().items_center().child(chrome::icon("chevron-right", icon::SM, faint)).into_any_element()
+                });
+                arrow.into_iter().chain(boxes[at].take())
+            }))
+        });
+        div()
+            .flex()
+            .items_start()
+            .gap(len(space::SPACE_3))
+            // On the first line of the boxes' words.
+            .child(name.w(px(PATH_LABEL)).pt(len(space::SPACE_3)))
+            .child(div().flex().flex_col().min_w_0().gap(len(space::SPACE_3)).children(lines))
+            .into_any_element()
+    }
+
+    /// An unseen box over the paths that notes how wide they may be, and draws again when that
+    /// changed, so the boxes are placed for the width the overview has now.
+    fn path_probe(&self) -> impl IntoElement + use<> {
+        let room = self.path_room.clone();
+        gpui_kit::canvas(
+            move |bounds, window, _| {
+                let width = f32::from(bounds.size.width);
+                if (room.get() - width).abs() > 0.5 {
+                    room.set(width);
+                    window.refresh();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+}
+
+/// A box of the path: the code-ish label over a few words, `width` wide, the words wrapping in it.
+/// A box that names code in the branch opens it, and only such a box answers the pointer.
+fn path_box(
+    id: (&'static str, usize),
+    step: &akyba_core::review::PathStep,
+    width: f32,
+    code: Option<pathway::CodeAt>,
+    cx: &mut Context<ReviewPage>,
+) -> AnyElement {
+    let words = div()
+        .flex()
+        .items_start()
+        .gap(len(space::SPACE_2))
+        .text_color(theme::color(if step.wrong { color::INK } else { color::INK_MUTED }))
+        .when(step.wrong, |words| {
+            words.child(div().flex().flex_none().items_center().h(px(text::LABEL.line_height)).child(chrome::icon(
+                "circle-alert",
+                icon::SM,
+                theme::color(color::RED),
+            )))
+        })
+        .child(div().flex_1().min_w_0().child(step.words.clone()));
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(width))
+        .gap(len(space::SPACE_1))
+        .px(len(space::SPACE_4))
+        .py(len(space::SPACE_3))
+        .child(chrome::surface(chrome::line::control(), gpui_kit::transparent_black(), 1.))
+        .child(
+            div().font_family(akyba_design::font::MONO).text_color(theme::color(color::INK)).child(step.label.clone()),
+        )
+        .child(words)
+        .when_some(code, |card, code| {
+            chrome::opens(card).on_click(cx.listener(move |this, _, window, cx| this.open_code(&code, window, cx)))
+        })
+        .into_any_element()
+}
+
+/// How wide a path's box is with its label and its words each on one line: the label in code's
+/// face, the words (after the mark of a wrong step) in the interface's, and the box's padding and
+/// stroke.
+fn box_width(step: &akyba_core::review::PathStep, cx: &gpui_kit::App) -> f32 {
+    let weight = theme::text_weight();
+    let label = chrome::code_width(&step.label, text::LABEL, weight, cx);
+    let mark = if step.wrong { icon::SM + space::SPACE_2 } else { 0. };
+    let words = f32::from(chrome::text_width(&step.words, text::LABEL, weight, cx)) + mark;
+    // A point over, so words exactly as wide as the room don't wrap on a rounding.
+    f32::from(label).max(words) + 2. * space::SPACE_4 + 2. + 1.
 }
 
 impl ReviewPage {

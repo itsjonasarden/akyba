@@ -487,7 +487,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   since you last looked, or what's uncommitted), and, for a pull request, **Approve** and **Merge**
   (squash, a merge commit or rebase, those the repository allows, after asking).
 - **Guide, Files, Turns** (the sidebar, ⌘B): the guide's overview (what changed and why, its steps,
-  and the path before and after) and its chapters in reading order, each unfolding to its files, with
+  and the path before and after, where a box that names a function or type opens its chapter at
+  that code) and its chapters in reading order, each unfolding to its files, with
   tests and generated files folded away and left out of the count; every file, by folder; or the
   author's turns, what each was asked and when, with a line where you last looked. On a branch whose
   work wasn't done in Akyba's panes, Turns becomes **Commits**: each commit past the base with its
