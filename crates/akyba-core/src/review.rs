@@ -3,10 +3,15 @@
 //! draw from here.
 
 pub mod addressed;
+pub mod ask;
 pub mod delivery;
 pub mod files;
+pub mod findings;
 pub mod github;
+pub mod guide;
 pub mod model;
+pub mod moves;
+pub mod outline;
 pub mod scope;
 pub mod store;
 pub mod turns;
