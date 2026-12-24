@@ -1200,9 +1200,10 @@ impl Phones {
                 let (folder, _) = reading(&pane, cx);
                 resolve_conflicts(Rc::clone(&self.server), client, pane, folder, cx);
             }
-            FromPhone::Diff { pane, path, scope } => {
+            FromPhone::Diff { pane, path, scope, commit } => {
                 let (folder, _) = reading(&pane, cx);
-                crate::phone::data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
+                let wanted = crate::phone::data::Wanted { path, scope, commit };
+                crate::phone::data::diff(Rc::clone(&self.server), client, pane, folder, wanted, cx);
             }
             FromPhone::Chat { pane, follow } => self.follow_chat(client, pane, follow, cx),
             FromPhone::Chats { follow, panes } => self.follow_chats(client, follow, panes, cx),

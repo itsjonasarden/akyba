@@ -26,7 +26,7 @@ import Foundation
 /// `-akybaOpenAssistant list|<id>` the assistants or one's conversation (`-akybaAssistantPage
 /// settings|learned` a page of it, `-akybaEditReply YES` its held reply's words to change, `-akybaShowExactCall YES`
 /// its held call as it's sent),
-/// `-akybaOpenReview YES` a pane's review (`diff` its first file, `comment` writing on a line, `send` To send),
+/// `-akybaOpenReview YES` a pane's review (`diff` its first file, `comment` writing on a line, `commit` its first commit's files, `send` To send),
 /// `-akybaShowCommands YES` a pane's commands, `-akybaShowAttachments YES` attachments of each kind and
 /// stage, and `-akybaShowAgent <id>` that subagent's conversation. `-akybaFakeWaiting YES` has a real
 /// Mac's first pane ask for a permission, `-akybaFakeChat YES` gives its panes a made-up

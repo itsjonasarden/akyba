@@ -47,6 +47,14 @@ struct ReviewTests {
         #expect(review.turns.map(\.ended) == [Date(timeIntervalSince1970: 1_798_000_600), Date(timeIntervalSince1970: 1_798_001_200)])
         #expect(review.turns.map(\.asked) == ["Retry failed uploads", nil])
         #expect(review.turns.map(\.files) == [2, 1])
+        // The commit no turn made, listed under Commits.
+        #expect(review.commits.map(\.hash) == ["c0ffee1234567890c0ffee1234567890c0ffee12"])
+        #expect(review.commits.map(\.shortHash) == ["c0ffee1"])
+        #expect(review.commits.map(\.subject) == ["Bump the lock file"])
+        #expect(review.commits.map(\.time) == [Date(timeIntervalSince1970: 1_798_000_900)])
+        #expect(review.commits.map(\.files) == [1])
+        #expect(review.commits.map(\.added) == [1] && review.commits.map(\.removed) == [1])
+        #expect(review.commit == nil)
 
         let comments = review.comments
         #expect(comments.map(\.id) == ["c1", "c2", "c3", "c4", "c5", "c6", "c7"])
@@ -125,6 +133,24 @@ struct ReviewTests {
             return
         }
         #expect(file.scope == .lastTurn)
+        #expect(file.commit == nil)
+        let inCommit = try read(#"{"type":"diff","pane":"1-2","path":"a.ts","scope":"branch","commit":"c0ffee1","hunks":[],"binary":false,"truncated":false}"#)
+        guard case .diff(let one) = inCommit else {
+            Issue.record("not a diff")
+            return
+        }
+        #expect(one.commit == "c0ffee1")
+    }
+
+    @Test func readsOneCommitsFilesApartFromTheBranch() throws {
+        let json = #"{"type":"review","pane":"1-2","scope":"branch","branch":"abc-123","base":"main","files":[{"path":"pnpm-lock.yaml","kind":"lockfile","status":"modified","added":1,"removed":1,"reviewed":false}],"left":0,"total":0,"turns":[],"commits":[{"hash":"c0ffee1234","subject":"Bump the lock file","time":1798000900,"files":1,"added":1,"removed":1}],"comments":[],"findings":[],"commit":"c0ffee1234"}"#
+        guard case .review(let review) = try read(json) else {
+            Issue.record("not a review")
+            return
+        }
+        #expect(review.commit == "c0ffee1234")
+        #expect(review.files.map(\.path) == ["pnpm-lock.yaml"])
+        #expect(review.commits.map(\.subject) == ["Bump the lock file"])
     }
 
     @Test func aTickShowsAtOnceAndCountsOnlyCode() throws {
@@ -146,6 +172,10 @@ struct ReviewTests {
             ), as: UTF8.self)
         }
         #expect(try write(.review(pane: "1-2", scope: .lastTurn)) == #"{"pane":"1-2","scope":"last_turn","type":"review"}"#)
+        #expect(try write(.review(pane: "1-2", scope: .branch, commit: "c0ffee1"))
+            == #"{"commit":"c0ffee1","pane":"1-2","scope":"branch","type":"review"}"#)
+        #expect(try write(.diff(pane: "1-2", path: "src/a.ts", scope: .branch, commit: "c0ffee1"))
+            == #"{"commit":"c0ffee1","pane":"1-2","path":"src/a.ts","scope":"branch","type":"diff"}"#)
         #expect(try write(.diff(pane: "1-2", path: "src/a.ts", scope: .sinceLastLooked))
             == #"{"pane":"1-2","path":"src/a.ts","scope":"since_last_looked","type":"diff"}"#)
         #expect(try write(.reviewComment(pane: "1-2", path: "src/a.ts", line: 12, removed: true, text: "Why?", scope: .branch))

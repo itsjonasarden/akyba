@@ -225,16 +225,18 @@ asking for permission any more.").
 
 ## A pane's changes
 
-| Phone sends                             | Akyba answers               |
-| --------------------------------------- | --------------------------- |
-| `{"type":"changes","pane","scope"}`     | `changes`, or `failed`      |
-| `{"type":"diff","pane","path","scope"}` | `diff`, or `failed`         |
-| `{"type":"resolve_conflicts","pane"}`   | `failed` only when it can't |
+| Phone sends                                      | Akyba answers               |
+| ------------------------------------------------ | --------------------------- |
+| `{"type":"changes","pane","scope"}`              | `changes`, or `failed`      |
+| `{"type":"diff","pane","path","scope","commit"}` | `diff`, or `failed`         |
+| `{"type":"resolve_conflicts","pane"}`            | `failed` only when it can't |
 
 `scope` is `uncommitted` (the default) or `branch` (everything since the branch left its base), the
 Changes tab's two views, or one of the review's turn scopes, `last_turn` and `since_last_looked` (see
 [A pane's review](#a-panes-review)). Both are read from the checkout the pane's agent works in:
-its folder's, or the worktree the agent went to.
+its folder's, or the worktree the agent went to. `diff` with `commit` (a hash from a review's
+`commits`) is the file's change in that one commit, whatever the `scope`, and its answer carries
+the same `commit`; it's left out otherwise.
 
 ```json
 {
@@ -320,7 +322,7 @@ here. It works the same whichever agent the pane runs.
 
 | Phone sends                                                               | Akyba answers                                |
 | ------------------------------------------------------------------------- | -------------------------------------------- |
-| `{"type":"review","pane","scope"}`                                        | `review`, or `failed`                        |
+| `{"type":"review","pane","scope","commit"}`                               | `review`, or `failed`                        |
 | `{"type":"review_comment","pane","path","line","removed","text","scope"}` | `review`, or `failed`                        |
 | `{"type":"review_remove","pane","id","scope"}`                            | `review`                                     |
 | `{"type":"review_mark","pane","path","reviewed","scope"}`                 | `review`                                     |
@@ -331,6 +333,9 @@ here. It works the same whichever agent the pane runs.
   `last_turn` (what the author agent's last turn changed) or `since_last_looked` (since the review was
   last marked looked at). The turn scopes are empty until the branch has turns. A file's diff is
   `diff` with the same `scope`. Each change is answered with the review at the `scope` it names.
+- `review` with `commit` answers with that one commit's `files` (and `left` and `total` counted
+  over them) and the same `commit`, as when a commit is picked on the Mac; everything else is the
+  branch's. A file's diff in it is `diff` with that `commit`.
 - `review_comment` puts a comment in To send, on line `line` of `path` (one-based, on the old
   side when `removed`), or on the whole file without `line`. Empty words are refused.
 - `review_mark` ticks a file as reviewed (`reviewed: false` unticks it). A tick is for the file as it
@@ -378,6 +383,16 @@ here. It works the same whichever agent the pane runs.
       "files": 2
     }
   ],
+  "commits": [
+    {
+      "hash": "4e1d2a9c7b3f8e6d5a4c3b2a1f0e9d8c7b6a5f4e",
+      "subject": "Bump the lock file",
+      "time": 1798000900,
+      "files": 1,
+      "added": 1,
+      "removed": 1
+    }
+  ],
   "comments": [
     {
       "id": "c1",
@@ -419,6 +434,12 @@ here. It works the same whichever agent the pane runs.
 - `kind`: `code`, `test`, `generated` or `lockfile`. Only code counts in `left` (lines of code not
   ticked) and `total`; the rest is folded away as tests and generated files.
 - `status`: `added`, `modified`, `deleted` or `moved` (with `from`).
+- `turns` are the author agent's turns kept on the branch. `commits` are the commits past the base
+  that none of them made, oldest first: every commit on a branch whose work wasn't done in Akyba's
+  panes, else those done by hand or before Akyba saw the branch. Each has its `hash`, the first line
+  of its message (`subject`), when it was committed (`time`, seconds since 1970), and how many
+  `files` it changed with the lines `added` and `removed`. The phone lists turns under Turns and
+  commits under Commits, and a commit opens its files.
 - A comment's `author` is `you`, `github` or `finding`, with `by` the GitHub login or the
   agent whose review found it. `anchor` is `lines` (`path`, `line`, `end`, `removed` only when
   true), `file` (`path`), `commit` (`commit`), `turn` (`turn`) or `note`. `delivery` is `queued`

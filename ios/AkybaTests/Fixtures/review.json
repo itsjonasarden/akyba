@@ -65,6 +65,16 @@
       "files": 1
     }
   ],
+  "commits": [
+    {
+      "hash": "c0ffee1234567890c0ffee1234567890c0ffee12",
+      "subject": "Bump the lock file",
+      "time": 1798000900,
+      "files": 1,
+      "added": 1,
+      "removed": 1
+    }
+  ],
   "comments": [
     {
       "id": "c1",

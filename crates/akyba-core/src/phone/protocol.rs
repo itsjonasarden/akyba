@@ -169,12 +169,14 @@ pub enum FromPhone {
     /// Asks the agent working in the pane's checkout (or a new one there) to resolve its conflicts,
     /// as the Mac's Resolve does. Answered by `failed` only when it can't.
     ResolveConflicts { pane: String },
-    /// One changed file's diff.
+    /// One changed file's diff; in one commit of the branch when `commit` names it.
     Diff {
         pane: String,
         path: String,
         #[serde(default)]
         scope: DiffScope,
+        #[serde(default)]
+        commit: Option<String>,
     },
     /// A page of the pane's conversation: the newest, or the one before the turn `before`.
     Conversation {
@@ -414,11 +416,14 @@ pub enum FromPhone {
     /// Closes a pane, as its × does once the person said yes: its program stops.
     ClosePane { pane: String },
     /// The pane's branch as a review at `scope` (the whole branch when left out): its files with
-    /// what's ticked, the lines left, its turns, To send and findings. Answered by `review`.
+    /// what's ticked, the lines left, its turns, To send and findings. Answered by `review`. With
+    /// `commit`, the files are that commit's, as when a commit is picked on the Mac.
     Review {
         pane: String,
         #[serde(default = "whole_branch")]
         scope: DiffScope,
+        #[serde(default)]
+        commit: Option<String>,
     },
     /// A comment on a line of the review (on the old side when `removed`), or on a whole file
     /// without one, into To send. Answered by `review` at `scope`.
@@ -581,8 +586,17 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         conflicts: Option<ConflictsRow>,
     },
-    /// One file's diff, cut at a hunk when it's long (`truncated`).
-    Diff { pane: String, path: String, scope: DiffScope, hunks: Vec<Hunk>, binary: bool, truncated: bool },
+    /// One file's diff, cut at a hunk when it's long (`truncated`); `commit` when it's one commit's.
+    Diff {
+        pane: String,
+        path: String,
+        scope: DiffScope,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+        hunks: Vec<Hunk>,
+        binary: bool,
+        truncated: bool,
+    },
     /// A pane's branch as a review at `scope` (`review::answer`): what it goes into, its files,
     /// the lines of code left to read and in all, the author's turns, the comments (To send and
     /// sent) and what a second agent's review found.
@@ -597,11 +611,16 @@ pub enum ToPhone {
         left: usize,
         total: usize,
         turns: Vec<super::review::TurnRow>,
+        /// The commits no kept turn made: every commit past the base on a branch without turns.
+        commits: Vec<super::review::CommitRow>,
         comments: Vec<super::review::CommentRow>,
         findings: Vec<super::review::FindingRow>,
         /// The turn the review was last marked looked at.
         #[serde(skip_serializing_if = "Option::is_none")]
         last_looked: Option<u32>,
+        /// The commit whose files these are, when the phone asked for one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
     },
     /// A page of the pane's conversation, oldest first; `earlier` is the `before` for the page
     /// before it, `null` at the start.
@@ -2241,7 +2260,12 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"type":"diff","pane":"1-2","path":"src/a.ts","scope":"branch"}"#),
-            Some(FromPhone::Diff { pane: "1-2".into(), path: "src/a.ts".into(), scope: DiffScope::Branch })
+            Some(FromPhone::Diff {
+                pane: "1-2".into(),
+                path: "src/a.ts".into(),
+                scope: DiffScope::Branch,
+                commit: None
+            })
         );
         assert_eq!(
             read(r#"{"type":"conversation","pane":"1-2","before":"t-118"}"#),
@@ -2263,15 +2287,34 @@ mod tests {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(
             read(r#"{"type":"review","pane":"1-2"}"#),
-            Some(FromPhone::Review { pane: "1-2".into(), scope: DiffScope::Branch })
+            Some(FromPhone::Review { pane: "1-2".into(), scope: DiffScope::Branch, commit: None })
         );
         assert_eq!(
             read(r#"{"type":"review","pane":"1-2","scope":"last_turn"}"#),
-            Some(FromPhone::Review { pane: "1-2".into(), scope: DiffScope::LastTurn })
+            Some(FromPhone::Review { pane: "1-2".into(), scope: DiffScope::LastTurn, commit: None })
+        );
+        // One commit of a branch without turns, and a file's diff in it.
+        assert_eq!(
+            read(r#"{"type":"review","pane":"1-2","commit":"a1b2c3d"}"#),
+            Some(FromPhone::Review { pane: "1-2".into(), scope: DiffScope::Branch, commit: Some("a1b2c3d".into()) })
+        );
+        assert_eq!(
+            read(r#"{"type":"diff","pane":"1-2","path":"src/a.ts","scope":"branch","commit":"a1b2c3d"}"#),
+            Some(FromPhone::Diff {
+                pane: "1-2".into(),
+                path: "src/a.ts".into(),
+                scope: DiffScope::Branch,
+                commit: Some("a1b2c3d".into())
+            })
         );
         assert_eq!(
             read(r#"{"type":"diff","pane":"1-2","path":"src/a.ts","scope":"since_last_looked"}"#),
-            Some(FromPhone::Diff { pane: "1-2".into(), path: "src/a.ts".into(), scope: DiffScope::SinceLastLooked })
+            Some(FromPhone::Diff {
+                pane: "1-2".into(),
+                path: "src/a.ts".into(),
+                scope: DiffScope::SinceLastLooked,
+                commit: None
+            })
         );
         assert_eq!(
             read(r#"{"type":"review_comment","pane":"1-2","path":"src/a.ts","line":12,"removed":true,"text":"Why?"}"#),
@@ -2433,6 +2476,7 @@ mod tests {
             pane: "1-2".into(),
             path: "src/a.ts".into(),
             scope: DiffScope::Branch,
+            commit: Some("a1b2c3d".into()),
             hunks: vec![Hunk {
                 header: "@@ -1 +1 @@".into(),
                 lines: vec![super::super::changes::Line { kind: "added", old: None, new: Some(1), text: "x".into() }],
@@ -2441,9 +2485,10 @@ mod tests {
             truncated: false,
         };
         assert_eq!(
-            serde_json::to_value(diff).expect("json")["hunks"][0]["lines"][0],
+            serde_json::to_value(&diff).expect("json")["hunks"][0]["lines"][0],
             serde_json::json!({"kind": "added", "old": null, "new": 1, "text": "x"})
         );
+        assert_eq!(serde_json::to_value(&diff).expect("json")["commit"], "a1b2c3d");
         let conversation = ToPhone::Conversation {
             pane: "1-2".into(),
             agent: Some("codex"),

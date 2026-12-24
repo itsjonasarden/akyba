@@ -8,8 +8,8 @@ extension ReviewScreen {
     final class Model {
         let paneID: String
         var scope: ChangeScope = .branch
-        /// The file whose diff is open, by its path.
-        var openedFile: String?
+        /// The screens opened over the files: a file's diff, a commit's files, a file's diff in it.
+        var route: [Route] = []
         /// Whether the tests, generated files and lock files are unfolded.
         var showsFolded = false
         var showsToSend = false
@@ -22,6 +22,11 @@ extension ReviewScreen {
 
         init(paneID: String) {
             self.paneID = paneID
+        }
+
+        /// Opens a file's diff, in one commit of the branch with `commit`.
+        func open(_ path: String, commit: String? = nil) {
+            route.append(.file(path, commit: commit))
         }
 
         func read(_ session: MacSession) {
@@ -86,6 +91,14 @@ extension ReviewScreen {
 }
 
 extension ReviewScreen.Model {
+    /// A screen opened over the review's files.
+    enum Route: Hashable {
+        /// A file's diff at the review's scope, or in one commit.
+        case file(String, commit: String?)
+        /// The files one commit of the branch changed.
+        case commit(String)
+    }
+
     /// A line of a file, on the old side when `removed`, or the whole file without one.
     struct Place: Equatable, Hashable {
         let path: String

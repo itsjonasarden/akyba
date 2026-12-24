@@ -1,8 +1,9 @@
 import Foundation
 
 /// A pane's branch read as a review (`review`): what it goes into, its files with what's ticked,
-/// the lines of code left to read, the author's turns, the comments for the agent and what a second
-/// agent's review found. The Mac's Review page reads the same state, so the two always agree.
+/// the lines of code left to read, the author's turns and the commits none of them made, the
+/// comments for the agent and what a second agent's review found. The Mac's Review page reads the
+/// same state, so the two always agree. With `commit`, the files are that one commit's.
 nonisolated struct Review: Decodable, Equatable, Sendable {
     let pane: String
     let scope: ChangeScope
@@ -14,13 +15,17 @@ nonisolated struct Review: Decodable, Equatable, Sendable {
     var left: Int
     var total: Int
     var turns: [Turn]
+    /// The commits no kept turn made: every commit past the base on a branch without turns.
+    var commits: [Commit]
     var comments: [Comment]
     var findings: [Finding]
     /// The turn the review was last marked looked at.
     var lastLooked: Int?
+    /// The commit whose files these are, when one was asked for.
+    var commit: String?
 
     private enum CodingKeys: String, CodingKey {
-        case pane, scope, branch, base, files, left, total, turns, comments, findings
+        case pane, scope, branch, base, files, left, total, turns, commits, comments, findings, commit
         case pullRequest = "pull_request"
         case lastLooked = "last_looked"
     }
@@ -36,9 +41,11 @@ nonisolated struct Review: Decodable, Equatable, Sendable {
         left = try container.decodeIfPresent(Int.self, forKey: .left) ?? 0
         total = try container.decodeIfPresent(Int.self, forKey: .total) ?? 0
         turns = try container.decodeIfPresent([Turn].self, forKey: .turns) ?? []
+        commits = try container.decodeIfPresent([Commit].self, forKey: .commits) ?? []
         comments = try container.decodeIfPresent([Comment].self, forKey: .comments) ?? []
         findings = try container.decodeIfPresent([Finding].self, forKey: .findings) ?? []
         lastLooked = try? container.decodeIfPresent(Int.self, forKey: .lastLooked)
+        commit = try container.decodeIfPresent(String.self, forKey: .commit)
     }
 
     /// What's in To send, not sent yet.
@@ -135,6 +142,32 @@ nonisolated extension Review {
             ended = Date(timeIntervalSince1970: try container.decodeIfPresent(Double.self, forKey: .ended) ?? 0)
             asked = try container.decodeIfPresent(String.self, forKey: .asked)
             files = try container.decodeIfPresent(Int.self, forKey: .files) ?? 0
+        }
+    }
+
+    /// A commit on the branch that no kept turn made.
+    struct Commit: Decodable, Equatable, Sendable, Identifiable {
+        let hash: String
+        /// The first line of its message.
+        var subject: String
+        var time: Date
+        var files: Int
+        var added: Int
+        var removed: Int
+
+        var id: String { hash }
+        var shortHash: String { String(hash.prefix(7)) }
+
+        private enum CodingKeys: String, CodingKey { case hash, subject, time, files, added, removed }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            hash = try container.decode(String.self, forKey: .hash)
+            subject = try container.decodeIfPresent(String.self, forKey: .subject) ?? ""
+            time = Date(timeIntervalSince1970: try container.decodeIfPresent(Double.self, forKey: .time) ?? 0)
+            files = try container.decodeIfPresent(Int.self, forKey: .files) ?? 0
+            added = try container.decodeIfPresent(Int.self, forKey: .added) ?? 0
+            removed = try container.decodeIfPresent(Int.self, forKey: .removed) ?? 0
         }
     }
 

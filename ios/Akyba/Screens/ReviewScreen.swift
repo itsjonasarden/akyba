@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// A pane's branch as a review, as the Mac's Review page has it: what it goes into, the lines of
-/// code left to read, its files to tick (tests and generated files folded away), each file's diff
-/// to comment on line by line with the second agent's findings in it, and To send, which goes to
-/// the pane's agent as one message.
+/// code left to read, its files to tick (tests and generated files folded away), the agent's turns
+/// and the commits none of them made (each commit's diff a tap away), each file's diff to comment on
+/// line by line with the second agent's findings in it, and To send, which goes to the pane's agent
+/// as one message.
 struct ReviewScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var scenePhase
@@ -17,10 +18,13 @@ struct ReviewScreen: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack {
+        NavigationStack(path: $model.route) {
             ReviewFiles(session: session)
-                .navigationDestination(item: $model.openedFile) { path in
-                    ReviewFileScreen(session: session, path: path)
+                .navigationDestination(for: Model.Route.self) { route in
+                    switch route {
+                    case .file(let path, let commit): ReviewFileScreen(session: session, path: path, commit: commit)
+                    case .commit(let hash): ReviewCommitScreen(session: session, hash: hash)
+                    }
                 }
         }
         .environment(model)
@@ -38,10 +42,13 @@ struct ReviewScreen: View {
             try? await Task.sleep(for: .seconds(1))
             let first = session.reviews[model.paneID]?.codeFiles.first?.path
             switch Scripted.opensReview {
-            case "diff": model.openedFile = first
+            case "diff": if let first { model.open(first) }
             case "comment":
-                model.openedFile = first
-                if let first { model.startComment(at: .init(path: first, line: 5)) }
+                if let first {
+                    model.open(first)
+                    model.startComment(at: .init(path: first, line: 5))
+                }
+            case "commit": if let hash = session.reviews[model.paneID]?.commits.first?.hash { model.route = [.commit(hash)] }
             case "send": model.showsToSend = true
             default: break
             }
@@ -68,13 +75,16 @@ private struct ReviewFiles: View {
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
 
-                if review.files.isEmpty {
+                if review.files.isEmpty && review.turns.isEmpty && review.commits.isEmpty {
                     Message(icon: "diff", title: String(localized: "Nothing to review"), words: emptyWords(review.scope)) { EmptyView() }
                 } else {
                     ScrollView {
-                        FileList(review: review, session: session)
-                            .padding(.horizontal, Spacing.edge)
-                            .padding(.bottom, Spacing.edge)
+                        VStack(spacing: Spacing.between) {
+                            if !review.files.isEmpty { FileList(review: review, session: session) }
+                            ReviewHistory(review: review)
+                        }
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.bottom, Spacing.edge)
                     }
                 }
 
@@ -237,7 +247,7 @@ private struct FileRow: View {
             .accessibilityLabel(Text(file.reviewed ? "Reviewed" : "Not reviewed"))
             .accessibilityHint(Text("Ticks \(file.name) as reviewed"))
 
-            Button { model.openedFile = file.path } label: {
+            Button { model.open(file.path) } label: {
                 HStack(spacing: Spacing.between) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(file.name)

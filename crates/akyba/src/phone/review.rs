@@ -28,7 +28,7 @@ pub fn is_about(message: &FromPhone) -> bool {
 /// Answers a phone's message about a pane's review.
 pub fn answer(server: Rc<Server>, client: ClientId, message: FromPhone, cx: &mut App) {
     let (pane, scope, change) = match message {
-        FromPhone::Review { pane, scope } => return read(server, client, pane, scope, cx),
+        FromPhone::Review { pane, scope, commit } => return read(server, client, pane, scope, commit, cx),
         FromPhone::ReviewSend { pane, scope } => return send(server, client, pane, scope, cx),
         FromPhone::ReviewComment { pane, path, line, removed, text, scope } => {
             (pane, scope, Change::Comment { path, line, removed, text })
@@ -55,10 +55,11 @@ pub fn answer(server: Rc<Server>, client: ClientId, message: FromPhone, cx: &mut
     .detach();
 }
 
-/// Sends the pane's review at `scope`, read off the main thread.
-fn read(server: Rc<Server>, client: ClientId, pane: String, scope: DiffScope, cx: &mut App) {
+/// Sends the pane's review at `scope`, or of one `commit` of its branch, read off the main thread.
+fn read(server: Rc<Server>, client: ClientId, pane: String, scope: DiffScope, commit: Option<String>, cx: &mut App) {
     let Some((folder, pull_request, data)) = place(&server, client, &pane, cx) else { return };
-    let reading = cx.background_spawn(async move { review::read(&data, &folder, pull_request, &pane, scope) });
+    let reading =
+        cx.background_spawn(async move { review::read(&data, &folder, pull_request, &pane, scope, commit.as_deref()) });
     cx.spawn(async move |_| match reading.await {
         Some(answer) => tell(&server, client, &answer),
         None => failed(&server, client, "That pane isn't on a branch of a git repository."),
@@ -90,7 +91,8 @@ fn send(server: Rc<Server>, client: ClientId, pane: String, scope: DiffScope, cx
         };
         let reread = move |cx: &mut App| {
             let (data, folder, pane, server) = (data.clone(), folder.clone(), pane.clone(), Rc::clone(&server));
-            let reading = cx.background_spawn(async move { review::read(&data, &folder, pull_request, &pane, scope) });
+            let reading =
+                cx.background_spawn(async move { review::read(&data, &folder, pull_request, &pane, scope, None) });
             cx.spawn(async move |_| {
                 if let Some(answer) = reading.await {
                     tell(&server, client, &answer);

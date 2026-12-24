@@ -48,10 +48,11 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case choose(pane: String, key: String)
     /// A pane's changed files, uncommitted or since its branch left its base.
     case changes(pane: String, scope: ChangeScope)
-    /// One file's diff.
-    case diff(pane: String, path: String, scope: ChangeScope)
-    /// A pane's branch as a review at `scope`; the Mac answers `review`.
-    case review(pane: String, scope: ChangeScope)
+    /// One file's diff; one commit's, with `commit`.
+    case diff(pane: String, path: String, scope: ChangeScope, commit: String? = nil)
+    /// A pane's branch as a review at `scope`, or the files of one `commit` of it; the Mac answers
+    /// `review`.
+    case review(pane: String, scope: ChangeScope, commit: String? = nil)
     /// A comment into To send on a line (on the old side when `removed`), or on the whole file
     /// without one.
     case reviewComment(pane: String, path: String, line: Int?, removed: Bool, text: String, scope: ChangeScope)
@@ -134,7 +135,7 @@ nonisolated extension PhoneMessage: Encodable {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
         case submit, group, number, on, account, to
         case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, uploads, mime, size, insert, sha256, offset, length, panes
-        case line, removed, reviewed, action, reason
+        case line, removed, reviewed, action, reason, commit
         case activityStart = "activity_start"
         case needsYou = "needs_you"
         case yourTurn = "your_turn"
@@ -257,15 +258,17 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("changes", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(scope, forKey: .scope)
-        case .diff(let pane, let path, let scope):
+        case .diff(let pane, let path, let scope, let commit):
             try container.encode("diff", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(path, forKey: .path)
             try container.encode(scope, forKey: .scope)
-        case .review(let pane, let scope):
+            try container.encodeIfPresent(commit, forKey: .commit)
+        case .review(let pane, let scope, let commit):
             try container.encode("review", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(scope, forKey: .scope)
+            try container.encodeIfPresent(commit, forKey: .commit)
         case .reviewComment(let pane, let path, let line, let removed, let text, let scope):
             try container.encode("review_comment", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -1122,6 +1125,8 @@ nonisolated struct FileDiff: Decodable, Equatable, Sendable {
     let pane: String
     let path: String
     let scope: ChangeScope
+    /// The commit it's in, when it's one commit's diff.
+    var commit: String?
     let hunks: [Hunk]
     let binary: Bool
     /// Cut at a hunk: the file changed more than was sent.
@@ -1144,7 +1149,7 @@ nonisolated struct FileDiff: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pane, path, scope, hunks, binary, truncated
+        case pane, path, scope, commit, hunks, binary, truncated
     }
 
     init(from decoder: Decoder) throws {
@@ -1152,6 +1157,7 @@ nonisolated struct FileDiff: Decodable, Equatable, Sendable {
         pane = try container.decode(String.self, forKey: .pane)
         path = try container.decode(String.self, forKey: .path)
         scope = try container.decodeIfPresent(ChangeScope.self, forKey: .scope) ?? .uncommitted
+        commit = try container.decodeIfPresent(String.self, forKey: .commit)
         hunks = try container.decodeIfPresent([Hunk].self, forKey: .hunks) ?? []
         binary = try container.decodeIfPresent(Bool.self, forKey: .binary) ?? false
         truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
