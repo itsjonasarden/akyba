@@ -26,7 +26,7 @@ mod trust;
 const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// The scenarios, in the order they run; their names are the table's columns, the same on the phone.
-const SCENARIOS: [&str; 18] = [
+const SCENARIOS: [&str; 19] = [
     "start",
     "idle",
     "reply",
@@ -38,6 +38,7 @@ const SCENARIOS: [&str; 18] = [
     "picture",
     "file",
     "changes",
+    "review",
     "name",
     "scroll",
     "ticket",
@@ -535,6 +536,7 @@ impl Run<'_> {
             "picture" => self.picture(),
             "file" => self.file(),
             "changes" => self.changes(),
+            "review" => self.review(),
             "name" => self.name(),
             "scroll" => self.scroll(),
             "ticket" => self.ticket(),
@@ -866,6 +868,56 @@ impl Run<'_> {
             .flat_map(|hunk| hunk["lines"].as_array().cloned().unwrap_or_default())
             .any(|line| line["kind"] == "added" && line["text"].as_str().is_some_and(|text| text.trim() == "hi"));
         if added { Ok(()) } else { Err(Outcome::Fail("the diff has no added line hi".into())) }
+    }
+
+    /// The phone's review of the same change: the file the agent wrote is in it, a comment on its
+    /// line goes into To send, and Send pastes it into the agent once it's idle, which it acts on.
+    fn review(&mut self) -> Result<(), Outcome> {
+        let pane = self.pane()?;
+        let file = format!("hello-{}.txt", self.agent);
+        let for_pane = |message: &Value| message["pane"] == pane.as_str();
+        self.phone.send(&json!({"type": "review", "pane": pane}));
+        let review = self
+            .phone
+            .take("review", Duration::from_secs(20), for_pane)
+            .ok_or_else(|| Outcome::Fail("no review answer".into()))?;
+        if !review["files"].as_array().into_iter().flatten().any(|reviewed| reviewed["path"] == file.as_str()) {
+            return Err(Outcome::Fail(format!("{file} isn't in the review")));
+        }
+        let text = "Change hi to hello in this file.";
+        self.phone.send(
+            &json!({"type": "review_comment", "pane": pane, "path": file, "line": 1, "removed": false, "text": text}),
+        );
+        let queued = self
+            .phone
+            .take("review", Duration::from_secs(20), for_pane)
+            .ok_or_else(|| Outcome::Fail("no review after the comment".into()))?;
+        let in_to_send = queued["comments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|comment| comment["text"] == text && comment["delivery"] == "queued");
+        if !in_to_send {
+            return Err(Outcome::Fail("the comment isn't in To send".into()));
+        }
+        self.phone.send(&json!({"type": "review_send", "pane": pane}));
+        let sent = self.phone.take("review", Duration::from_secs(90), |message| {
+            message["pane"] == pane.as_str()
+                && message["comments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|comment| comment["text"] == text && comment["delivery"] == "sent")
+        });
+        sent.ok_or_else(|| Outcome::Fail("To send was never pasted into the agent".into()))?;
+        let path = self.repo.join(&file);
+        let changed = self.phone.wait_for(Duration::from_secs(120), |phone| {
+            if phone.state(&pane) == "needs_you" {
+                phone.answer_waiting(&pane);
+            }
+            std::fs::read_to_string(&path).ok().filter(|now| now.contains("hello")).map(|_| ())
+        });
+        changed.ok_or_else(|| Outcome::Fail("the agent didn't act on the comment".into()))
     }
 
     fn name(&mut self) -> Result<(), Outcome> {
