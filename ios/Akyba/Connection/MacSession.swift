@@ -72,8 +72,10 @@ final class MacSession {
     private(set) var sizes: [String: PaneSize] = [:]
     /// Each pane's changed files, as last asked for.
     private(set) var changes: [String: Changes] = [:]
-    /// The diff of the file last opened, by pane and path.
+    /// The diffs of the files opened, by pane, scope and path.
     private(set) var diffs: [String: FileDiff] = [:]
+    /// Each pane's review, as last read.
+    private(set) var reviews: [String: Review] = [:]
     /// Each pane's conversation so far, its pages joined, oldest first.
     private(set) var conversations: [String: Conversation] = [:]
     /// Runs of steps opened or closed by hand, by `<pane>/<first step's id>`: kept while the session
@@ -451,7 +453,9 @@ final class MacSession {
         case .changes(let changes):
             self.changes[changes.pane] = changes
         case .diff(let diff):
-            diffs[diff.pane + "\u{0}" + diff.path] = diff
+            diffs[MacSession.diffKey(diff.pane, path: diff.path, scope: diff.scope)] = diff
+        case .review(let review):
+            reviews[review.pane] = review
         case .conversation(let page):
             if let id = page.agentID {
                 let earlier = askedEarlier.remove(page.pane + "\u{0}" + id) != nil
@@ -749,8 +753,43 @@ final class MacSession {
         send(.diff(pane: pane, path: path, scope: scope))
     }
 
-    func diff(_ pane: String, path: String) -> FileDiff? {
-        diffs[pane + "\u{0}" + path]
+    func diff(_ pane: String, path: String, scope: ChangeScope = .uncommitted) -> FileDiff? {
+        diffs[MacSession.diffKey(pane, path: path, scope: scope)]
+    }
+
+    /// A diff's place among the ones read: the same file differs between scopes.
+    private static func diffKey(_ pane: String, path: String, scope: ChangeScope) -> String {
+        [pane, scope.rawValue, path].joined(separator: "\u{0}")
+    }
+
+    // MARK: Review
+
+    func askReview(_ pane: String, scope: ChangeScope) {
+        send(.review(pane: pane, scope: scope))
+    }
+
+    /// A comment on a line of the review, or the whole file without one, into To send.
+    func commentOnReview(_ pane: String, path: String, line: Int?, removed: Bool, text: String, scope: ChangeScope) {
+        send(.reviewComment(pane: pane, path: path, line: line, removed: removed, text: text, scope: scope))
+    }
+
+    func removeReviewComment(_ pane: String, id: String, scope: ChangeScope) {
+        send(.reviewRemove(pane: pane, id: id, scope: scope))
+    }
+
+    /// Ticks a file or unticks it; the tick shows at once, before the Mac answers.
+    func markReviewed(_ pane: String, path: String, reviewed: Bool, scope: ChangeScope) {
+        reviews[pane] = reviews[pane]?.marking(path, reviewed: reviewed)
+        send(.reviewMark(pane: pane, path: path, reviewed: reviewed, scope: scope))
+    }
+
+    func answerFinding(_ pane: String, id: String, action: Review.FindingAction, reason: String?, scope: ChangeScope) {
+        send(.reviewFinding(pane: pane, id: id, action: action, reason: reason, scope: scope))
+    }
+
+    /// Sends To send to the pane's agent: the Mac pastes it once the agent is idle.
+    func sendReview(_ pane: String, scope: ChangeScope) {
+        send(.reviewSend(pane: pane, scope: scope))
     }
 
     /// A subagent's newest turns, or with `earlier` the page before what's here.
