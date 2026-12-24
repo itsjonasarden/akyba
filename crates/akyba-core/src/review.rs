@@ -3,5 +3,6 @@
 //! draw from here.
 
 pub mod model;
+pub mod outline;
 
 pub use model::*;
