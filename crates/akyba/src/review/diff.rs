@@ -85,6 +85,8 @@ pub(super) fn render(page: &ReviewPage, cx: &mut Context<ReviewPage>) -> AnyElem
             .unwrap_or_default(),
     );
     let (header_page, label_page, add_page, hover_page) = (weak.clone(), weak.clone(), weak.clone(), weak);
+    // Each fold its own id, counted as they're drawn.
+    let folds = std::cell::Cell::new(0_usize);
     // The header at the top lies over the lines, on the card's own surface.
     Diff::new(&page.diff)
         .size_full()
@@ -92,6 +94,12 @@ pub(super) fn render(page: &ReviewPage, cx: &mut Context<ReviewPage>) -> AnyElem
         .render_header(move |file, _, _| file_header(file, &reviewed, &kinds, header_page.clone()))
         .render_hunk_label(move |file, hunk, label, hidden, _, _| {
             hunk_label(file, hunk, label, hidden, label_page.clone())
+        })
+        // The lines folded between a change's own lines look as the ones folded above it do.
+        .render_fold(move |file, hidden, expand, _, _| {
+            let count = folds.replace(folds.get() + 1);
+            let id = SharedString::from(format!("review-fold-{}-in-{count}", file.path()));
+            fold(id, hidden).tooltip(chrome::tip("Show these lines")).on_click(move |_, _, cx| expand(cx))
         })
         .on_add_annotation(move |range, window, cx| {
             let _ = add_page.update(cx, |page, cx| page.start_comment(range, window, cx));
@@ -185,6 +193,13 @@ pub(super) fn word(
         .child(words.into())
 }
 
+/// A fold of `hidden` unchanged lines, under the code past the line numbers: the one look for
+/// the lines folded above a change and between its lines.
+fn fold(id: SharedString, hidden: usize) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let words = if hidden == 1 { "1 unchanged line".to_owned() } else { format!("{hidden} unchanged lines") };
+    chrome::fold_line(id, words, len(GUTTERS + space::SPACE_3)) // off-scale: under the code, past the line numbers
+}
+
 /// A change's own line: the unchanged lines above it folded (a click shows the file whole), then
 /// the function it's in.
 fn hunk_label(
@@ -196,21 +211,7 @@ fn hunk_label(
 ) -> AnyElement {
     let path = file.path().to_string();
     let fold = (hidden > 0).then(|| {
-        let words = if hidden == 1 { "1 unchanged line".to_owned() } else { format!("{hidden} unchanged lines") };
-        div()
-            .id(SharedString::from(format!("review-fold-{path}-{hunk}")))
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .h(len(chrome::CONTROL_HEIGHT))
-            .pl(len(GUTTERS + space::SPACE_3)) // off-scale: under the code, past the line numbers
-            .cursor_pointer()
-            .text_scale(text::META)
-            .text_color(theme::color(color::INK_MUTED))
-            .bg(theme::tone(akyba_design::tone::WASH))
-            .hover(|style| style.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
-            .child(chrome::icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
-            .child(words)
+        fold(SharedString::from(format!("review-fold-{path}-{hunk}")), hidden)
             .tooltip(chrome::tip("Show the whole file"))
             .on_click(move |_, _, cx| {
                 let _ = page.update(cx, |page, cx| page.expand(&path, cx));

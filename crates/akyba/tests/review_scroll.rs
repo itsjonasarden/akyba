@@ -214,6 +214,60 @@ fn a_review_whose_file_goes_shows_the_next_one() {
     assert_eq!(top(&state, cx), None);
 }
 
+/// The folds a review drew in its last frame: how many lines each hid, and what shows them.
+type Folds = Rc<RefCell<Vec<(usize, Rc<dyn Fn(&mut gpui_kit::App)>)>>>;
+
+struct Folding {
+    state: Entity<DiffState>,
+    folds: Folds,
+}
+
+impl Render for Folding {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let folds = self.folds.clone();
+        div().size_full().child(Diff::new(&self.state).size_full().render_fold(move |_, hidden, expand, _, _| {
+            folds.borrow_mut().push((hidden, expand));
+            div().h(px(28.)).child(format!("{hidden} unchanged lines"))
+        }))
+    }
+}
+
+#[test]
+fn a_review_draws_the_folds_between_a_changes_lines_and_opens_them() {
+    let mut app = TestAppContext::single();
+    app.update(gpui_kit::component::init);
+    // One hunk of sixty lines, the 40th new: the unchanged lines before and after it fold inside it.
+    let state = app.new(|cx| DiffState::new(whole(&[("a.rs", &strs(&sixty("a")))]), cx));
+    let folds = Folds::default();
+    // Tall enough that every line shows once the folds open.
+    let window = app.open_window(size(px(800.), px(2000.)), {
+        let (state, folds) = (state.clone(), folds.clone());
+        move |_, _| Folding { state, folds }
+    });
+    let cx = &mut VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    // A frame can draw a row more than once: each fold counted once.
+    let hidden = |folds: &Folds| {
+        let mut hidden: Vec<usize> = folds.borrow().iter().map(|(hidden, _)| *hidden).collect();
+        hidden.sort_unstable();
+        hidden.dedup();
+        hidden
+    };
+    // Lines 1 to 36 above the change and its three lines of context, 44 to 60 below.
+    assert_eq!(hidden(&folds), [17, 36], "both folds are the review's");
+    let first = folds.borrow().iter().position(|(hidden, _)| *hidden == 36).expect("the fold above the change");
+    // Its callback shows the fold's lines, and the review draws the other alone.
+    let expand = folds.borrow()[first].1.clone();
+    folds.borrow_mut().clear();
+    cx.update(|_, cx| expand(cx));
+    cx.run_until_parked();
+    // The rows in view are drawn again in the next frame, whatever was cached of them.
+    folds.borrow_mut().clear();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(hidden(&folds), [17]);
+}
+
 #[test]
 fn lines_are_found_again_in_a_newer_reading() {
     let before = whole(&[("a.rs", &[" one", " two", "+three", " four"])]);

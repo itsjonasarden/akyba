@@ -222,6 +222,10 @@ type HunkRenderer = Rc<dyn Fn(&DiffFile, usize, &SharedString, &mut Window, &mut
 // own line there (the function the change is in, the unchanged lines folded above it).
 type HunkLabelRenderer =
     Rc<dyn Fn(&DiffFile, usize, &SharedString, usize, &mut Window, &mut App) -> AnyElement>;
+// Akyba's patch: what a fold of unchanged lines inside a hunk is drawn as, given the file, how many
+// lines it hides and what shows them all, so a review draws its folds as it draws the one above a
+// hunk.
+type FoldRenderer = Rc<dyn Fn(&DiffFile, usize, Rc<dyn Fn(&mut App)>, &mut Window, &mut App) -> AnyElement>;
 type TextHoverHandler =
     Rc<dyn Fn(Option<&DiffTextPosition>, gpui::Modifiers, &mut Window, &mut App)>;
 type TextClickHandler = Rc<dyn Fn(&DiffTextPosition, &ClickEvent, &mut Window, &mut App) -> bool>;
@@ -282,6 +286,8 @@ pub struct Diff {
     hunk_suffix: Option<HunkRenderer>,
     // Akyba's patch: see `HunkLabelRenderer`.
     hunk_label: Option<HunkLabelRenderer>,
+    // Akyba's patch: see `FoldRenderer`.
+    fold: Option<FoldRenderer>,
     // Akyba's patch: see `Diff::pinned_header_background`.
     pinned_header_background: Option<Hsla>,
 }
@@ -326,6 +332,7 @@ impl Diff {
             text_cursor: None,
             hunk_suffix: None,
             hunk_label: None,
+            fold: None,
             pinned_header_background: None,
         }
     }
@@ -358,6 +365,18 @@ impl Diff {
     {
         self.hunk_label = Some(Rc::new(move |file, hunk, label, hidden, window, cx| {
             render(file, hunk, label, hidden, window, cx).into_any_element()
+        }));
+        self
+    }
+    /// Akyba's patch: draws each fold of unchanged lines with the element `render` gives, from the
+    /// file, how many lines the fold hides and a callback that shows them all.
+    pub fn render_fold<F, E>(mut self, render: F) -> Self
+    where
+        F: Fn(&DiffFile, usize, Rc<dyn Fn(&mut App)>, &mut Window, &mut App) -> E + 'static,
+        E: IntoElement,
+    {
+        self.fold = Some(Rc::new(move |file, lines, expand, window, cx| {
+            render(file, lines, expand, window, cx).into_any_element()
         }));
         self
     }
@@ -775,6 +794,7 @@ fn render_diff(
         on_line_hover: props.on_line_hover,
         hunk_suffix: props.hunk_suffix,
         hunk_label: props.hunk_label,
+        fold: props.fold,
         on_text_click: props.on_text_click,
         text_cursor: props.text_cursor,
         selection: state.selection().clone(),
@@ -1106,6 +1126,8 @@ struct CodePresentation {
     hunk_suffix: Option<HunkRenderer>,
     // Akyba's patch: see `HunkLabelRenderer`.
     hunk_label: Option<HunkLabelRenderer>,
+    // Akyba's patch: see `FoldRenderer`.
+    fold: Option<FoldRenderer>,
     on_text_click: Option<TextClickHandler>,
     text_cursor: Option<gpui::CursorStyle>,
     selection: gpui_base::TextSelectionHandle,
@@ -1227,7 +1249,20 @@ fn render_row(
         DisplayRow::Hunk { file, hunk } => {
             render_hunk_separator(*file, *hunk, &code, window, cx)
         }
-        DisplayRow::Fold { file, pairs } => render_fold(*file, pairs.clone(), &code, cx),
+        // Akyba's patch: the review's own fold, when it gives one.
+        DisplayRow::Fold { file, pairs } => match &code.fold {
+            Some(render) => {
+                let (state, at, pairs) = (code.state.clone(), *file, pairs.clone());
+                let lines = pairs.len();
+                let expand: Rc<dyn Fn(&mut App)> = Rc::new(move |cx: &mut App| {
+                    state.update(cx, |state, cx| {
+                        state.expand_fold(at, pairs.clone(), FoldExpansion::All, cx)
+                    })
+                });
+                render(&code.files[*file], lines, expand, window, cx)
+            }
+            None => render_fold(*file, pairs.clone(), &code, cx),
+        },
         DisplayRow::Conflict {
             file,
             conflict,

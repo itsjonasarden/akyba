@@ -100,6 +100,33 @@ pub fn fold_chevron(open: bool) -> impl IntoElement {
     icon(if open { "chevron-down" } else { "chevron-right" }, icon::SM, theme::color(color::INK_FAINT))
 }
 
+/// A fold of unchanged lines in a diff ("12 unchanged lines"): a row a control tall on the wash, a
+/// chevron and its words set `indent` in (under the code, past the line numbers), the words in ink
+/// and the row lit under the pointer, as a click shows the lines. Every fold in a diff is this one,
+/// the one over a change and the ones between its lines alike.
+pub fn fold_line(
+    id: impl Into<ElementId>,
+    words: impl Into<SharedString>,
+    indent: gpui_kit::Pixels,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .w_full()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .h(len(CONTROL_HEIGHT))
+        .pl(indent)
+        .cursor_pointer()
+        .text_scale(text::META)
+        .text_color(theme::color(color::INK_MUTED))
+        .bg(theme::tone(akyba_design::tone::WASH))
+        .hover(|style| style.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
+        .child(icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
+        .child(words.into())
+}
+
 /// The lines of anything that floats with lines to pick from: a menu, a right click's menu, a
 /// dropdown's values, what a search field finds. One pixel in from the floating card's edge, so a
 /// line's fill runs to the edge's inner side and the edge stays one stroke.
