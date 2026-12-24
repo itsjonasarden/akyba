@@ -23,6 +23,7 @@ own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resum
 | Status line                                  | Akyba's own, with its share    | Codex's own items                             | –                                      |
 | Teach the repository, what the agent is told | ✓                              | ✓                                             | its `AGENTS.md`                        |
 | Which prompt changed a file, in the review   | ✓                              | –                                             | –                                      |
+| Turns, Last turn and Since I last looked     | ✓                              | ✓                                             | ✓                                      |
 | The worktree it works in, for Follow         | ✓, its subagents' too          | ✓                                             | ✓ (from full paths, `cd` and `git -C`) |
 
 What each agent's own screens (menus, prompts, pickers) look like in a conversation, and how Akyba
@@ -230,3 +231,25 @@ nothing in an account's folder: Codex is told of the gateway in its command (`-c
 
 A session an agent has lost (deleted, or too old) is started again, and told the
 thread so far.
+
+## Review
+
+The Review page works the same for all three, as the author and as the second reader. Its turns come
+from the snapshots Akyba takes around every turn in a pane, whichever agent ran it, so Last turn, Since
+I last looked and the Turns tab need nothing from the agent. To send goes to the agent in a pane as
+typed text, once it's idle, as a review comment always has.
+
+Ask for a review and the guide run the agent without a terminal, once, read-only, in a worktree of
+their own at the branch's head, with the branch's changes in the message and a structured answer:
+
+|                       | Claude Code                                              | Codex                                   | Antigravity                                                 |
+| --------------------- | -------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------- |
+| The run               | `claude -p` in `stream-json`                             | `codex exec --json`                     | `agy --print` in `stream-json`                              |
+| Read-only             | plan mode, only `Read`, `Grep` and `Glob`                | `-s read-only`, its apps and agents off | plan mode, `--sandbox`, commands and servers denied, a hook |
+| Your settings         | left out (`--setting-sources ''`, `--strict-mcp-config`) | left out (`--ignore-user-config`)       | stay                                                        |
+| The answer            | `--json-schema`                                          | `--output-schema`                       | `--json-schema`                                             |
+| Kept in your sessions | no (`--no-session-persistence`)                          | no (`--ephemeral`)                      | yes: it has no way to leave a session out                   |
+
+- **Antigravity keeps the run as a conversation** in its history; nothing else of it stays.
+- **Codex keeps its shell**, which is how it reads files; its read-only sandbox refuses every write.
+- None of the three is held to reading inside the worktree; each is told to, and none can write.

@@ -99,11 +99,30 @@ impl Workspace {
             );
         }
         let name = format!("turns/{}/{}", tab.0, if starts { "before" } else { "after" });
+        // A turn that ends is also kept, numbered on its branch, for the review.
+        let review = if starts {
+            None
+        } else {
+            self.turns.get(&tab).and_then(|turn| turn.before.clone()).zip(self.agent_in(tab))
+        };
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_spawn({
                     let checkout = checkout.clone();
-                    async move { snapshot::take(&checkout, &name).ok() }
+                    async move {
+                        let saved = snapshot::take(&checkout, &name).ok();
+                        if let (Some((before, agent)), Some(after), Some(branch)) =
+                            (review, &saved, akyba_core::git::branch(&checkout))
+                        {
+                            let ended = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX));
+                            let _ = akyba_core::review::turns::record(
+                                &checkout, &branch, agent, None, &before, after, ended,
+                            );
+                        }
+                        saved
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
