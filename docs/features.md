@@ -24,13 +24,14 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
   Settings → Permissions shows them; it has the rest. Done
   opens the repository and starts the tour. Setup left unfinished comes back on the next start.
 - **The tour**: the window dims, and one part at a time stays lit with Yin and her card beside it,
-  saying what it is: the repositories, the sidebar, groups, New agent, a pane and its state, who needs
-  you, automations, the assistants and their sounds, your issues, a simulator for an iPhone app (with Xcode), the status bar, and
+  saying what it is: the repositories, the sidebar, groups, New agent, a pane and its state, Review
+  (a pane's Review chip, or a pull request's Review button), who needs you, automations, the assistants and their sounds, your issues, a simulator for an iPhone app (with Xcode), the status bar, and
   everything else. Parts not on screen are left out. Next and Back, or → and ←; Skip tour or Esc
   ends it.
   Help → Take the tour shows it again.
 - **Hints**, once each: the first time an agent waits for you, and the first time your pull requests
-  show. Got it puts one away for good; Settings → General turns them off.
+  show. Someone who took the tour before it had the Review stop sees that stop once, beside the
+  first pane with something to review. Got it puts one away for good; Settings → General turns them off.
 
 | ![Setup: Yin says one ready agent is enough, over the agents on this Mac, each ready or one click from it](images/setup.png) | ![The tour: an agent's pane lit, and Yin saying what its square means](images/tour.png) |
 | :--------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
