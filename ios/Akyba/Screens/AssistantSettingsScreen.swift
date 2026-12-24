@@ -165,12 +165,13 @@ struct AssistantSettingsScreen: View {
         }
     }
 
-    private func lengthDetail(_ level: LengthLevel) -> String {
+    /// My own has no line: its box, right under it, says the rest.
+    private func lengthDetail(_ level: LengthLevel) -> String? {
         switch level {
         case .normal: String(localized: "As long as it takes.")
         case .short: String(localized: "Much shorter: one or two sentences for each thing.")
         case .shortest: String(localized: "Only what you can act on, a line for each thing.")
-        case .own: String(localized: "In your words below.")
+        case .own: nil
         }
     }
 
@@ -278,7 +279,7 @@ private struct TalkRows<Level: TalkLevel>: View {
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
     let title: String
-    let detail: String
+    let detail: String?
     let ownTitle: String
     let ownDetail: String
     let prompt: String
