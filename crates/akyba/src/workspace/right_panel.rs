@@ -271,10 +271,10 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_right_tab(simulator, cx)))
         };
         Some(
-            // As far under the card's 1pt edge as the sidebar's row stands under its 1pt section
-            // line: the card's padding counts its edge, the sidebar's gap doesn't.
+            // At the card's top, not under a section line: the card's padding over it, as over the
+            // buttons beside it, so they keep one line. The padding counts the card's 1pt edge.
             chrome::tab_strip()
-                .mt(px(1.)) // off-scale: the 1pt card edge the sidebar's section line matches
+                .mt(px(1.)) // off-scale: the 1pt card edge, so 4pt of card show over the tabs
                 .child(tab("Your issues", false, cx))
                 .child(tab("Simulator", true, cx))
                 .into_any_element(),
