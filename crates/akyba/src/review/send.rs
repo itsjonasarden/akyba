@@ -24,17 +24,24 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     let waiting: Vec<Comment> = this.waiting().into_iter().cloned().collect();
     let sent: Vec<Comment> = this.sent().into_iter().cloned().collect();
     let count = this.queued().len();
+    // A control high, its words on the middle of it, as the sidebar's head and the middle's row.
     let head = div()
         .flex()
         .flex_none()
-        .items_baseline()
-        .gap(len(space::SPACE_3))
+        .items_center()
         .px(len(space::SPACE_3))
         .h(len(chrome::CONTROL_HEIGHT))
-        .pt(len(space::SPACE_2))
         .text_scale(text::LABEL)
-        .child(div().text_color(theme::color(color::INK)).child("To send"))
-        .when(count > 0, |head| head.child(div().text_color(theme::color(color::INK_FAINT)).child(count.to_string())));
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(len(space::SPACE_3))
+                .child(div().text_color(theme::color(color::INK)).child("To send"))
+                .when(count > 0, |head| {
+                    head.child(div().text_color(theme::color(color::INK_FAINT)).child(count.to_string()))
+                }),
+        );
     let mut list =
         chrome::card_list(div().id("review-to-send").flex().flex_col().flex_1().min_h_0().overflow_y_scroll());
     if queued.is_empty() {

@@ -27,11 +27,15 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     let title = this.loaded.as_ref().map_or_else(|| this.subject.branch.clone(), |loaded| loaded.title.clone());
     let tab = this.tab;
     let back = page.clone();
+    // One line a control high, as the middle's row and To send's head are, so the three heads end on
+    // one line: the review's name, then its title, faint, cut short (whole under the pointer).
     let header = div()
         .flex()
         .flex_none()
         .items_center()
         .gap(len(space::SPACE_2))
+        .h(len(chrome::CONTROL_HEIGHT))
+        .text_scale(text::LABEL)
         .child(
             chrome::icon_button("review-back", "arrow-left", true)
                 .tooltip(chrome::tip_for("Back to agents", super::BackToAgents))
@@ -39,23 +43,27 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
         )
         .child(
             div()
+                .flex()
                 .flex_1()
                 .min_w_0()
+                .items_baseline()
+                .gap(len(space::SPACE_2))
                 .child(
                     div()
-                        .text_scale(text::SUBTITLE)
-                        .line_height(px(16.)) // off-scale: two lines a control high, as the sidebar's header
+                        .flex_none()
                         .font_weight(theme::name_weight())
                         .text_color(theme::color(color::INK))
                         .child(number.map_or_else(|| "Review".to_owned(), |number| format!("Review #{number}"))),
                 )
                 .child(
                     div()
-                        .text_scale(text::MICRO)
-                        .line_height(px(12.)) // off-scale: the second of those two lines
-                        .text_color(theme::color(color::INK_FAINT))
+                        .id("review-title")
+                        .flex_1()
+                        .min_w_0()
                         .truncate()
-                        .child(title),
+                        .text_color(theme::color(color::INK_FAINT))
+                        .child(title.clone())
+                        .tooltip(chrome::tip_saying(title)),
                 ),
         );
     // The same tabs as the sidebar's Files and Changes, edge to edge.

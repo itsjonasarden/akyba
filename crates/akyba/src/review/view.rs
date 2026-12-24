@@ -139,7 +139,10 @@ impl ReviewPage {
             .flex_none()
             .items_center()
             .gap(len(space::SPACE_3))
-            .h(px(akyba_design::size::BAR))
+            // A bar, and the 1pt more that puts its bottom edge on the side panels' head lines, which
+            // sit under their heads' 4pt gap; its controls stay 4 in from its top edge, as theirs are.
+            .h(px(akyba_design::size::BAR + 1.))
+            .pb(px(1.)) // off-scale: the 1pt line under the side panels' heads
             .pl(len(space::SPACE_4))
             .pr(len(space::SPACE_1))
             .relative()
