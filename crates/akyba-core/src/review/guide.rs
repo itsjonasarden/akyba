@@ -9,6 +9,32 @@ use serde_json::Value;
 
 use super::model::{Chapter, Guide, PathStep};
 
+/// About how long an agent takes to write the guide of a patch of `files` files and `lines` changed
+/// lines, in whole minutes: a minute to start and read the diff, then the time to open and read the
+/// files themselves, which grows with both. Never more than a run may take.
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "an estimate in whole minutes from counts far below where a float loses them"
+)]
+pub fn minutes(files: usize, lines: usize) -> u64 {
+    let reading = files as f64 / 150. + lines as f64 / 6000.;
+    ((1. + reading).round() as u64).clamp(1, 15)
+}
+
+/// What the page says before a guide is made, so the wait is known before it starts: "186 files,
+/// about 5 minutes".
+#[must_use]
+pub fn estimate(files: usize, lines: usize) -> String {
+    let count = if files == 1 { "1 file".to_owned() } else { format!("{files} files") };
+    match minutes(files, lines) {
+        1 => format!("{count}, about a minute"),
+        minutes => format!("{count}, about {minutes} minutes"),
+    }
+}
+
 /// The title of the chapter that holds the files the guide didn't place.
 pub const LEFTOVERS: &str = "Everything else";
 
@@ -126,6 +152,16 @@ mod tests {
     use super::*;
     use crate::agents::Agent;
     use crate::review::ask;
+
+    #[test]
+    fn the_wait_is_said_from_the_patch_size() {
+        assert_eq!(estimate(1, 12), "1 file, about a minute");
+        assert_eq!(estimate(8, 140), "8 files, about a minute");
+        assert_eq!(estimate(40, 3000), "40 files, about 2 minutes");
+        assert_eq!(estimate(186, 19_000), "186 files, about 5 minutes");
+        // Past what a run may take, it says the most a run may take.
+        assert_eq!(estimate(3000, 400_000), "3000 files, about 15 minutes");
+    }
 
     fn files() -> Vec<String> {
         ["src/session.ts", "src/cart.ts", "src/orders.ts"].map(str::to_owned).to_vec()
