@@ -47,6 +47,8 @@ pub struct Settings {
     /// Each group's panes stay in order of their agents' states: what needs you first, then
     /// finished turns, then work going on, then the rest. Off, nothing moves by itself.
     pub sort_panes_by_state: bool,
+    /// A review opened on a commit with no guide yet has another agent than the author write one.
+    pub make_guides: bool,
     /// Assistants make their characters' sounds: petted, picked up, set down, and in what they tell you.
     /// Each assistant's own switch, when it has one, wins.
     pub assistant_sounds: bool,
@@ -398,6 +400,7 @@ impl Default for Settings {
             ask_before_quitting: true,
             keep_awake: false,
             sort_panes_by_state: false,
+            make_guides: true,
             needs_you_sound: None,
             assistant_sounds: true,
             dock_badge: true,

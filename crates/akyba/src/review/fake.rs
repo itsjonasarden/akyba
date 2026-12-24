@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use akyba_core::agents::Agent;
 use akyba_core::git::pull_request::ChecksState;
 use akyba_core::review::{
-    Anchor, AskState, Author, Chapter, Comment, Confidence, Delivery, Finding, FindingState, Guide, PathStep, Scope,
-    Severity, Shown, Turn,
+    Anchor, AskState, Author, Chapter, Comment, Commit, Confidence, Delivery, Finding, FindingState, Guide, PathStep,
+    Scope, Severity, Shown, Turn,
 };
 
 use super::source::{Loaded, MergeMethod, Moved, PullRequestFacts};
@@ -335,8 +335,9 @@ fn patch(shown: &Shown) -> (String, Vec<Moved>) {
     for file in FILES {
         out.push_str(&section(file, shown, false, &mut moves));
     }
-    if big() && matches!(shown, Shown::Scope(Scope::WholeBranch) | Shown::Commit(_)) {
+    if big() && matches!(shown, Shown::Scope(Scope::WholeBranch)) {
         out.push_str(&big_patch());
+        out.push_str(&big_branch());
     }
     (out, moves)
 }
@@ -398,6 +399,54 @@ fn big_patch() -> String {
         );
     }
     out
+}
+
+/// What `AKYBA_REVIEW_BIG=1` adds to the whole branch: a generated client of 178 files deep in long
+/// folders, thousands of lines in all, the way a large branch reads.
+fn big_branch() -> String {
+    let mut out = String::new();
+    for at in 0..178 {
+        let path = format!(
+            "packages/storefront-checkout-experience/src/generated/payment-provider-integrations/step-{at:03}/checkout-payment-method-selection-handler.ts"
+        );
+        let lines = 60 + at % 90;
+        let _ = writeln!(out, "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}");
+        let _ = writeln!(out, "@@ -0,0 +1,{lines} @@");
+        for line in 0..lines {
+            let _ = writeln!(out, "+export const paymentStep{at}Field{line} = 'field-{line}';");
+        }
+    }
+    out
+}
+
+/// The made-up branch's commits, for `AKYBA_REVIEW_TURNS=none`: work done outside Akyba's panes,
+/// the first two there when you last looked.
+fn commits() -> Vec<Commit> {
+    let commit = |hash: &str, subject: &str, time, files, added, removed, seen| Commit {
+        hash: hash.to_owned(),
+        subject: subject.to_owned(),
+        time,
+        files,
+        added,
+        removed,
+        seen,
+    };
+    let yesterday = at(16, 20) - 24 * 60 * 60;
+    vec![
+        commit("3f9c2a1e8b7d", "Remember the page asked for when sending people to sign in", yesterday, 2, 8, 2, true),
+        commit("a71be09d44c2", "Move the session helpers under src/auth", yesterday + 1500, 1, 2, 1, true),
+        commit(
+            "c02d5f6e9a13",
+            "Generate the payment provider client from the new schema, with every step's handler and its types",
+            at(10, 37),
+            178,
+            18_421,
+            1_204,
+            false,
+        ),
+        commit("e5a8d1c3b9f0", "Only send people back to pages on this site", at(10, 44), 3, 31, 2, false),
+        commit("9b4e7f2c6d18", "Protect checkout too, and test the redirect", at(10, 51), 3, 9, 2, false),
+    ]
 }
 
 /// The made-up file at `path` as `shown` has it, whole: the unchanged lines between its changes
@@ -668,18 +717,23 @@ pub fn loaded(shown: &Shown) -> Loaded {
     if !with_findings {
         comments.retain(|comment| !matches!(comment.author, Author::Finding { .. }));
     }
+    let no_turns = std::env::var("AKYBA_REVIEW_TURNS").as_deref() == Ok("none");
+    let no_guide = matches!(std::env::var("AKYBA_REVIEW_GUIDE").as_deref(), Ok("none" | "manual" | "failed"));
     Loaded {
         title: "Sign-in goes back to the page you asked for".to_owned(),
         scope: if let Shown::Scope(scope) = shown { *scope } else { akyba_core::review::Scope::WholeBranch },
         patch,
         files,
-        turns: turns(),
-        last_looked: Some(LAST_LOOKED),
-        guide: Some(guide()),
+        turns: if no_turns { Vec::new() } else { turns() },
+        last_looked: (!no_turns).then_some(LAST_LOOKED),
+        log: if no_turns { commits() } else { Vec::new() },
+        head: "after-4".to_owned(),
+        make_guide: super::source::make_guide_setting(),
+        guide: (!no_guide).then(guide),
         comments,
         findings: if with_findings { findings() } else { Vec::new() },
         ask,
-        author: Some(Agent::Claude),
+        author: (!no_turns).then_some(Agent::Claude),
         pull_request: Some(PullRequestFacts {
             number: 42,
             title: "Sign-in goes back to the page you asked for".to_owned(),

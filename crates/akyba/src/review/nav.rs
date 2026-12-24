@@ -20,6 +20,18 @@ pub fn clock(seconds: i64) -> String {
     chrono::Local.timestamp_opt(seconds, 0).single().map_or_else(String::new, |time| time.format("%H:%M").to_string())
 }
 
+/// When a commit was made, as its row says it: the time today, else the day ("10:51", "23 Dec").
+#[must_use]
+pub fn when(seconds: i64) -> String {
+    use chrono::TimeZone as _;
+    let Some(time) = chrono::Local.timestamp_opt(seconds, 0).single() else { return String::new() };
+    if time.date_naive() == chrono::Local::now().date_naive() {
+        time.format("%H:%M").to_string()
+    } else {
+        time.format("%-d %b").to_string()
+    }
+}
+
 /// The review's sidebar.
 pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     let this = page.read(cx);
@@ -66,8 +78,14 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
                         .tooltip(chrome::tip_saying(title)),
                 ),
         );
+    // A branch whose work wasn't done in Akyba's panes has commits to list, not turns.
+    let steps = if this.loaded.as_ref().is_some_and(|loaded| loaded.turns.is_empty() && !loaded.log.is_empty()) {
+        "Commits"
+    } else {
+        "Turns"
+    };
     // The same tabs as the sidebar's Files and Changes, edge to edge.
-    let tabs = chrome::tab_strip().children([(Tab::Guide, "Guide"), (Tab::Files, "Files"), (Tab::Turns, "Turns")].map(
+    let tabs = chrome::tab_strip().children([(Tab::Guide, "Guide"), (Tab::Files, "Files"), (Tab::Turns, steps)].map(
         |(which, words)| {
             let page = page.clone();
             chrome::tab(SharedString::from(format!("review-tab-{words}")), tab == which)
@@ -307,20 +325,7 @@ fn turns(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
     let mut rows = Vec::new();
     for turn in &loaded.turns {
         if loaded.last_looked.is_some_and(|looked| turn.number == looked + 1) {
-            rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_3))
-                    .px(chrome::card_row_inset(space::SPACE_3))
-                    .pt(len(space::SPACE_3))
-                    .pb(len(space::SPACE_1))
-                    .text_scale(text::MICRO)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .child("Since you last looked")
-                    .child(div().flex_1().h(px(1.)).bg(chrome::line::inside()))
-                    .into_any_element(),
-            );
+            rows.push(since_you_looked());
         }
         let number = turn.number;
         let pick = page.clone();
@@ -363,10 +368,93 @@ fn turns(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
             .into_any_element(),
         );
     }
-    if loaded.turns.is_empty() {
-        rows.push(quiet("No turns kept for this branch yet."));
+    // The commits no turn made: all of them on a branch without turns, under their own heading after
+    // the turns where there are both.
+    if !loaded.log.is_empty() && !loaded.turns.is_empty() {
+        rows.push(chrome::heading("Commits", Some(loaded.log.len())).into_any_element());
+    }
+    let any_seen = loaded.log.iter().any(|commit| commit.seen);
+    let mut marked = false;
+    for (index, commit) in loaded.log.iter().enumerate() {
+        if any_seen && !commit.seen && !marked {
+            marked = true;
+            rows.push(since_you_looked());
+        }
+        let picked = this.picked == Picked::Commit(commit.hash.clone());
+        rows.push(commit_row(page, commit, index, picked));
+    }
+    if loaded.turns.is_empty() && loaded.log.is_empty() {
+        rows.push(quiet("No turns or commits on this branch yet."));
     }
     rows
+}
+
+/// A commit's row: its short hash, when, its size, and its message.
+fn commit_row(
+    page: &Entity<ReviewPage>,
+    commit: &akyba_core::review::Commit,
+    index: usize,
+    picked: bool,
+) -> AnyElement {
+    let hash = commit.hash.clone();
+    let pick = page.clone();
+    let files = if commit.files == 1 { "1 file".to_owned() } else { format!("{} files", commit.files) };
+    chrome::picked_fill(
+        div()
+            .id(("review-commit", index))
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(len(space::SPACE_1))
+            .px(chrome::card_row_inset(space::SPACE_3))
+            .py(len(space::SPACE_3))
+            .cursor_pointer(),
+        picked,
+    )
+    .child(
+        div()
+            .flex()
+            .items_baseline()
+            .gap(len(space::SPACE_3))
+            .text_scale(text::META)
+            .text_color(theme::color(if commit.seen { color::INK_MUTED } else { color::INK }))
+            .child(
+                div()
+                    .font_family(akyba_design::font::MONO)
+                    .font_weight(theme::name_weight())
+                    .child(commit.hash.get(..7).unwrap_or(&commit.hash).to_owned()),
+            )
+            .child(chrome::tag(when(commit.time)))
+            .child(div().flex_1())
+            .child(chrome::tag(files))
+            .child(crate::git::changes_view::stats(commit.added, commit.removed)),
+    )
+    .child(
+        div()
+            .text_scale(text::LABEL)
+            .text_color(chrome::row_name())
+            .line_clamp(2)
+            .text_ellipsis()
+            .child(commit.subject.clone()),
+    )
+    .on_click(move |_, _, cx| pick.update(cx, |page, cx| page.pick(Picked::Commit(hash.clone()), cx)))
+    .into_any_element()
+}
+
+/// The line over the first turn or commit that came after you last looked.
+fn since_you_looked() -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_3))
+        .px(chrome::card_row_inset(space::SPACE_3))
+        .pt(len(space::SPACE_3))
+        .pb(len(space::SPACE_1))
+        .text_scale(text::MICRO)
+        .text_color(theme::color(color::INK_MUTED))
+        .child("Since you last looked")
+        .child(div().flex_1().h(px(1.)).bg(chrome::line::inside()))
+        .into_any_element()
 }
 
 /// How much is left: lines, files ticked, or turns since you last looked, with a meter.
@@ -378,11 +466,17 @@ fn foot(this: &ReviewPage) -> AnyElement {
             (format!("{done} of {}", files.len()), "files reviewed".to_owned(), Some(fraction(done, files.len())))
         }
         Tab::Turns => {
-            let fresh = this.loaded.as_ref().map_or(0, |loaded| {
-                loaded.turns.iter().filter(|turn| loaded.last_looked.is_none_or(|looked| turn.number > looked)).count()
+            let (fresh, kind) = this.loaded.as_ref().map_or((0, "turn"), |loaded| {
+                if loaded.turns.is_empty() && !loaded.log.is_empty() {
+                    (loaded.log.iter().filter(|commit| !commit.seen).count(), "commit")
+                } else {
+                    let fresh =
+                        loaded.turns.iter().filter(|turn| loaded.last_looked.is_none_or(|looked| turn.number > looked));
+                    (fresh.count(), "turn")
+                }
             });
-            let turns = if fresh == 1 { "1 turn".to_owned() } else { format!("{fresh} turns") };
-            (turns, "since you last looked".to_owned(), None)
+            let counted = if fresh == 1 { format!("1 {kind}") } else { format!("{fresh} {kind}s") };
+            (counted, "since you last looked".to_owned(), None)
         }
         Tab::Guide => {
             let (left, all) = this.lines_left();

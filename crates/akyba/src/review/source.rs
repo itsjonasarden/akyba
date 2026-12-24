@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use akyba_core::agents::Agent;
+use akyba_core::assistants::wire::Stop;
 use akyba_core::git::pull_request::ChecksState;
 pub use akyba_core::review::files::{files, lines_left};
 pub use akyba_core::review::github::MergeMethod;
@@ -12,8 +13,8 @@ use akyba_core::review::patch;
 pub use akyba_core::review::patch::{TOP_OF_FILE, enclosing};
 use akyba_core::review::store::ReviewState;
 use akyba_core::review::{
-    AskState, Comment, Finding, FindingState, Guide, ReviewFile, Scope, Shown, Subject, Turn, ask as asking,
-    findings as found, github, moves, scope, sending, turns,
+    AskState, Comment, Commit, Finding, FindingState, Guide, ReviewFile, Scope, Shown, Subject, Turn, ask as asking,
+    commits as branch_commits, findings as found, github, moves, scope, sending, turns,
 };
 
 /// Everything the page shows of one review at one scope, read together.
@@ -30,6 +31,13 @@ pub struct Loaded {
     pub turns: Vec<Turn>,
     /// The turn you last marked the review looked at.
     pub last_looked: Option<u32>,
+    /// The branch's commits no kept turn made, oldest first: every commit on a branch whose work
+    /// wasn't done in Akyba's panes. Each knows whether it was there when you last looked.
+    pub log: Vec<Commit>,
+    /// The branch's head commit: a guide written for another is out of date.
+    pub head: String,
+    /// Whether the settings have a guide made when a review opens without one.
+    pub make_guide: bool,
     pub guide: Option<Guide>,
     pub comments: Vec<Comment>,
     pub findings: Vec<Finding>,
@@ -125,7 +133,9 @@ fn load_in(folder: &Path, subject: &Subject, shown: Option<&Shown>) -> Loaded {
 fn load_state(state: &ReviewState, subject: &Subject, shown: Option<&Shown>) -> Loaded {
     let shown = shown.cloned().unwrap_or(Shown::Scope(state.scope));
     let turns = turns::list(&subject.checkout, &subject.branch);
-    let patch = scope::range(subject, &shown, &turns, state.last_looked)
+    let log = branch_commits::list(&subject.checkout, &subject.base, state.looked_head.as_deref());
+    let log = branch_commits::outside_turns(&subject.checkout, log, &turns);
+    let patch = scope::range_from(subject, &shown, &turns, state.last_looked, state.looked_head.as_deref())
         .map(|range| scope::patch(&subject.checkout, &range))
         .unwrap_or_default();
     let patch = patch::label_changes(&subject.checkout, &patch);
@@ -159,6 +169,9 @@ fn load_state(state: &ReviewState, subject: &Subject, shown: Option<&Shown>) -> 
         author: turns.last().map(|turn| turn.agent),
         turns,
         last_looked: state.last_looked,
+        log,
+        head: akyba_core::git::head(&subject.checkout).unwrap_or_default(),
+        make_guide: make_guide_setting(),
         guide: state.guide.clone(),
         comments,
         findings: state.findings.clone(),
@@ -191,6 +204,8 @@ pub enum Change {
         ask: Option<AskState>,
     },
     Scope(Scope),
+    /// A guide made on its own (Make a guide, or on opening the review).
+    Guide(Guide),
 }
 
 /// What the page says when a review couldn't be kept.
@@ -249,6 +264,7 @@ fn apply_in(folder: &Path, subject: &Subject, changes: Vec<Change>) -> std::io::
                 state.ask = ask;
             }
             Change::Scope(scope) => state.scope = scope,
+            Change::Guide(guide) => state.guide = Some(guide),
         }
     }
     state.save(folder, subject)
@@ -400,7 +416,8 @@ pub fn ask(agent: Agent, subject: &Subject, shown: &Shown, dismissed: &[String])
     }
     let state = saved(subject);
     let turns = turns::list(&subject.checkout, &subject.branch);
-    let range = scope::range(subject, shown, &turns, state.last_looked).ok_or("There's nothing to review here yet.")?;
+    let range = scope::range_from(subject, shown, &turns, state.last_looked, state.looked_head.as_deref())
+        .ok_or("There's nothing to review here yet.")?;
     let patch = scope::patch(&subject.checkout, &range);
     if patch.trim().is_empty() {
         return Err("There's nothing to review here yet.".to_owned());
@@ -427,6 +444,82 @@ pub fn ask(agent: Agent, subject: &Subject, shown: &Shown, dismissed: &[String])
         (findings, guide.join().ok().flatten())
     });
     Ok(Asked { findings: findings?, guide })
+}
+
+/// Whether a review opened without a guide has one made, as the settings say. A spike says so itself
+/// (`AKYBA_REVIEW_GUIDE=manual` or `failed` makes none), and only ever makes one with a made-up agent.
+pub(super) fn make_guide_setting() -> bool {
+    let spiked = std::env::var("AKYBA_REVIEW_GUIDE").ok();
+    crate::settings::load().make_guides && !matches!(spiked.as_deref(), Some("manual" | "failed"))
+}
+
+/// What the page says of the wait before a guide is made: "186 files, about 5 minutes".
+#[must_use]
+pub fn guide_estimate(files: &[ReviewFile]) -> String {
+    akyba_core::review::guide::estimate(files.len(), files.iter().map(ReviewFile::lines).sum())
+}
+
+/// Has `agent` read the whole branch, read-only, in a worktree of its own, and write a guide through
+/// it; stopped early when `stop` is asked. Blocks for as long as the agent takes. A spike never
+/// starts an agent: a made-up one answers after a moment (`AKYBA_REVIEW_GUIDE_TAKES` seconds).
+pub fn make_guide(agent: Agent, subject: &Subject, stop: &Stop) -> Result<Guide, String> {
+    if crate::spike::is_automated() {
+        return made_up_guide(agent, subject, stop);
+    }
+    let turns = turns::list(&subject.checkout, &subject.branch);
+    let range = scope::range(subject, &Shown::Scope(Scope::WholeBranch), &turns, None)
+        .ok_or("There's nothing on this branch to guide through yet.")?;
+    let patch = scope::patch(&subject.checkout, &range);
+    if patch.trim().is_empty() {
+        return Err("There's nothing on this branch to guide through yet.".to_owned());
+    }
+    let worktree = asking::worktree(&subject.checkout, &subject.branch)?;
+    let paths: Vec<String> = files(&patch, |_| false).into_iter().map(|file| file.path).collect();
+    let head = akyba_core::git::head(&subject.checkout).unwrap_or_default();
+    let prompt = asking::prompt(asking::Purpose::Guide, subject, "the whole branch", &patch, &[]);
+    let path_env = crate::awaited_login_path();
+    let answer = asking::run_until(agent, asking::Purpose::Guide, &worktree, &prompt, &path_env, None, stop)
+        .map_err(|why| format!("{} stopped: {why}", short_name(agent)))?;
+    akyba_core::review::guide::parse(&answer, &head, &paths)
+}
+
+/// The guide a spike's made-up agent writes: the made-up review's own, or a chapter per folder of a
+/// real branch. `AKYBA_REVIEW_GUIDE_FAIL=1` has it fail.
+fn made_up_guide(agent: Agent, subject: &Subject, stop: &Stop) -> Result<Guide, String> {
+    let takes = std::env::var("AKYBA_REVIEW_GUIDE_TAKES").ok().and_then(|secs| secs.parse::<u64>().ok()).unwrap_or(1);
+    for _ in 0..takes * 10 {
+        if stop.is_asked() {
+            return Err("Stopped.".to_owned());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if std::env::var_os("AKYBA_REVIEW_GUIDE_FAIL").is_some() {
+        return Err(format!("{} stopped: its plan's limit is reached until 14:00.", short_name(agent)));
+    }
+    if crate::spike::fake_review() {
+        return Ok(super::fake::guide());
+    }
+    let loaded = load(subject, Some(&Shown::Scope(Scope::WholeBranch)));
+    let mut chapters: Vec<akyba_core::review::Chapter> = Vec::new();
+    for file in loaded.files.iter().filter(|file| file.kind.counted()) {
+        let folder = file.path.rsplit_once('/').map_or("The top folder", |(folder, _)| folder).to_owned();
+        match chapters.iter_mut().find(|chapter| chapter.title == folder) {
+            Some(chapter) => chapter.files.push(file.path.clone()),
+            None => chapters.push(akyba_core::review::Chapter {
+                about: format!("What changed in {folder}."),
+                title: folder,
+                files: vec![file.path.clone()],
+            }),
+        }
+    }
+    Ok(Guide {
+        head: loaded.head,
+        title: loaded.title,
+        summary: "The branch, read folder by folder.".to_owned(),
+        before: Vec::new(),
+        after: Vec::new(),
+        chapters,
+    })
 }
 
 /// A pull request's branch, fetched from GitHub and checked out in a worktree of its own, as
