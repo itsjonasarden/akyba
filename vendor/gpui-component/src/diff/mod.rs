@@ -217,6 +217,11 @@ type HoverHandler = Rc<dyn Fn(Option<&DiffLinePosition>, &mut Window, &mut App)>
 // Akyba's patch: what a hunk's `@@` line shows at its end, given the file, the hunk's index in it
 // and its `@@` header, so a review can offer a change's own actions there.
 type HunkRenderer = Rc<dyn Fn(&DiffFile, usize, &SharedString, &mut Window, &mut App) -> AnyElement>;
+// Akyba's patch: what a hunk's `@@` line is replaced by, given the file, the hunk's index in it, its
+// `@@` header and how many original lines the patch leaves out before it, so a review can draw its
+// own line there (the function the change is in, the unchanged lines folded above it).
+type HunkLabelRenderer =
+    Rc<dyn Fn(&DiffFile, usize, &SharedString, usize, &mut Window, &mut App) -> AnyElement>;
 type TextHoverHandler =
     Rc<dyn Fn(Option<&DiffTextPosition>, gpui::Modifiers, &mut Window, &mut App)>;
 type TextClickHandler = Rc<dyn Fn(&DiffTextPosition, &ClickEvent, &mut Window, &mut App) -> bool>;
@@ -275,6 +280,8 @@ pub struct Diff {
     text_cursor: Option<gpui::CursorStyle>,
     // Akyba's patch: see `HunkRenderer`.
     hunk_suffix: Option<HunkRenderer>,
+    // Akyba's patch: see `HunkLabelRenderer`.
+    hunk_label: Option<HunkLabelRenderer>,
     // Akyba's patch: see `Diff::pinned_header_background`.
     pinned_header_background: Option<Hsla>,
 }
@@ -318,6 +325,7 @@ impl Diff {
             on_text_click: None,
             text_cursor: None,
             hunk_suffix: None,
+            hunk_label: None,
             pinned_header_background: None,
         }
     }
@@ -338,6 +346,18 @@ impl Diff {
     {
         self.hunk_suffix = Some(Rc::new(move |file, hunk, label, window, cx| {
             render(file, hunk, label, window, cx).into_any_element()
+        }));
+        self
+    }
+    /// Akyba's patch: replaces each hunk's `@@` line with the element `render` gives, from the
+    /// file, the hunk's index in it, its header and the original lines left out before it.
+    pub fn render_hunk_label<F, E>(mut self, render: F) -> Self
+    where
+        F: Fn(&DiffFile, usize, &SharedString, usize, &mut Window, &mut App) -> E + 'static,
+        E: IntoElement,
+    {
+        self.hunk_label = Some(Rc::new(move |file, hunk, label, hidden, window, cx| {
+            render(file, hunk, label, hidden, window, cx).into_any_element()
         }));
         self
     }
@@ -754,6 +774,7 @@ fn render_diff(
         on_line_click: props.on_line_click,
         on_line_hover: props.on_line_hover,
         hunk_suffix: props.hunk_suffix,
+        hunk_label: props.hunk_label,
         on_text_click: props.on_text_click,
         text_cursor: props.text_cursor,
         selection: state.selection().clone(),
@@ -1083,6 +1104,8 @@ struct CodePresentation {
     on_line_hover: Option<HoverHandler>,
     // Akyba's patch: see `HunkRenderer`.
     hunk_suffix: Option<HunkRenderer>,
+    // Akyba's patch: see `HunkLabelRenderer`.
+    hunk_label: Option<HunkLabelRenderer>,
     on_text_click: Option<TextClickHandler>,
     text_cursor: Option<gpui::CursorStyle>,
     selection: gpui_base::TextSelectionHandle,
@@ -1273,6 +1296,16 @@ fn render_hunk_separator(
     cx: &mut App,
 ) -> AnyElement {
     let hunks = code.files[file].hunks();
+    // Akyba's patch: the review's own line in place of the `@@` one.
+    if let Some(render) = &code.hunk_label {
+        let hidden = hunks[hunk].hidden_lines_before(hunk.checked_sub(1).map(|ix| &hunks[ix]));
+        let label = hunks[hunk].label().clone();
+        return div()
+            .w_full()
+            .id(("diff-hunk", hunk))
+            .child(render(&code.files[file], hunk, &label, hidden, window, cx))
+            .into_any_element();
+    }
     let row = h_flex()
         .w_full()
         .px_3()
