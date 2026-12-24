@@ -476,7 +476,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 ## Review
 
 - **The Review page** (Repository → Review This Branch, the palette's Review this branch, a pane's
-  "Review · 44 lines" chip while its branch has lines you haven't read, the review icon at the top of
+  "Review 44 lines" chip while its branch has lines you haven't read, the review icon at the top of
   Changes, or a click on a pull request): a branch's changes in the middle of the window, in the
   agents' place; ← in its sidebar, Esc or View → Back to Agents goes back, and it opens again where
   you left it. Its top row says the branch and what it goes into, its pull request with its checks,
@@ -505,6 +505,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   and "Send 3 to agent", one message with each one's file, lines and code. With the agent working,
   they wait until it finishes. ⌘E opens the file under the pointer at its line, in the editor beside
   the review.
+
+![The Review page: a chapter's diff, a second agent's finding under its line, and To send](images/review.png)
+
 - **Changes**: every changed file, for your uncommitted work or the whole branch, with a diff for
   each and checkboxes to stage them. The review icon at their top opens the branch's Review page (on
   a linked Mac, everything the branch has that the default branch hasn't, in the editor).
@@ -684,6 +687,7 @@ It shows the branch and what it goes into, its pull request, the lines of code l
 generated files and lock files folded away; and each file's diff, where a tap on a line writes a comment
 into To send and a second agent's findings sit under their lines with Send to agent and Dismiss. To send
 goes to the pane's agent as one message once it's idle, the same for Claude Code, Codex and Antigravity.
+Ask for a review, the guide, Approve and Merge are on the Mac only; findings and To send work on both.
 The first time a pane has changes, Yin's card beside its ⋯ says where Review is, once.
 The Mac's assistants are on its page, under Stats, with the square and the words of whoever needs you, has news,
 works or can't read a source; its ⋯ has them too. The list shows each one's portrait, its name, when its next

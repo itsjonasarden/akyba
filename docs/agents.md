@@ -12,19 +12,19 @@ own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resum
 
 ## What each gives Akyba
 
-|                                              | Claude Code                    | Codex                                         | Antigravity                            |
-| -------------------------------------------- | ------------------------------ | --------------------------------------------- | -------------------------------------- |
-| Working, needs you, your turn                | ✓                              | ✓                                             | ✓                                      |
-| What it waits for, answered from the queue   | ✓                              | ✓ (in sessions Akyba starts)                  | ✓ (in sessions Akyba starts)           |
-| Resume after a restart                       | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     | `agy --conversation …`                 |
-| Its conversation on the phone                | ✓                              | ✓                                             | ✓                                      |
-| Search sessions, Best of N, automations      | ✓                              | ✓                                             | ✓                                      |
-| Limits at the foot of the sidebar            | the session, the week, a model | every window the plan has (for Pro, the week) | every quota the plan has (`agy usage`) |
-| Status line                                  | Akyba's own, with its share    | Codex's own items                             | –                                      |
-| Teach the repository, what the agent is told | ✓                              | ✓                                             | its `AGENTS.md`                        |
-| Which prompt changed a file, in the review   | ✓                              | –                                             | –                                      |
-| Turns, Last turn and Since I last looked     | ✓                              | ✓                                             | ✓                                      |
-| The worktree it works in, for Follow         | ✓, its subagents' too          | ✓                                             | ✓ (from full paths, `cd` and `git -C`) |
+|                                                     | Claude Code                    | Codex                                         | Antigravity                            |
+| --------------------------------------------------- | ------------------------------ | --------------------------------------------- | -------------------------------------- |
+| Working, needs you, your turn                       | ✓                              | ✓                                             | ✓                                      |
+| What it waits for, answered from the queue          | ✓                              | ✓ (in sessions Akyba starts)                  | ✓ (in sessions Akyba starts)           |
+| Resume after a restart                              | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     | `agy --conversation …`                 |
+| Its conversation on the phone                       | ✓                              | ✓                                             | ✓                                      |
+| Search sessions, Best of N, automations             | ✓                              | ✓                                             | ✓                                      |
+| Limits at the foot of the sidebar                   | the session, the week, a model | every window the plan has (for Pro, the week) | every quota the plan has (`agy usage`) |
+| Status line                                         | Akyba's own, with its share    | Codex's own items                             | –                                      |
+| Teach the repository, what the agent is told        | ✓                              | ✓                                             | its `AGENTS.md`                        |
+| Which prompt changed a file, in the editor's review | ✓                              | –                                             | –                                      |
+| Turns, Last turn and Since I last looked            | ✓                              | ✓                                             | ✓                                      |
+| The worktree it works in, for Follow                | ✓, its subagents' too          | ✓                                             | ✓ (from full paths, `cd` and `git -C`) |
 
 What each agent's own screens (menus, prompts, pickers) look like in a conversation, and how Akyba
 reads them: [What each agent can show](agent-screens.md).

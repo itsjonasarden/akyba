@@ -1,7 +1,7 @@
 # Shortcuts
 
-Every shortcut but copy, paste, quit and the review's own can be changed in Settings → Keyboard
-shortcuts.
+Every shortcut but copy, paste, quit, the Review page's Esc and the keys of a review's diff (In a
+review, below) can be changed in Settings → Keyboard shortcuts.
 
 ## Everyday
 
@@ -76,6 +76,9 @@ Closing the files to the right, to the left or the saved ones has no keys until 
 | ⇧⌘Z     | Redo it                               |
 
 ## On the Review page
+
+⌘B, ⌘I and ⌘E are the usual shortcuts for the sidebar, the side panel and the editor, and change with
+them in Settings; on the Review page they do the review's part of each. Only Esc is the page's own.
 
 | Keys | Does                                               |
 | ---- | -------------------------------------------------- |

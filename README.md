@@ -37,7 +37,8 @@ It isn't an IDE; it's where the agents live.
 
 - **Who needs you.** A pane rings orange when its agent waits for you, green when it's done. `⇧⌘A` jumps to the next one.
 - **A worktree per agent.** New agent (`⇧⌘N`) makes a branch and a worktree and starts the agent in it.
-- **Review every change.** Diffs, comments that go straight to the agent, pull requests and their checks.
+- **Review every change.** Diffs, comments that go straight to the agent, pull requests and their checks,
+  and a second agent's review of the first one's work.
 - **Your issues.** ClickUp, GitHub, Jira or Linear: click an issue to start an agent on it.
 - **Several accounts.** When an account nears its limit, carry on in another, or in another agent. At
   the limit, agents go on in another account by themselves.
