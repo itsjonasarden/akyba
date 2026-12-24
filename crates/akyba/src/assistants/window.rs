@@ -1057,13 +1057,14 @@ impl AssistantsView {
         let choice = chrome::choice("assistant-length", &values, chosen, None, move |index, _, cx| {
             let _ = view.update(cx, |this, cx| this.pick_length(levels[index], cx));
         });
+        // My own needs no line: its box, right under it, says the rest.
         let detail = match self.form.length {
-            length::Level::Normal => "As long as it takes.",
-            length::Level::Short => "Much shorter: one or two sentences for each thing.",
-            length::Level::Shortest => "Only what you can act on, a line for each thing.",
-            length::Level::Own => "In your words below.",
+            length::Level::Normal => Some("As long as it takes."),
+            length::Level::Short => Some("Much shorter: one or two sentences for each thing."),
+            length::Level::Shortest => Some("Only what you can act on, a line for each thing."),
+            length::Level::Own => None,
         };
-        let mut rows = vec![slab("Length", Some(detail.to_owned()), choice, false)];
+        let mut rows = vec![slab("Length", detail.map(str::to_owned), choice, false)];
         if self.form.length == length::Level::Own {
             let detail = "In your words. Who, what's asked of you, when, links and drafts always stay.";
             rows.push(self.render_box(Words::Length, "How long it writes", detail, cx));
