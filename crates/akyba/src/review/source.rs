@@ -146,51 +146,110 @@ pub fn load(subject: &Subject, shown: &Shown) -> Loaded {
     }
 }
 
-/// What the page decided, to keep: written over what's saved for the branch.
-pub struct Decided {
-    pub comments: Vec<Comment>,
-    pub findings: Vec<Finding>,
-    /// The files ticked, by path; each tick is kept with the version read.
-    pub reviewed: Vec<String>,
-    pub ask: Option<AskState>,
-    pub guide: Option<Guide>,
-    pub scope: Scope,
-    pub counter: u64,
+/// One thing decided on the page, kept at once. Each is applied to the review as saved at that
+/// moment, read again first, so what the phone changed in the meantime stays.
+pub enum Change {
+    /// Comments written, edited, put in To send or sent (`changed`), and ones taken off (`gone`).
+    Comments {
+        changed: Vec<Comment>,
+        gone: Vec<String>,
+    },
+    /// Findings as they stand now: open, in To send or dismissed (remembered by id, so a later
+    /// review doesn't bring them back).
+    Findings(Vec<Finding>),
+    /// Files ticked or unticked; a tick holds for the version of the file read.
+    Reviewed(Vec<(String, bool)>),
+    /// A second agent's review: what it found replaces the last run's, and its guide.
+    Asked {
+        findings: Vec<Finding>,
+        guide: Option<Guide>,
+        ask: Option<AskState>,
+    },
+    Scope(Scope),
 }
 
-/// Keeps what the page decided for `subject`. Dismissed findings are remembered by id, so a later
-/// review doesn't bring them back.
-pub fn save(subject: &Subject, decided: Decided) {
+/// Keeps `changes` in `subject`'s review: read, changed and written back, whole.
+pub fn apply(subject: &Subject, changes: Vec<Change>) {
     if crate::spike::fake_review() {
         return;
     }
-    let Some(folder) = folder() else { return };
-    let mut state = ReviewState::load(&folder, subject);
-    let blobs = akyba_core::review::files::blob_ids(&subject.checkout, &decided.reviewed);
-    state.reviewed = blobs.into_iter().collect();
-    for finding in &decided.findings {
-        match &finding.state {
-            FindingState::Dismissed { reason } => {
-                state.dismissed.insert(finding.id.clone(), reason.clone());
-            }
-            _ => {
-                state.dismissed.remove(&finding.id);
-            }
-        }
+    if let Some(folder) = folder() {
+        apply_in(&folder, subject, changes);
     }
-    state.comments = decided.comments.into_iter().filter(|comment| !is_github(comment)).collect();
-    state.findings = decided.findings;
-    state.ask = decided.ask.filter(|ask| !matches!(ask, AskState::Running { .. }));
-    if decided.guide.is_some() {
-        state.guide = decided.guide;
-    }
-    state.scope = decided.scope;
-    state.counter = state.counter.max(decided.counter);
-    let _ = state.save(&folder, subject);
 }
 
-/// A reviewer's thread from GitHub: read again each time rather than kept, unless it was sent.
-fn is_github(comment: &Comment) -> bool {
+fn apply_in(folder: &Path, subject: &Subject, changes: Vec<Change>) {
+    let mut state = ReviewState::load(folder, subject);
+    for change in changes {
+        match change {
+            Change::Comments { changed, gone } => {
+                state.comments.retain(|kept| !gone.contains(&kept.id));
+                for comment in changed.into_iter().filter(|comment| !is_github_queued(comment)) {
+                    if let Some(kept) = state.comments.iter_mut().find(|kept| kept.id == comment.id) {
+                        *kept = comment;
+                    } else {
+                        // Ids are "c" and a number: the counter stays past every one given out.
+                        if let Some(number) = comment.id.strip_prefix('c').and_then(|n| n.parse::<u64>().ok()) {
+                            state.counter = state.counter.max(number);
+                        }
+                        state.comments.push(comment);
+                    }
+                }
+            }
+            Change::Findings(findings) => {
+                for finding in findings {
+                    match &finding.state {
+                        FindingState::Dismissed { reason } => {
+                            state.dismissed.insert(finding.id.clone(), reason.clone());
+                        }
+                        _ => {
+                            state.dismissed.remove(&finding.id);
+                        }
+                    }
+                    match state.findings.iter_mut().find(|kept| kept.id == finding.id) {
+                        Some(kept) => *kept = finding,
+                        None => state.findings.push(finding),
+                    }
+                }
+            }
+            Change::Reviewed(ticks) => {
+                let paths: Vec<String> = ticks.iter().map(|(path, _)| path.clone()).collect();
+                let blobs = akyba_core::review::files::blob_ids(&subject.checkout, &paths);
+                for (path, on) in ticks {
+                    let blob = blobs.get(&path).cloned().unwrap_or_default();
+                    state.set_reviewed(&path, &blob, on);
+                }
+            }
+            Change::Asked { findings, guide, ask } => {
+                state.take_findings(findings);
+                if guide.is_some() {
+                    state.guide = guide;
+                }
+                state.ask = ask;
+            }
+            Change::Scope(scope) => state.scope = scope,
+        }
+    }
+    let _ = state.save(folder, subject);
+}
+
+/// How many times the phone changed a review: the page reads its review again when the count moves
+/// past what it saw.
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Notes that a saved review changed (the page, or the phone through its handler).
+pub fn changed_elsewhere() {
+    CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many changes came from elsewhere so far.
+#[must_use]
+pub fn changes_elsewhere() -> u64 {
+    CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A reviewer's thread from GitHub, waiting in To send: read again each time rather than kept.
+fn is_github_queued(comment: &Comment) -> bool {
     matches!(comment.author, akyba_core::review::Author::GitHub { .. }) && comment.delivery == Delivery::Queued
 }
 
@@ -491,6 +550,45 @@ mod tests {
             "export async function afterSignIn(user) {"
         );
         assert_eq!(enclosing("@@ -1,3 +1,4 @@"), "Top of the file");
+    }
+
+    #[test]
+    fn a_change_is_made_to_the_review_as_saved_so_the_phones_stay() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let subject = Subject {
+            repo: folder.path().join("acme-web"),
+            checkout: folder.path().join("acme-web"),
+            branch: "fix-login".to_owned(),
+            base: "main".to_owned(),
+            pull_request: None,
+        };
+        // The phone writes a comment the page never read.
+        let mut saved = ReviewState::default();
+        let phones = saved.add_comment(
+            akyba_core::review::Author::You,
+            akyba_core::review::Anchor::Note,
+            Vec::new(),
+            "From the phone",
+            1,
+        );
+        saved.save(folder.path(), &subject).expect("saved");
+        let mine = Comment {
+            id: "c7".to_owned(),
+            author: akyba_core::review::Author::You,
+            anchor: akyba_core::review::Anchor::File { path: "src/a.ts".to_owned() },
+            code: Vec::new(),
+            text: "From the Mac".to_owned(),
+            delivery: Delivery::Queued,
+            written: 2,
+        };
+        apply_in(folder.path(), &subject, vec![Change::Comments { changed: vec![mine], gone: Vec::new() }]);
+        let kept = ReviewState::load(folder.path(), &subject);
+        let ids: Vec<&str> = kept.comments.iter().map(|comment| comment.id.as_str()).collect();
+        assert_eq!(ids, [phones.as_str(), "c7"]);
+        // The next id given out comes after the Mac's.
+        assert_eq!(kept.counter, 7);
+        apply_in(folder.path(), &subject, vec![Change::Comments { changed: Vec::new(), gone: vec![phones] }]);
+        assert_eq!(ReviewState::load(folder.path(), &subject).comments.len(), 1);
     }
 
     #[test]

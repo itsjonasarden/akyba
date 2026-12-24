@@ -41,6 +41,9 @@ impl Workspace {
                 ReviewEvent::Send { tab, message } => this.send_review(*tab, message, window, cx),
             });
             self.reviewing.page = Some((page, [redraw, events]));
+        } else if let Some((page, _)) = &self.reviewing.page {
+            // Coming back to it: what the phone or another window changed meanwhile shows.
+            page.update(cx, ReviewPage::reread);
         }
         self.reviewing.open = true;
         // To send is the side panel while the review is in front.
@@ -166,11 +169,18 @@ impl Workspace {
             .collect()
     }
 
-    /// Tells the review which agents are in its checkout, as they are this frame.
+    /// Tells the review which agents are in its checkout, as they are this frame, and has it read
+    /// its review again once the phone changed it.
     pub(super) fn sync_review(&mut self, cx: &mut Context<Self>) {
         let Some(page) = self.review_in_front() else { return };
         let targets = self.review_targets(&page, cx);
-        page.update(cx, |page, _| page.set_targets(targets));
+        let changes = crate::review::source::changes_elsewhere();
+        page.update(cx, |page, cx| {
+            page.set_targets(targets);
+            if std::mem::replace(&mut page.seen_changes, changes) != changes {
+                page.reread(cx);
+            }
+        });
     }
 
     /// The review's sidebar, while it's in front.

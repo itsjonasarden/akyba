@@ -81,6 +81,7 @@ pub struct Writing {
     _events: Subscription,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "the page's own switches, each read in one place")]
 pub struct ReviewPage {
     pub subject: Subject,
     focus: FocusHandle,
@@ -115,6 +116,10 @@ pub struct ReviewPage {
     /// Agents in the checkout, as the window last said, and the one To send goes to.
     pub(super) targets: Vec<SendTarget>,
     pub(super) target: Option<TabId>,
+    /// Set when what's kept is read again: the next reading replaces the page's comments and ticks.
+    reread: bool,
+    /// The phone's changes seen so far (`source::changes_elsewhere`).
+    pub seen_changes: u64,
     /// How wide To send's target dropdown is, as last drawn.
     pub(super) send_width: gpui_kit::Pixels,
     /// The line under the pointer, for ⌘E.
@@ -165,6 +170,8 @@ impl ReviewPage {
             targets: Vec::new(),
             target: None,
             send_width: gpui_kit::px(260.),
+            reread: false,
+            seen_changes: source::changes_elsewhere(),
             hovered: None,
             expanded: HashSet::new(),
             next_id: 0,
@@ -211,7 +218,15 @@ impl ReviewPage {
 
     fn take(&mut self, loaded: Loaded, files: Vec<DiffFile>, cx: &mut Context<Self>) {
         // What you write and decide is the page's from then on; a new reading only brings the code.
-        if !std::mem::replace(&mut self.taken, true) {
+        let first = !std::mem::replace(&mut self.taken, true);
+        if std::mem::take(&mut self.reread) && !first {
+            self.comments.clone_from(&loaded.comments);
+            self.findings.clone_from(&loaded.findings);
+            self.ask.clone_from(&loaded.ask);
+            self.next_id = self.next_id.max(loaded.counter);
+            self.reviewed = loaded.files.iter().filter(|file| file.reviewed).map(|file| file.path.clone()).collect();
+        }
+        if first {
             self.comments.clone_from(&loaded.comments);
             self.findings.clone_from(&loaded.findings);
             self.ask.clone_from(&loaded.ask);
@@ -342,6 +357,7 @@ impl ReviewPage {
 
     pub fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         self.scope = scope;
+        self.keep(vec![source::Change::Scope(scope)], cx);
         if matches!(self.picked, Picked::Turn(_)) {
             self.picked = Picked::Overview;
             self.tab = Tab::Guide;
@@ -359,16 +375,19 @@ impl ReviewPage {
         if !self.reviewed.remove(path) {
             self.reviewed.insert(path.to_owned());
         }
-        self.persist(cx);
+        let on = self.reviewed.contains(path);
+        self.keep(vec![source::Change::Reviewed(vec![(path.to_owned(), on)])], cx);
         cx.notify();
     }
 
     /// Ticks a chapter's files, and goes on to the next chapter with something to read.
     pub fn mark_chapter(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mut ticks = Vec::new();
         for file in self.chapter_files(index) {
+            ticks.push((file.path.clone(), true));
             self.reviewed.insert(file.path);
         }
-        self.persist(cx);
+        self.keep(vec![source::Change::Reviewed(ticks)], cx);
         let next = self.chapters().into_iter().map(|(at, _)| at).find(|at| *at > index && !self.chapter_done(*at));
         match next {
             Some(next) => self.pick(Picked::Chapter(next), cx),
@@ -393,19 +412,29 @@ impl ReviewPage {
         cx.notify();
     }
 
-    /// Keeps what was decided (comments, ticks, findings, the guide), off the main thread.
-    fn persist(&self, cx: &mut Context<Self>) {
+    /// Keeps `changes`, off the main thread: each is applied to the review as it's saved then.
+    fn keep(&self, changes: Vec<source::Change>, cx: &mut Context<Self>) {
         let subject = self.subject.clone();
-        let decided = source::Decided {
-            comments: self.comments.clone(),
-            findings: self.findings.clone(),
-            reviewed: self.reviewed.iter().cloned().collect(),
-            ask: self.ask.clone(),
-            guide: self.loaded.as_ref().and_then(|loaded| loaded.guide.clone()),
-            scope: self.scope,
-            counter: self.next_id,
-        };
-        cx.background_spawn(async move { source::save(&subject, decided) }).detach();
+        cx.background_spawn(async move { source::apply(&subject, changes) }).detach();
+    }
+
+    /// The comments `ids` as they are now: changed when they're there, gone when they aren't.
+    fn comments_now(&self, ids: &[String]) -> source::Change {
+        let changed: Vec<Comment> = self.comments.iter().filter(|comment| ids.contains(&comment.id)).cloned().collect();
+        let gone = ids.iter().filter(|id| !changed.iter().any(|comment| comment.id == **id)).cloned().collect();
+        source::Change::Comments { changed, gone }
+    }
+
+    /// The findings that `pick` chooses, as they are now.
+    fn findings_now(&self, pick: impl Fn(&Finding) -> bool) -> source::Change {
+        source::Change::Findings(self.findings.iter().filter(|finding| pick(finding)).cloned().collect())
+    }
+
+    /// Reads what's kept again (after the phone changed it, or when the page comes back), keeping
+    /// what's being written.
+    pub fn reread(&mut self, cx: &mut Context<Self>) {
+        self.reread = true;
+        self.reload(cx);
     }
 
     // --- Comments -------------------------------------------------------------------------------
@@ -453,7 +482,9 @@ impl ReviewPage {
     pub fn save_comment(&mut self, cx: &mut Context<Self>) {
         let Some(writing) = self.writing.take() else { return };
         let text = writing.input.read(cx).value().trim().to_owned();
+        let mut touched = Vec::new();
         if let Some(id) = writing.editing {
+            touched.push(id.clone());
             if text.is_empty() {
                 self.comments.retain(|comment| comment.id != id);
             } else if let Some(comment) = self.comments.iter_mut().find(|comment| comment.id == id) {
@@ -465,6 +496,7 @@ impl ReviewPage {
             let removed = writing.position.side() == DiffSide::Original;
             let code = self.line_text(&writing.position).into_iter().collect();
             let id = self.next_id();
+            touched.push(id.clone());
             self.comments.push(Comment {
                 id,
                 author: Author::You,
@@ -475,7 +507,8 @@ impl ReviewPage {
                 written: now(),
             });
         }
-        self.persist(cx);
+        let change = self.comments_now(&touched);
+        self.keep(vec![change], cx);
         cx.notify();
     }
 
@@ -502,7 +535,9 @@ impl ReviewPage {
                 finding.state = FindingState::Open;
             }
         }
-        self.persist(cx);
+        let changes =
+            vec![self.comments_now(&[id.to_owned()]), self.findings_now(|finding| finding.state == FindingState::Open)];
+        self.keep(changes, cx);
         cx.notify();
     }
 
@@ -543,9 +578,10 @@ impl ReviewPage {
             written: now(),
         });
         if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
-            finding.state = FindingState::Queued { comment };
+            finding.state = FindingState::Queued { comment: comment.clone() };
         }
-        self.persist(cx);
+        let changes = vec![self.comments_now(&[comment]), self.findings_now(|finding| finding.id == id)];
+        self.keep(changes, cx);
         cx.notify();
     }
 
@@ -563,7 +599,8 @@ impl ReviewPage {
         if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
             finding.state = FindingState::Dismissed { reason };
         }
-        self.persist(cx);
+        let change = self.findings_now(|finding| finding.id == id);
+        self.keep(vec![change], cx);
         cx.notify();
     }
 
@@ -576,7 +613,8 @@ impl ReviewPage {
         if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
             finding.state = FindingState::Open;
         }
-        self.persist(cx);
+        let change = self.findings_now(|finding| finding.id == id);
+        self.keep(vec![change], cx);
         cx.notify();
     }
 
@@ -619,7 +657,9 @@ impl ReviewPage {
                     }
                     Err(reason) => this.ask = Some(AskState::Failed { agent, reason }),
                 }
-                this.persist(cx);
+                let guide = this.loaded.as_ref().and_then(|loaded| loaded.guide.clone());
+                let change = source::Change::Asked { findings: this.findings.clone(), guide, ask: this.ask.clone() };
+                this.keep(vec![change], cx);
                 cx.notify();
             });
         })
@@ -650,9 +690,11 @@ impl ReviewPage {
     pub fn save_note(&mut self, cx: &mut Context<Self>) {
         let Some((input, _)) = self.noting.take() else { return };
         let text = input.read(cx).value().trim().to_owned();
+        let mut touched = self.waiting_notes();
         self.comments.retain(|comment| !(comment.anchor == Anchor::Note && comment.delivery == Delivery::Queued));
         if !text.is_empty() {
             let id = self.next_id();
+            touched.push(id.clone());
             self.comments.push(Comment {
                 id,
                 author: Author::You,
@@ -663,8 +705,18 @@ impl ReviewPage {
                 written: now(),
             });
         }
-        self.persist(cx);
+        let change = self.comments_now(&touched);
+        self.keep(vec![change], cx);
         cx.notify();
+    }
+
+    /// The ids of notes waiting in To send.
+    fn waiting_notes(&self) -> Vec<String> {
+        self.comments
+            .iter()
+            .filter(|comment| comment.anchor == Anchor::Note && comment.delivery == Delivery::Queued)
+            .map(|comment| comment.id.clone())
+            .collect()
     }
 
     pub fn cancel_note(&mut self, cx: &mut Context<Self>) {
@@ -673,8 +725,10 @@ impl ReviewPage {
     }
 
     pub fn clear_note(&mut self, cx: &mut Context<Self>) {
+        let touched = self.waiting_notes();
         self.comments.retain(|comment| !(comment.anchor == Anchor::Note && comment.delivery == Delivery::Queued));
-        self.persist(cx);
+        let change = self.comments_now(&touched);
+        self.keep(vec![change], cx);
         cx.notify();
     }
 
@@ -719,7 +773,8 @@ impl ReviewPage {
         let who = target.as_ref().map_or("the agent", |target| source::short_name(target.agent));
         self.said = Some(format!("Sent {} to {who}", queued.len()));
         cx.emit(ReviewEvent::Send { tab: target.map(|target| target.tab), message });
-        self.persist(cx);
+        let change = self.comments_now(&ids);
+        self.keep(vec![change], cx);
         cx.notify();
     }
 

@@ -49,7 +49,11 @@ pub fn answer(server: Rc<Server>, client: ClientId, message: FromPhone, cx: &mut
     let done =
         cx.background_spawn(async move { review::change(&data, &folder, pull_request, &pane, scope, change, now) });
     cx.spawn(async move |_| match done.await {
-        Ok(answer) => tell(&server, client, &answer),
+        Ok(answer) => {
+            // The Mac's Review page reads it again.
+            crate::review::source::changed_elsewhere();
+            tell(&server, client, &answer);
+        }
         Err(message) => failed(&server, client, &message),
     })
     .detach();
@@ -92,6 +96,7 @@ fn send(server: Rc<Server>, client: ClientId, pane: String, scope: DiffScope, cx
             let (data, folder, pane) = (data.clone(), folder.clone(), pane.clone());
             cx.background_spawn(async move { review::read(&data, &folder, pull_request, &pane, scope) })
         };
+        crate::review::source::changed_elsewhere();
         if let Some(answer) = reread(cx).await {
             tell(&server, client, &answer);
         }
@@ -118,6 +123,7 @@ fn send(server: Rc<Server>, client: ClientId, pane: String, scope: DiffScope, cx
                     async move { review::sent(&data, &folder, &ids, &target, at) }
                 })
                 .await;
+                crate::review::source::changed_elsewhere();
                 if let Some(answer) = reread(cx).await {
                     tell(&server, client, &answer);
                 }
