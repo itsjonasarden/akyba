@@ -55,7 +55,8 @@ pub fn quiet_toggle(
 }
 
 /// A quiet button that opens a menu (a second agent's review, what it found): a mark before its
-/// words when it has one, a chevron after them, pressed while its menu is open (`open`).
+/// words when it has one, a chevron after them, pressed while its menu is open (`open`). Empty
+/// words leave the mark and the chevron alone, for a row with no room for them.
 pub fn quiet_menu_button(
     id: impl Into<ElementId>,
     mark: Option<gpui_kit::AnyElement>,
@@ -63,6 +64,7 @@ pub fn quiet_menu_button(
     open: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let ink = theme::color(color::INK_MUTED);
+    let label = label.into();
     quiet(id)
         .map(|button| {
             if open {
@@ -72,7 +74,7 @@ pub fn quiet_menu_button(
             }
         })
         .children(mark)
-        .child(label.into())
+        .when(!label.is_empty(), |button| button.child(label))
         .child(crate::chrome::icon("chevron-down", akyba_design::icon::SM, ink))
 }
 

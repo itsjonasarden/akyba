@@ -167,12 +167,24 @@ pub struct ReviewPage {
     pub(super) expanded: HashSet<String>,
     /// How wide the overview's path may be, as last drawn.
     pub(super) path_room: Rc<Cell<f32>>,
+    /// How wide the top row and its parts that never give way were, as last drawn.
+    pub(super) top_room: Rc<TopRoom>,
     /// The code each box of the guide's path names, before then after: where a click on it goes.
     pub(super) path_code: Vec<Option<CodeAt>>,
     next_id: u64,
     /// Whether the comments and findings have been taken from a first reading.
     taken: bool,
     _redraw: Subscription,
+}
+
+/// How wide the top row was, as last drawn, and the parts of it that keep their size whatever the
+/// room: its marks (the pull request, its checks, the author) and its actions (the scope, Approve,
+/// Merge). What's left decides whether the review's control shows its words or only its mark.
+#[derive(Default)]
+pub(super) struct TopRoom {
+    pub row: Cell<f32>,
+    pub marks: Cell<f32>,
+    pub actions: Cell<f32>,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewPage {}
@@ -222,6 +234,7 @@ impl ReviewPage {
             hovered: None,
             expanded: HashSet::new(),
             path_room: Rc::default(),
+            top_room: Rc::default(),
             path_code: Vec::new(),
             next_id: 0,
             taken: false,
