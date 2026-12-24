@@ -48,8 +48,8 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         | "ShowWhatsNew" | "TakeTour" | "GettingStarted" | "OpenDocs" | "ReportProblem"
         // How every pane with an agent shows it.
         | "UseConversations" | "UseTerminals"
-        // Leaving the Review page, which is this Mac's alone.
-        | "BackToAgents" => OnLinked::App,
+        // Leaving the Review page, which is this Mac's alone, with ← or Esc.
+        | "BackToAgents" | "EscapeReview" => OnLinked::App,
         "SplitRight" | "SplitDown" | "EvenOutPanes" | "GoToFile" | "ShowHistory" | "ShowSchema" | "ShowLineage"
         | "ShowProblems" | "SetUpWorktree" | "StartApp" | "CreateRecipe" | "ShowWorktrees" | "CleanUpWorktrees"
         | "ShowRepoInFinder" | "RunCheck" | "EditPrBody" | "SendFailedChecks" | "SendReviewComments"

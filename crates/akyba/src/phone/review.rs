@@ -4,17 +4,13 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use akyba_core::phone::protocol::{DiffScope, FromPhone, ToPhone};
 use akyba_core::phone::review::{self, Change};
 use akyba_core::review::Target;
-use akyba_core::review::delivery::Outbox;
 use akyba_phone::{ClientId, Server};
 use gpui_kit::{App, AppContext as _};
-
-/// How often a busy agent is looked at while To send waits for it.
-const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// Whether a phone's message is about a pane's review.
 pub fn is_about(message: &FromPhone) -> bool {
@@ -70,9 +66,9 @@ fn read(server: Rc<Server>, client: ClientId, pane: String, scope: DiffScope, cx
     .detach();
 }
 
-/// Sends To send to the pane's agent: saved as waiting at once, pasted as one message when the agent
-/// is idle (a busy one keeps it waiting, as the Mac's page does), then saved as sent. The phone hears
-/// the review after each.
+/// Sends To send to the pane's agent: saved as waiting at once, then pasted as one message by the
+/// app's outbox when the agent can take it (a busy one keeps it waiting), the one the Mac's page sends
+/// through too, and saved as sent. The phone hears the review after each.
 fn send(server: Rc<Server>, client: ClientId, pane: String, scope: DiffScope, cx: &mut App) {
     let Some((folder, pull_request, data)) = place(&server, client, &pane, cx) else { return };
     let Some((_, _, found)) = super::find(&pane, cx) else { return failed(&server, client, "That pane has closed.") };
@@ -87,50 +83,28 @@ fn send(server: Rc<Server>, client: ClientId, pane: String, scope: DiffScope, cx
                 async move { review::start_sending(&data, &folder, &target) }
             })
             .await;
-        let (message, ids) = match started {
-            Ok(Some(sending)) => sending,
+        let ids = match started {
+            Ok(Some((_, ids))) => ids,
             Ok(None) => return failed(&server, client, "There's nothing in To send."),
             Err(message) => return failed(&server, client, &message),
         };
-        let reread = |cx: &mut gpui_kit::AsyncApp| {
-            let (data, folder, pane) = (data.clone(), folder.clone(), pane.clone());
-            cx.background_spawn(async move { review::read(&data, &folder, pull_request, &pane, scope) })
-        };
-        crate::review::source::changed_elsewhere();
-        if let Some(answer) = reread(cx).await {
-            tell(&server, client, &answer);
-        }
-        let mut outbox = Outbox::default();
-        outbox.send(target.clone(), ids);
-        loop {
-            let Some(state) = cx.update(|cx| super::delivery::state_of(&pane, cx)) else {
-                return failed(&server, client, "The pane closed before the comments went.");
-            };
-            if let Some((_, ids)) = outbox.agent_state(target.tab, review::takes_message(state)) {
-                let typed = super::delivery::Message {
-                    client,
-                    pane: pane.clone(),
-                    id: None,
-                    agent: Some(agent),
-                    words: message.clone(),
-                    pastes: vec![(message, super::PASTE_SETTLES)],
-                    submit: true,
-                };
-                cx.update(|cx| super::delivery::send(Rc::clone(&server), typed, cx));
-                let at = now();
-                cx.background_spawn({
-                    let (data, folder, target) = (data.clone(), folder.clone(), target.clone());
-                    async move { review::sent(&data, &folder, &ids, &target, at) }
-                })
-                .await;
-                crate::review::source::changed_elsewhere();
-                if let Some(answer) = reread(cx).await {
+        let reread = move |cx: &mut App| {
+            let (data, folder, pane, server) = (data.clone(), folder.clone(), pane.clone(), Rc::clone(&server));
+            let reading = cx.background_spawn(async move { review::read(&data, &folder, pull_request, &pane, scope) });
+            cx.spawn(async move |_| {
+                if let Some(answer) = reading.await {
                     tell(&server, client, &answer);
                 }
-                return;
-            }
-            cx.background_executor().timer(LOOK_EVERY).await;
-        }
+            })
+            .detach();
+        };
+        crate::review::source::changed_elsewhere();
+        cx.update(|cx| {
+            let reread = Rc::new(reread);
+            let first = Rc::clone(&reread);
+            first(cx);
+            crate::review::outbox::send(target, ids, Some(Box::new(move |cx| reread(cx))), cx);
+        });
     })
     .detach();
 }
