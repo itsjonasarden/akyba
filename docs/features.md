@@ -487,14 +487,17 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   since you last looked, or what's uncommitted), and, for a pull request, **Approve** and **Merge**
   (squash, a merge commit or rebase, those the repository allows, after asking).
 - **Guide, Files, Turns** (the sidebar, ⌘B): the guide's overview (what changed and why, its steps,
-  and the path before and after, where a box that names a function or type opens its chapter at
-  that code) and its chapters in reading order, each unfolding to its files, with
-  tests and generated files folded away and left out of the count; every file, by folder; or the
-  author's turns, what each was asked and when, with a line where you last looked. On a branch whose
-  work wasn't done in Akyba's panes, Turns becomes **Commits**: each commit past the base with its
-  message, time, files and + and −, a click shows its diff, and the line and the foot count the
-  commits since you last looked. Where there are turns, commits made outside them follow under
-  Commits. Each file has a tick for reviewed; its foot says how many lines are left, with a meter.
+  and the path before and after, where a box that names a function or type opens its chapter at that
+  code) and its chapters in reading order, each unfolding to its files, with tests and generated
+  files folded away and left out of the count; every file, flat and sorted by path, its folder faint
+  after its name, its + and − in two columns, and the tests and generated files in groups at the
+  bottom, folded unless they're all that changed; or the author's turns, what each was asked and
+  when, with a line where you last looked. On a branch whose work wasn't done in Akyba's panes,
+  Turns becomes **Commits**: each commit past the base with its message, time, files and + and −, a
+  click shows its diff, and the line and the foot count the commits since you last looked. Where
+  there are turns, commits made outside them follow under Commits. Each file has a tick for
+  reviewed, at its left; a reviewed file stays put, faint; the foot says how many lines are left,
+  with a meter.
 - **The guide is made as the review opens** on a commit that has none yet, by another kind of agent
   than the one that wrote the branch, read-only in a worktree of its own: the Guide says it's being
   made and about how long a branch that size takes, with Stop, while Files can be read meanwhile.

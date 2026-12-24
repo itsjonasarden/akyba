@@ -164,6 +164,32 @@ struct ReviewTests {
         #expect(review.marking("nowhere.ts", reviewed: true) == review)
     }
 
+    @Test func listsCodeByPathAndFoldsTestsAndGeneratedBelowIt() throws {
+        let review = try review()
+        let said = { (rows: [Review.FileRow]) in
+            rows.map { row in
+                switch row {
+                case .file(let file, let quiet): (quiet ? "  " : "") + file.path
+                case .group(let group, let files, let added, let removed, let open): "\(group.rawValue) \(files) +\(added) -\(removed)" + (open ? " open" : "")
+                }
+            }
+        }
+        #expect(said(review.fileRows(opened: [:])) == ["src/retry.ts", "src/upload.ts", "tests 1 +2 -0", "generated 2 +1 -2"])
+        #expect(said(review.fileRows(opened: [.generated: true])).suffix(3) == ["generated 2 +1 -2 open", "  pnpm-lock.yaml", "  src/api.generated.ts"])
+        // With no code, the groups are what there is to read, so they open; closing one holds.
+        var tests = review
+        tests.files = review.files.filter { !$0.counted }
+        #expect(said(tests.fileRows(opened: [.tests: false])) == ["tests 1 +2 -0", "generated 2 +1 -2 open", "  pnpm-lock.yaml", "  src/api.generated.ts"])
+    }
+
+    @Test func countsFitTheirColumn() {
+        #expect(Review.added(0) == "0" && Review.removed(0) == "0")
+        #expect(Review.added(412) == "+412" && Review.removed(88) == "\u{2212}88")
+        #expect(Review.added(9999) == "+9999" && Review.added(10_000) == "+10k")
+        #expect(Review.added(10_499) == "+10k" && Review.added(10_500) == "+11k" && Review.added(13_874) == "+14k")
+        #expect([0, 7, 9999, 10_000, 99_999, 999_999].allSatisfy { Review.added($0).count <= Review.countWidth })
+    }
+
     @Test func writesWhatTheMacReads() throws {
         let write = { (message: PhoneMessage) in
             String(decoding: try JSONSerialization.data(

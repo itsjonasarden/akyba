@@ -62,6 +62,83 @@ nonisolated struct Review: Decodable, Equatable, Sendable {
     var codeFiles: [File] { files.filter(\.counted) }
     var foldedFiles: [File] { files.filter { !$0.counted } }
 
+    /// A group of files at the bottom of the file list, left out of what's left to read, as the
+    /// Mac's `file_list::Group`.
+    enum FileGroup: String, CaseIterable, Sendable {
+        case tests, generated
+
+        var label: String {
+            switch self {
+            case .tests: String(localized: "Tests")
+            case .generated: String(localized: "Generated")
+            }
+        }
+    }
+
+    /// One row of the file list, as the Mac's `file_list::Row`.
+    enum FileRow: Equatable, Identifiable {
+        /// A file; `quiet` for one in a group: faint, with no tick.
+        case file(File, quiet: Bool)
+        /// A group's header: how many files, what they add and remove together, and whether they show.
+        case group(FileGroup, files: Int, added: Int, removed: Int, open: Bool)
+
+        var id: String {
+            switch self {
+            case .file(let file, _): "file:" + file.path
+            case .group(let group, _, _, _, _): "group:" + group.rawValue
+            }
+        }
+    }
+
+    /// The files in the list's order, folded or not: the code sorted by path, then the tests, then
+    /// the generated files, each sorted by path, as the Mac's `file_list::order`.
+    var orderedFiles: [File] {
+        let rank = { (file: File) -> Int in
+            switch file.group {
+            case nil: 0
+            case .tests: 1
+            case .generated: 2
+            }
+        }
+        return files.sorted { a, b in
+            if rank(a) != rank(b) { return rank(a) < rank(b) }
+            let (lowerA, lowerB) = (a.path.lowercased(), b.path.lowercased())
+            return lowerA != lowerB ? lowerA < lowerB : a.path < b.path
+        }
+    }
+
+    /// The file list's rows, as the Mac's `file_list::rows`: the code flat, then each group under its
+    /// header. `opened` holds the groups a person opened or closed; the rest are closed, unless the
+    /// tests and generated files are all that changed.
+    func fileRows(opened: [FileGroup: Bool]) -> [FileRow] {
+        let ordered = orderedFiles
+        let onlyGroups = !files.contains(where: \.counted)
+        var rows: [FileRow] = ordered.filter(\.counted).map { .file($0, quiet: false) }
+        for group in FileGroup.allCases {
+            let members = ordered.filter { $0.group == group }
+            guard !members.isEmpty else { continue }
+            let open = opened[group] ?? onlyGroups
+            rows.append(.group(group, files: members.count, added: members.reduce(0) { $0 + $1.added }, removed: members.reduce(0) { $0 + $1.removed }, open: open))
+            if open { rows += members.map { .file($0, quiet: true) } }
+        }
+        return rows
+    }
+
+    /// The most characters a count at a row's end takes, "+9999" up to "+1000k", as the Mac's
+    /// `file_list::COUNT_WIDTH`.
+    static let countWidth = 6
+
+    /// A number of lines as a row shows it: whole up to 9999, then in thousands, "12k".
+    static func figure(_ lines: Int) -> String {
+        lines >= 10_000 ? "\((lines + 500) / 1000)k" : String(lines)
+    }
+
+    /// Lines added as a row shows them: "+412", or a bare "0" for none.
+    static func added(_ lines: Int) -> String { lines == 0 ? "0" : "+" + figure(lines) }
+
+    /// Lines removed as a row shows them: "−88" with a true minus, or a bare "0" for none.
+    static func removed(_ lines: Int) -> String { lines == 0 ? "0" : "\u{2212}" + figure(lines) }
+
     /// The comments on a file, To send and sent, in the order they were written.
     func comments(on path: String) -> [Comment] {
         comments.filter { $0.path == path && $0.delivery != .addressed }
@@ -101,6 +178,14 @@ nonisolated extension Review {
         var id: String { path }
         /// Counted in the lines left.
         var counted: Bool { kind == .code }
+        /// The group it's listed in; none for code. A lock file is made by a tool, so it's generated.
+        var group: FileGroup? {
+            switch kind {
+            case .code: nil
+            case .test: .tests
+            case .generated, .lockfile: .generated
+            }
+        }
         var name: String { (path as NSString).lastPathComponent }
         /// The folder it's in, or nothing at the top.
         var folder: String? {

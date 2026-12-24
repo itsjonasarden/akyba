@@ -1,7 +1,7 @@
 //! The sidebar while a review is in front: back to the agents, what's reviewed, then the guide's
 //! chapters, every file, or the author's turns, and how much is left to read.
 
-use akyba_core::review::ReviewFile;
+use akyba_core::review::{ReviewFile, file_list};
 use akyba_design::{color, icon, space, text, tone};
 use gpui_kit::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -142,8 +142,44 @@ fn count(words: impl Into<SharedString>) -> gpui_kit::Div {
         .child(words.into())
 }
 
-/// A file's row: its icon, name and folder, what it changed, and its tick (none for files not counted).
-fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, indent: bool, picked: bool, folder: bool) -> AnyElement {
+/// The first column of a file's row, as wide as a small control: a normal file's tick, a group's
+/// chevron, or nothing for a file in a group, so every row's name starts on one edge.
+fn lead() -> gpui_kit::Div {
+    div().flex().flex_none().items_center().w(px(akyba_design::size::CONTROL_SMALL))
+}
+
+/// The two counts at the end of a file's or a group's row, each in a column wide enough for five
+/// figures and a sign, right-aligned, so every row's added and removed end on the same two edges. A
+/// count of none is a faint 0; a file in a group has its colours stepped back.
+fn counts(added: usize, removed: usize, quiet: bool) -> gpui_kit::Div {
+    let column = |words: String, ink: gpui_kit::Hsla| {
+        // A mono figure is 0.6 of the size wide, so the column fits `COUNT_WIDTH` of them exactly.
+        let width = text::MICRO.size * 0.6 * f32::from(file_list::COUNT_WIDTH);
+        div().flex_none().w(px(width)).text_right().text_color(ink).child(words) // off-scale: six mono figures
+    };
+    let ink = |lines: usize, signal: akyba_design::Token| {
+        if lines == 0 {
+            theme::color(color::INK_FAINT)
+        } else if quiet {
+            theme::color(signal).opacity(0.6)
+        } else {
+            theme::color(signal)
+        }
+    };
+    div()
+        .flex()
+        .flex_none()
+        .gap(len(space::SPACE_1))
+        .font_family(akyba_design::font::MONO)
+        .text_scale(text::MICRO)
+        .child(column(file_list::added(added), ink(added, color::TERM_GREEN)))
+        .child(column(file_list::removed(removed), ink(removed, color::RED)))
+}
+
+/// A file's row: its tick (a blank column for a test or generated file), its name, its folder
+/// faint and cut from the start, and what it adds and removes. A reviewed file keeps its place,
+/// its name faint beside the ticked box.
+fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, quiet: bool, picked: bool) -> AnyElement {
     let (name, dir) = match file.path.rsplit_once('/') {
         Some((dir, name)) => (name.to_owned(), dir.to_owned()),
         None => (file.path.clone(), String::new()),
@@ -153,27 +189,78 @@ fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, indent: bool, picked: 
     let ticked = page.clone();
     let tick_path = file.path.clone();
     let gone = file.status == akyba_core::review::FileStatus::Deleted;
+    let faint = quiet || file.reviewed;
+    let tick = (!quiet).then(|| {
+        chrome::checkbox(
+            SharedString::from(format!("review-tick-{}", file.path)),
+            if file.reviewed { akyba_core::git::Staged::Yes } else { akyba_core::git::Staged::No },
+        )
+        .tooltip(chrome::tip(if file.reviewed { "Mark not reviewed" } else { "Mark reviewed" }))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            ticked.update(cx, |page, cx| page.toggle_reviewed(&tick_path, cx));
+        })
+    });
     row(SharedString::from(format!("review-file-{}", file.path)), picked)
-        .when(indent, |row| row.pl(chrome::card_row_inset(space::SPACE_3) + len(space::SPACE_5)))
-        .child(chrome::icon(
-            if file.kind.counted() { "file-code" } else { "file" },
-            icon::SM,
-            theme::color(color::INK_MUTED),
-        ))
-        // The name takes the room it needs and the folder what's left, each cut short with an
-        // ellipsis (the folder first) before the counts, which keep theirs. A folder with less room
-        // than a few letters would be a lone "…": it wraps to a second line instead, which the one
-        // line's height hides, so a long name stands alone.
+        .child(lead().children(tick))
+        // The name takes the room it needs and the folder what's left, cut from its start so the
+        // part nearest the file stays; a name too long for the row is cut at its end. The counts
+        // keep their room. The whole path shows under the pointer.
+        .child(
+            div()
+                .id(SharedString::from(format!("review-path-{}", file.path)))
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_baseline()
+                .gap(len(space::SPACE_2))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(theme::weight(text::LABEL))
+                        .text_color(if faint { chrome::row_quiet() } else { chrome::row_name() })
+                        .when(gone, gpui_kit::Styled::line_through)
+                        .child(name),
+                )
+                .when(!dir.is_empty(), |names| {
+                    names.child(
+                        chrome::tag(dir)
+                            .text_scale(text::META)
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_start(),
+                    )
+                })
+                .tooltip(chrome::tip_saying(file.path.clone())),
+        )
+        .child(counts(file.added, file.removed, quiet))
+        .on_click(move |_, _, cx| open.update(cx, |page, cx| page.pick(Picked::File(path.clone()), cx)))
+        .into_any_element()
+}
+
+/// A group's header: its chevron, its name and how many files, and what they add and remove
+/// together, in the files' columns.
+fn group_row(
+    page: &Entity<ReviewPage>,
+    group: file_list::Group,
+    files: usize,
+    added: usize,
+    removed: usize,
+    open: bool,
+) -> AnyElement {
+    let fold = page.clone();
+    row(SharedString::from(format!("review-group-{}", group.label())), false)
+        .child(lead().pl(len(space::SPACE_0)).child(chrome::fold_chevron(open)))
         .child(
             div()
                 .flex()
-                .flex_wrap()
-                .content_start()
                 .flex_1()
                 .min_w_0()
-                .h(px(text::LABEL.line_height))
-                .line_height(px(text::LABEL.line_height))
-                .overflow_hidden()
                 .items_baseline()
                 .gap(len(space::SPACE_2))
                 .child(
@@ -181,30 +268,30 @@ fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, indent: bool, picked: 
                         .flex_shrink(1.)
                         .min_w_0()
                         .truncate()
-                        .text_color(if file.kind.counted() { chrome::row_name() } else { chrome::row_quiet() })
-                        .when(gone, gpui_kit::Styled::line_through)
-                        .child(name),
+                        .font_weight(theme::weight(text::LABEL))
+                        .text_color(theme::color(color::INK_MUTED))
+                        .child(group.label()),
                 )
-                .when(folder && !dir.is_empty(), |names| {
-                    names.child(chrome::tag(dir).text_scale(text::META).flex_1().min_w(len(space::SPACE_6)).truncate())
-                }),
+                .child(chrome::tag(files.to_string())),
         )
-        .child(crate::git::changes_view::stats(file.added, file.removed))
-        .when(file.kind.counted(), |row| {
-            row.child(
-                chrome::checkbox(
-                    SharedString::from(format!("review-tick-{}", file.path)),
-                    if file.reviewed { akyba_core::git::Staged::Yes } else { akyba_core::git::Staged::No },
-                )
-                .tooltip(chrome::tip(if file.reviewed { "Mark not reviewed" } else { "Mark reviewed" }))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    ticked.update(cx, |page, cx| page.toggle_reviewed(&tick_path, cx));
-                }),
-            )
-        })
-        .on_click(move |_, _, cx| open.update(cx, |page, cx| page.pick(Picked::File(path.clone()), cx)))
+        .child(counts(added, removed, false))
+        .tooltip(chrome::tip_saying(format!("{}: not counted in what's left to review", group.label())))
+        .on_click(move |_, _, cx| fold.update(cx, |page, cx| page.toggle_group(group, open, cx)))
         .into_any_element()
+}
+
+/// The rows of `list`, drawn.
+fn list_rows(page: &Entity<ReviewPage>, list: &[file_list::Row], picked: &Picked) -> Vec<AnyElement> {
+    list.iter()
+        .map(|item| match *item {
+            file_list::Row::File { file, quiet } => {
+                file_row(page, file, quiet, *picked == Picked::File(file.path.clone()))
+            }
+            file_list::Row::Group { group, files, added, removed, open } => {
+                group_row(page, group, files, added, removed, open)
+            }
+        })
+        .collect()
 }
 
 /// The guide: the overview, the chapters in reading order (the one picked unfolded to its files),
@@ -247,7 +334,7 @@ fn guide(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
         if picked && !done {
             for file in this.chapter_files(index) {
                 let shown = this.picked == Picked::File(file.path.clone());
-                rows.push(file_row(page, &file, true, shown, true));
+                rows.push(file_row(page, &file, false, shown));
             }
         }
     }
@@ -255,69 +342,21 @@ fn guide(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
     {
         rows.push(quiet("Nothing to read in this scope."));
     }
-    let hidden = this.hidden_files();
-    if !hidden.is_empty() {
-        let lines: usize = hidden.iter().map(ReviewFile::lines).sum();
-        let open = this.hidden_open;
-        let fold = page.clone();
-        let files = if hidden.len() == 1 {
-            "1 file, not counted".to_owned()
-        } else {
-            format!("{} files, not counted", hidden.len())
-        };
-        rows.push(
-            row("review-hidden", false)
-                .child(chrome::fold_chevron(open))
-                // The title gives way; how many files and lines are never cut.
-                .child(div().flex_1().min_w_0().truncate().text_color(chrome::row_quiet()).child("Tests and generated"))
-                .child(chrome::tag(files).text_scale(text::META))
-                .child(count(lines.to_string()))
-                .tooltip(chrome::tip("Tests and generated files, left out of the count"))
-                .on_click(move |_, _, cx| {
-                    fold.update(cx, |page, cx| {
-                        page.hidden_open = !page.hidden_open;
-                        cx.notify();
-                    });
-                })
-                .into_any_element(),
-        );
-        if open {
-            for file in &hidden {
-                let shown = this.picked == Picked::File(file.path.clone());
-                rows.push(file_row(page, file, true, shown, true));
-            }
-        }
-    }
+    // The tests and generated files, in their groups as the Files tab has them.
+    let files = this.review_files();
+    let groups: Vec<file_list::Row> = file_list::rows(&files, &this.opened)
+        .into_iter()
+        .filter(|item| !matches!(item, file_list::Row::File { quiet: false, .. }))
+        .collect();
+    rows.extend(list_rows(page, &groups, &this.picked));
     rows
 }
 
-/// Every file, by folder.
+/// Every file, flat and sorted by path, the tests and generated files in groups at the bottom.
 fn files(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
     let this = page.read(cx);
     let files = this.review_files();
-    let mut rows = Vec::new();
-    let mut last_folder = None;
-    for file in super::page::sidebar_order(&files) {
-        let folder = file.path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        if last_folder != Some(folder) && !folder.is_empty() {
-            rows.push(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(len(space::SPACE_3))
-                    .h(px(akyba_design::size::ROW))
-                    .px(chrome::card_row_inset(space::SPACE_3))
-                    .text_scale(text::LABEL)
-                    .child(chrome::icon("folder-open", icon::SM, theme::color(color::INK_MUTED)))
-                    .child(div().min_w_0().truncate().text_color(chrome::row_quiet()).child(folder.to_owned()))
-                    .into_any_element(),
-            );
-        }
-        last_folder = Some(folder);
-        let shown = this.picked == Picked::File(file.path.clone());
-        rows.push(file_row(page, file, !folder.is_empty(), shown, false));
-    }
+    let mut rows = list_rows(page, &file_list::rows(&files, &this.opened), &this.picked);
     if files.is_empty() && this.loaded.is_some() {
         rows.push(quiet("Nothing changed in this scope."));
     }

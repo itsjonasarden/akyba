@@ -196,28 +196,22 @@ private struct LinesBar: View {
     }
 }
 
-/// The files in one card: code first, then the tests, generated files and lock files folded under
-/// one row.
+/// The files in one card, as the Mac's sidebar lists them: the code flat and sorted by path, then the
+/// tests and the generated files, each folded under a header that sums them.
 private struct FileList: View {
-    @Environment(\.theme) private var theme
     @Environment(ReviewScreen.Model.self) private var model
     let review: Review
     let session: MacSession
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(Array(review.codeFiles.enumerated()), id: \.element.id) { index, file in
+            ForEach(Array(review.fileRows(opened: model.opened).enumerated()), id: \.element.id) { index, row in
                 if index > 0 { Hairline() }
-                FileRow(file: file, findings: review.findings(on: file.path), comments: review.comments(on: file.path).count, session: session)
-            }
-            if !review.foldedFiles.isEmpty {
-                if !review.codeFiles.isEmpty { Hairline() }
-                FoldedRow(count: review.foldedFiles.count, lines: review.foldedFiles.reduce(0) { $0 + $1.added + $1.removed })
-                if model.showsFolded {
-                    ForEach(review.foldedFiles) { file in
-                        Hairline()
-                        FileRow(file: file, findings: review.findings(on: file.path), comments: review.comments(on: file.path).count, session: session)
-                    }
+                switch row {
+                case .file(let file, let quiet):
+                    FileRow(file: file, quiet: quiet, findings: review.findings(on: file.path), comments: review.comments(on: file.path).count, session: session)
+                case .group(let group, let files, let added, let removed, let open):
+                    GroupRow(group: group, files: files, added: added, removed: removed, open: open)
                 }
             }
         }
@@ -225,35 +219,48 @@ private struct FileList: View {
     }
 }
 
-/// A file: its tick, its name and folder, what it adds and removes, the findings in it, and a way
-/// into its diff.
+/// The first column of a file's row, as wide as an icon: a file's tick, a group's chevron, or nothing
+/// for a file in a group, so every row's name starts on one edge.
+private let leadWidth = IconSize.control
+
+/// A file: its tick at the left (a blank column for a test or generated file), its name with its
+/// folder faint after it, cut from the start, the findings and comments on it, and what it adds and
+/// removes in two columns. A reviewed file keeps its place, its name faint.
 private struct FileRow: View {
     @Environment(\.theme) private var theme
     @Environment(ReviewScreen.Model.self) private var model
     let file: Review.File
+    let quiet: Bool
     let findings: [Review.Finding]
     let comments: Int
     let session: MacSession
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { model.toggle(file, session: session) } label: {
-                ReviewTick(reviewed: file.reviewed)
-                    .frame(width: Size.target, height: Size.target)
-                    .contentShape(Rectangle())
+            if quiet {
+                Color.clear.frame(width: leadWidth, height: 1).padding(.leading, Spacing.row)
+            } else {
+                Button { model.toggle(file, session: session) } label: {
+                    ReviewTick(reviewed: file.reviewed)
+                        .frame(width: Size.target, height: Size.target)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, Spacing.row - (Size.target - leadWidth) / 2)
+                .padding(.trailing, -(Size.target - leadWidth) / 2)
+                .accessibilityLabel(Text(file.reviewed ? "Reviewed" : "Not reviewed"))
+                .accessibilityHint(Text("Ticks \(file.name) as reviewed"))
             }
-            .buttonStyle(.plain)
-            .padding(.leading, Spacing.row - (Size.target - IconSize.control) / 2)
-            .accessibilityLabel(Text(file.reviewed ? "Reviewed" : "Not reviewed"))
-            .accessibilityHint(Text("Ticks \(file.name) as reviewed"))
 
             Button { model.open(file.path) } label: {
                 HStack(spacing: Spacing.between) {
-                    VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.chip + 2) {
                         Text(file.name)
                             .textStyle(.body)
-                            .foregroundStyle(file.reviewed ? theme.palette.inkMuted.color : theme.palette.rowName())
+                            .foregroundStyle(quiet || file.reviewed ? theme.palette.inkFaint.color : theme.palette.rowName())
+                            .strikethrough(file.status == .deleted)
                             .lineLimit(1)
+                            .layoutPriority(1)
                         if let folder = file.folder {
                             Text(folder)
                                 .textStyle(.secondary)
@@ -276,12 +283,11 @@ private struct FileRow: View {
                         .foregroundStyle(theme.palette.inkMuted.color)
                         .accessibilityLabel(Text("\(comments) comments"))
                     }
-                    LineCounts(added: file.added, removed: file.removed)
-                    RowChevron()
+                    CountColumns(added: file.added, removed: file.removed, quiet: quiet)
                 }
-                .padding(.leading, Spacing.between - (Size.target - IconSize.control) / 2)
+                .padding(.leading, Spacing.iconGap)
                 .padding(.trailing, Spacing.row)
-                .frame(minHeight: Size.row + 8)
+                .frame(minHeight: Size.row)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowStyle())
@@ -289,36 +295,73 @@ private struct FileRow: View {
     }
 }
 
-/// The tests, generated files and lock files, folded: how many, and that they aren't counted.
-private struct FoldedRow: View {
+/// A group's header: its chevron, its name and how many files, and what they add and remove together
+/// in the files' columns. Neither group is counted in what's left to read.
+private struct GroupRow: View {
     @Environment(\.theme) private var theme
     @Environment(ReviewScreen.Model.self) private var model
-    let count: Int
-    let lines: Int
+    let group: Review.FileGroup
+    let files: Int
+    let added: Int
+    let removed: Int
+    let open: Bool
 
     var body: some View {
-        Button { model.showsFolded.toggle() } label: {
+        Button { model.opened[group] = !open } label: {
             HStack(spacing: Spacing.iconGap) {
-                AkybaIcon(name: model.showsFolded ? "chevron-down" : "chevron-right", size: IconSize.inline)
-                    .foregroundStyle(theme.palette.inkMuted.color)
-                Text("Tests and generated")
-                    .textStyle(.body)
-                    .foregroundStyle(theme.palette.rowName())
-                Text(count == 1 ? String(localized: "1 file, not counted") : String(localized: "\(count) files, not counted"))
-                    .textStyle(.secondary)
+                AkybaIcon(name: open ? "chevron-down" : "chevron-right", size: IconSize.inline)
                     .foregroundStyle(theme.palette.inkFaint.color)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(verbatim: String(lines))
-                    .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkFaint.color)
+                    .frame(width: leadWidth)
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.chip + 2) {
+                    Text(group.label)
+                        .textStyle(.body)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                    Text(verbatim: String(files))
+                        .textStyle(.body)
+                        .foregroundStyle(theme.palette.inkFaint.color)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                CountColumns(added: added, removed: removed, quiet: false)
             }
             .padding(.horizontal, Spacing.row)
             .frame(minHeight: Size.row)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowStyle())
-        .accessibilityValue(Text(model.showsFolded ? "Shown" : "Folded"))
+        .accessibilityLabel(Text("\(group.label), \(files) files, not counted"))
+        .accessibilityValue(Text(open ? "Shown" : "Folded"))
+    }
+}
+
+/// What a file or a group adds and removes, each in a column wide enough for five figures and a
+/// sign, right-aligned, so every row's counts end on the same two edges, as the Mac's. None is a
+/// faint 0; a file in a group has its colours stepped back.
+struct CountColumns: View {
+    @Environment(\.theme) private var theme
+    let added: Int
+    let removed: Int
+    let quiet: Bool
+
+    /// A mono figure is 0.6 of its size wide.
+    private static let size: CGFloat = 12
+    private static let width = size * 0.6 * CGFloat(Review.countWidth)
+
+    var body: some View {
+        HStack(spacing: Spacing.chip) {
+            column(Review.added(added), lines: added, ink: theme.palette.termGreen.color)
+            column(Review.removed(removed), lines: removed, ink: theme.palette.red.color)
+        }
+        .font(.custom(theme.monoFontName, size: Self.size, relativeTo: .caption).monospacedDigit())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(added) added, \(removed) removed"))
+    }
+
+    private func column(_ words: String, lines: Int, ink: Color) -> some View {
+        Text(verbatim: words)
+            .foregroundStyle(lines == 0 ? theme.palette.inkFaint.color : ink.opacity(quiet ? 0.6 : 1))
+            .lineLimit(1)
+            .frame(width: Self.width, alignment: .trailing)
     }
 }
 

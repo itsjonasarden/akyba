@@ -10,8 +10,8 @@ extension ReviewScreen {
         var scope: ChangeScope = .branch
         /// The screens opened over the files: a file's diff, a commit's files, a file's diff in it.
         var route: [Route] = []
-        /// Whether the tests, generated files and lock files are unfolded.
-        var showsFolded = false
+        /// The groups of tests and generated files opened or closed; the rest keep the list's default.
+        var opened: [Review.FileGroup: Bool] = [:]
         var showsToSend = false
         /// Where a comment is being written, and its words.
         var commenting: Place?
