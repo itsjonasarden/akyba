@@ -24,7 +24,8 @@
 //!   `AKYBA_REVIEW_BIG=1` 178 more files in long folders (`AKYBA_REVIEW_SHOW=commit:<hash>`,
 //!   `AKYBA_REVIEW_OPEN_MENU=guide` and `AKYBA_REVIEW_DO=guide` show a commit, open the guide's
 //!   agent menu and make a guide with the made-up agent), and `AKYBA_REVIEW_BACK=1` goes back to the agents
-//!   after opening it (the panes' Review chip). `AKYBA_REVIEW_OPEN=1` opens the real review of the
+//!   after opening it (the panes' Review chip); `AKYBA_REVIEW_OVER=to-send|sidebar` opens that panel over
+//!   the middle once the window is too narrow for it beside it (with `AKYBA_WINDOW`). `AKYBA_REVIEW_OPEN=1` opens the real review of the
 //!   first pane's branch instead. In either, `AKYBA_REVIEW_DO=tick,note,send` ticks the first file,
 //!   writes a note and sends To send once it's read, and `AKYBA_REVIEW_ESCAPE_AFTER=4` presses Esc
 //!   that many seconds after opening it, with the keyboard where a click in its sidebar leaves it.

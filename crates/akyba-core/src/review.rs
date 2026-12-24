@@ -17,6 +17,7 @@ pub mod moves;
 pub mod outline;
 pub mod patch;
 pub mod pathway;
+pub mod room;
 pub mod scope;
 pub mod sending;
 pub mod store;

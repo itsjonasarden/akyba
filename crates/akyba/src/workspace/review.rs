@@ -4,6 +4,7 @@
 
 use super::*;
 use akyba_core::review::front::Fronts;
+use akyba_core::review::room;
 use akyba_core::review::sending;
 
 use crate::review::{ReviewEvent, ReviewPage, SendTarget, source};
@@ -28,6 +29,14 @@ pub(super) struct Reviewing {
     pub reading_lines: Option<bool>,
     /// The changes from elsewhere (`source::changes_elsewhere`) the counts are up to.
     pub lines_seen: u64,
+    /// The widths the side panels were decided from this frame, for ⌘B and ⌘I.
+    pub room: Option<room::Room>,
+    /// Which side panels have room this frame, and which one is open over the middle.
+    pub fit: room::Fit,
+    /// The panel open over the middle, asked for with ⌘B, ⌘I or To send's chip.
+    pub over: Option<room::Side>,
+    /// The sidebar's and To send's widths as last shown, for while they're hidden.
+    pub widths: Option<(f32, f32)>,
 }
 
 impl Workspace {
@@ -81,6 +90,7 @@ impl Workspace {
                         this.start_review_agent(&of, &checkout, message, window, cx);
                     }
                     ReviewEvent::Ticked => this.read_review_lines(cx),
+                    ReviewEvent::ToggleToSend => this.toggle_tickets(window, cx),
                 });
             self.reviewing.fronts.put(repo.clone(), OpenReview { page, _follows: [redraw, events], editor: false });
             Self::escape_review_later(window, cx);
@@ -192,9 +202,15 @@ impl Workspace {
         if !self.focus.is_focused(window) && !page.read(cx).holds_focus(window, cx) {
             return cx.propagate();
         }
-        if !page.update(cx, ReviewPage::close_open) {
-            page.update(cx, ReviewPage::back);
+        if page.update(cx, ReviewPage::close_open) {
+            return;
         }
+        // A panel open over the middle closes before the page goes.
+        if self.reviewing.over.take().is_some() {
+            cx.notify();
+            return;
+        }
+        page.update(cx, ReviewPage::back);
     }
 
     /// For a spike (`AKYBA_REVIEW_ESCAPE_AFTER`): Esc pressed after a while, with the keyboard the
@@ -272,7 +288,7 @@ impl Workspace {
 
     /// Tells the review which agents are in its checkout, as they are this frame, and has it read
     /// its review again once the phone changed it.
-    pub(super) fn sync_review(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_review(&mut self, window: &Window, cx: &mut Context<Self>) {
         let changes = crate::review::source::changes_elsewhere();
         // A phone ticked a file, or comments went: the chips count again.
         if std::mem::replace(&mut self.reviewing.lines_seen, changes) != changes {
@@ -280,6 +296,7 @@ impl Workspace {
         }
         Self::resume_left_waiting(cx);
         let Some(page) = self.review_in_front() else { return };
+        self.fit_review(&page, window, cx);
         let targets = self.review_targets(&page, cx);
         page.update(cx, |page, cx| {
             page.set_targets(targets);
@@ -287,6 +304,92 @@ impl Workspace {
                 page.reread(cx);
             }
         });
+    }
+
+    /// Decides for this frame which of the review's side panels have room beside its middle
+    /// (`room::fit`): To send gives way first, then the sidebar, and each comes back once the window
+    /// is wide enough, unless it was hidden by hand. The page hears it for its chip and back button.
+    fn fit_review(&mut self, page: &Entity<ReviewPage>, window: &Window, cx: &mut Context<Self>) {
+        let gap = chrome::pane_gap();
+        // A hidden panel measures nothing: the width it had when it last showed stands in.
+        let measured = |state: &Entity<ResizableState>, index: usize, cx: &Context<Self>| {
+            state.read(cx).sizes().get(index).map(|width| f32::from(*width)).filter(|width| *width > 0.)
+        };
+        let (sidebar_was, side_was) = self.reviewing.widths.unwrap_or((PanelSizes::SIDEBAR, PanelSizes::SIDE));
+        let widths = (
+            measured(&self.panel_sizes.sidebar, 0, cx).unwrap_or(sidebar_was),
+            measured(&self.panel_sizes.side, 1, cx).unwrap_or(side_was),
+        );
+        self.reviewing.widths = Some(widths);
+        let (row, chip, back) = page.read(cx).least_row(cx);
+        // The work area is the window less its side margins; each panel takes its width and the
+        // gap between it and the middle.
+        let room = room::Room {
+            content: f32::from(window.viewport_size().width) - 2. * gap,
+            sidebar: widths.0 + gap / 2.,
+            panel: widths.1 + gap / 2.,
+            row,
+            chip,
+            back,
+            editor_beside: self.review_editor_shown(),
+            gap,
+        };
+        let panels = self.panels.on_screen(self.covered());
+        let wanted = room::Wanted { sidebar: panels.sidebar, panel: panels.tickets };
+        let fit = room::fit(&room, wanted, self.reviewing.over);
+        // A panel over the middle that now has its room is closed, so a narrower window later
+        // doesn't open it again by itself.
+        self.reviewing.over = fit.over;
+        self.reviewing.room = Some(room);
+        self.reviewing.fit = fit;
+        page.update(cx, |page, cx| {
+            if page.set_fit(fit) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// ⌘B or ⌘I while the review is in front (`room::toggle`): a panel hidden for room opens over
+    /// the middle, and again closes; otherwise it hides or shows by hand. Whether it was the review's
+    /// to take.
+    pub(super) fn toggle_review_panel(&mut self, side: room::Side, cx: &mut Context<Self>) -> bool {
+        let Some(room) = self.reviewing.room.filter(|_| self.review_in_front().is_some()) else { return false };
+        self.uncover();
+        let wanted = room::Wanted { sidebar: self.panels.sidebar, panel: self.panels.tickets };
+        let (wanted, over) = room::toggle(&room, wanted, self.reviewing.over, side);
+        self.panels.sidebar = wanted.sidebar;
+        self.panels.tickets = wanted.panel;
+        self.reviewing.over = over;
+        self.remember_panels(cx);
+        cx.notify();
+        true
+    }
+
+    /// The panel open over the review's middle, drawn over the work area's edge it belongs to with
+    /// the ground's gap beside it, as it stands when it has room; To send under the top row.
+    pub(super) fn render_review_over(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let gap = chrome::pane_gap();
+        let (sidebar, side) = self.reviewing.widths.unwrap_or((PanelSizes::SIDEBAR, PanelSizes::SIDE));
+        let over = div().id("review-over").absolute().bottom_0().flex().bg(theme::color(color::GROUND)).occlude();
+        match self.reviewing.fit.over? {
+            // Under the top row, which keeps Approve, Merge and To send's chip in reach.
+            room::Side::Panel => Some(
+                over.top(px(akyba_design::size::BAR + 1. + gap))
+                    .right_0()
+                    .w(px(side + gap / 2.))
+                    .pl(len(gap))
+                    .child(div().relative().size_full().children(self.render_review_panel(cx)))
+                    .into_any_element(),
+            ),
+            room::Side::Sidebar => Some(
+                over.top_0()
+                    .left_0()
+                    .w(px(sidebar + gap / 2.))
+                    .pr(len(gap))
+                    .child(div().relative().size_full().children(self.render_review_sidebar(cx)))
+                    .into_any_element(),
+            ),
+        }
     }
 
     /// Once per run, at the first window's first frame: comments any saved review still had waiting
@@ -502,6 +605,23 @@ impl Workspace {
             page.update(cx, ReviewPage::spike);
         }
         self.read_review_lines(cx);
+        // `AKYBA_REVIEW_OVER=to-send` or `sidebar`: that panel open over the middle, once it's hidden
+        // for room, a moment after the first frames have measured the top row.
+        let over = match std::env::var("AKYBA_REVIEW_OVER").as_deref() {
+            Ok("to-send") => Some(room::Side::Panel),
+            Ok("sidebar") => Some(room::Side::Sidebar),
+            _ => None,
+        };
+        if fresh && over.is_some() {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.reviewing.over = over;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         if fresh && std::env::var_os("AKYBA_REVIEW_BACK").is_some() {
             self.put_review_aside(&repo, window, cx);
         }

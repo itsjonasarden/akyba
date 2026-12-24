@@ -80,12 +80,12 @@ Closing the files to the right, to the left or the saved ones has no keys until 
 ⌘B, ⌘I and ⌘E are the usual shortcuts for the sidebar, the side panel and the editor, and change with
 them in Settings; on the Review page they do the review's part of each. Only Esc is the page's own.
 
-| Keys | Does                                               |
-| ---- | -------------------------------------------------- |
-| Esc  | Back to the agents                                 |
-| ⌘B   | The review's sidebar: Guide, Files and Turns       |
-| ⌘I   | To send                                            |
-| ⌘E   | The file under the pointer, at its line, beside it |
+| Keys | Does                                                                                                |
+| ---- | --------------------------------------------------------------------------------------------------- |
+| Esc  | Closes a panel open over the middle, else back to the agents                                        |
+| ⌘B   | The review's sidebar: Guide, Files and Turns (over the middle when the window is too narrow for it) |
+| ⌘I   | To send (over the middle when the window is too narrow for it)                                      |
+| ⌘E   | The file under the pointer, at its line, beside it                                                  |
 
 ## In a review
 

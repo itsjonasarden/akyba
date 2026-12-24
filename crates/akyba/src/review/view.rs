@@ -143,6 +143,23 @@ impl ReviewPage {
                 .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
         });
         let merge = has_pr.then(|| self.merge_button(window, cx));
+        // With the sidebar hidden, by hand or for room, its way back to the agents starts the row.
+        let back = self.fit.back().then(|| {
+            chrome::icon_button("review-row-back", "arrow-left", true)
+                .tooltip(chrome::tip_for("Back to agents", super::BackToAgents))
+                .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+        });
+        // To send hidden for room: its chip ends the row, the count after its words, and opens it
+        // over the middle's right edge (pressed while it's there).
+        let chip = self.fit.chip.then(|| {
+            let count = self.queued().len();
+            let over = self.fit.over == Some(akyba_core::review::room::Side::Panel);
+            chrome::quiet_button("review-to-send-chip", "To send")
+                .when(count > 0, |chip| chip.child(chrome::tag(count.to_string())))
+                .when(over, |chip| chip.bg(theme::fill_pressed()).text_color(theme::color(color::INK)))
+                .tooltip(chrome::tip_for("Show To send", crate::workspace::ToggleTickets))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(super::page::ReviewEvent::ToggleToSend)))
+        });
         let room = &self.top_room;
         // The marks and the actions keep their size; the branch's words give way first, down to a
         // few letters, and then the review's control drops its words for its mark alone.
@@ -165,10 +182,8 @@ impl ReviewPage {
             .children(approve)
             .children(merge)
             .child(width_probe(self.top_room.clone(), |room| &room.actions));
-        // The row's padding, and the gaps between its five parts: the branch, the marks, the space
-        // between, the review's control and the actions.
-        let around = space::SPACE_4 + space::SPACE_1 + 4. * space::SPACE_3;
-        let left = room.row.get() - around - room.marks.get() - room.actions.get();
+        let extra = if self.fit.back() { BACK } else { 0. } + if self.fit.chip { self.chip_width(cx) } else { 0. };
+        let left = room.row.get() - AROUND - extra - room.marks.get() - room.actions.get();
         let short = room.row.get() > 0. && left < self.ask_width(cx) + BRANCH_LEAST;
         div()
             .flex()
@@ -179,18 +194,40 @@ impl ReviewPage {
             // sit under their heads' 4pt gap; its controls stay 4 in from its top edge, as theirs are.
             .h(px(akyba_design::size::BAR + 1.))
             .pb(px(1.)) // off-scale: the 1pt line under the side panels' heads
-            .pl(len(space::SPACE_4))
+            // A button at the start sits 4 in, as the last control does at the end.
+            .pl(len(if self.fit.back() { space::SPACE_1 } else { space::SPACE_4 }))
             .pr(len(space::SPACE_1))
             .relative()
             .child(chrome::surface(chrome::line::card(), theme::color(color::SURFACE), 1.))
             .text_scale(text::LABEL)
             .child(width_probe(self.top_room.clone(), |room| &room.row))
+            .children(back)
             .child(branch)
             .child(marks)
             .child(div().flex_1())
             .child(self.ask_control(short, cx))
             .child(actions)
+            .children(chip)
             .into_any_element()
+    }
+
+    /// The top row's least width with both side panels showing, then what To send's chip and the
+    /// back button each add to it: what the workspace decides from which panels have room. The marks
+    /// and actions are as last drawn; the review's control counts as its mark alone.
+    pub fn least_row(&self, cx: &gpui_kit::App) -> (f32, f32, f32) {
+        let room = &self.top_room;
+        let ask = 2. * space::SPACE_3 + icon::SM + space::SPACE_2 + icon::SM;
+        (AROUND + room.marks.get() + room.actions.get() + ask + BRANCH_LEAST, self.chip_width(cx), BACK)
+    }
+
+    /// What To send's chip takes in the row, the gap before it included: its words and count in a
+    /// quiet button.
+    fn chip_width(&self, cx: &gpui_kit::App) -> f32 {
+        let weight = theme::weight(text::LABEL);
+        let words = |words: &str| f32::from(chrome::text_width(words, text::LABEL, weight, cx));
+        let count = self.queued().len();
+        let count = if count > 0 { space::SPACE_2 + words(&count.to_string()) } else { 0. };
+        space::SPACE_3 + 2. * space::SPACE_3 + words("To send") + count
     }
 
     /// What the review's control says, and the mark before it, if any.
@@ -639,6 +676,14 @@ impl ReviewPage {
 /// The fewest points the branch's words keep before the review's control drops its words: a few
 /// letters and the …, enough to tell one branch from another.
 const BRANCH_LEAST: f32 = icon::SM + space::SPACE_2 + 64.; // off-scale: about eight letters
+
+/// The top row's padding, and the gaps between its five parts: the branch, the marks, the space
+/// between, the review's control and the actions.
+const AROUND: f32 = space::SPACE_4 + space::SPACE_1 + 4. * space::SPACE_3;
+
+/// What the back button adds to the top row: itself and its gap, less the padding it takes the
+/// place of (the row's start comes in to 4, as its end is).
+const BACK: f32 = chrome::CONTROL_HEIGHT + space::SPACE_3 - (space::SPACE_4 - space::SPACE_1);
 
 /// An unseen box over its parent that notes the parent's width in the cell `cell` picks out of
 /// `owner`, and draws again when that changed, so what depends on the room is laid out for the room

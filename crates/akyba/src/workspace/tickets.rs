@@ -204,6 +204,10 @@ impl Workspace {
     /// Opens or closes the Tickets panel, reading the tickets again as it opens. A maximised pane
     /// covers it, so the pane is restored and the panel shows.
     pub fn toggle_tickets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // On the Review page it's To send, which may be hidden for room.
+        if self.toggle_review_panel(akyba_core::review::room::Side::Panel, cx) {
+            return;
+        }
         if self.uncover() || !self.panels.tickets {
             self.open_tickets(window, cx);
         } else {
