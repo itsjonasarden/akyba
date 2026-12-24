@@ -851,6 +851,8 @@ impl Workspace {
                 ChangesEvent::Updated { files, scope } => {
                     editor.update(cx, |editor, cx| editor.refresh_review(files.clone(), *scope, cx));
                 }
+                // Another Mac's branch is reviewed in the editor (`review_branch`), never this way.
+                ChangesEvent::Review => {}
                 // The agent working in the repo there resolves them: the pane clicked last, else its first.
                 ChangesEvent::Resolve { .. } => {
                     if let Some(pane) = this.remote_target_pane(cx) {

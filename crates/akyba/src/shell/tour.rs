@@ -258,7 +258,7 @@ const HINTS: [(&str, &str, &str); 2] = [
     (
         "pull-request",
         "Your pull requests",
-        "Click one to open it on GitHub. Its buttons start an agent on it, or take you to the one already on it.",
+        "Click one to review it here. Right-click to start an agent on it; one already on it shows its state.",
     ),
 ];
 

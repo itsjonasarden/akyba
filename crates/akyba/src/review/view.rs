@@ -1,0 +1,571 @@
+//! The middle of the Review page: the top row (the branch, its pull request and author, a second
+//! agent's review, the scope, Approve and Merge), then a card with what's picked: the overview, or a
+//! chapter's, a file's or a turn's diff.
+
+use std::fmt::Write as _;
+
+use akyba_core::agents::Agent;
+use akyba_core::git::pull_request::ChecksState;
+use akyba_core::review::{AskState, Scope};
+use akyba_design::{color, icon, space, text};
+use gpui_kit::component::diff::DiffMode;
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+
+use super::page::{Menu, Picked, ReviewPage};
+use super::source;
+use crate::chrome;
+use crate::theme::TypeScale as _;
+use crate::theme::{self, len};
+
+impl Render for ReviewPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("review-page")
+            .key_context("ReviewPage")
+            .track_focus(&gpui_kit::Focusable::focus_handle(self, cx))
+            .on_action(cx.listener(|this, _: &super::BackToAgents, _, cx| this.back(cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(len(chrome::pane_gap()))
+            .child(self.top_row(window, cx))
+            .child(self.middle(cx))
+    }
+}
+
+impl ReviewPage {
+    /// The row over the middle: what's reviewed, then what can be done with it.
+    #[expect(clippy::too_many_lines, reason = "one part of the page, read top to bottom as it's drawn")]
+    fn top_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let subject = &self.subject;
+        let loaded = self.loaded.as_ref();
+        let muted = theme::color(color::INK_MUTED);
+        let branch = div()
+            .id("review-branch")
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .child(chrome::icon("git-branch", icon::SM, muted))
+            .child(div().min_w_0().truncate().text_color(theme::color(color::INK)).child(subject.branch.clone()))
+            .child(div().flex_none().text_color(muted).child(format!("→ {}", subject.base)))
+            .tooltip(chrome::tip_saying(format!("{} into {}", subject.branch, subject.base)));
+        let pull_request = loaded.and_then(|loaded| loaded.pull_request.as_ref()).map(|pr| {
+            let (name, tint, state) = match (self.merged, self.approved) {
+                (Some(_), _) => ("git-merge", color::TERM_MAGENTA, format!("merged into {}", subject.base)),
+                (None, true) => ("git-pull-request", color::TERM_GREEN, "approved".to_owned()),
+                (None, false) => ("git-pull-request", color::TERM_GREEN, "open".to_owned()),
+            };
+            let checks = pr.checks.map(|checks| {
+                let (name, tint) = match checks {
+                    ChecksState::Passed => ("circle-check", color::TERM_GREEN),
+                    ChecksState::Failed => ("circle-x", color::RED),
+                    ChecksState::Running => ("circle-dot", color::INK_FAINT),
+                };
+                div()
+                    .id("review-checks")
+                    .flex()
+                    .child(chrome::icon(name, icon::SM, theme::color(tint)))
+                    .tooltip(chrome::tip_saying(pr.checks_words.clone()))
+            });
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(len(space::SPACE_3))
+                .child(div().flex_none().w(px(1.)).h(len(space::SPACE_5)).bg(chrome::line::inside()))
+                .child(
+                    div()
+                        .id("review-pr")
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .child(chrome::icon(name, icon::SM, theme::color(tint)))
+                        .child(format!("#{}", pr.number))
+                        .tooltip(chrome::tip_saying(format!("Pull request #{} · {state}", pr.number))),
+                )
+                .children(checks)
+        });
+        let author = self.author_pane().map(|pane| {
+            let tab = pane.tab;
+            let words = match pane.state {
+                akyba_core::agents::state::AgentState::Working => "working",
+                akyba_core::agents::state::AgentState::NeedsYou => "needs you",
+                akyba_core::agents::state::AgentState::YourTurn => "your turn",
+                akyba_core::agents::state::AgentState::Error => "stopped on an error",
+                _ => "waiting",
+            };
+            chrome::mark_button(
+                "review-author",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_2))
+                    .child(chrome::state_mark(pane.state))
+                    .child(chrome::agent_mark(pane.agent, icon::SM, theme::color(color::INK))),
+            )
+            .w_auto()
+            .px(len(space::SPACE_2))
+            .tooltip(chrome::tip_saying(format!("{}: {words}. Go to its pane", pane.words())))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(super::page::ReviewEvent::GoToPane(tab))))
+        });
+        let has_pr = loaded.is_some_and(|loaded| loaded.pull_request.is_some());
+        let scope = (!matches!(self.picked, Picked::Turn(_))).then(|| {
+            let values: Vec<chrome::Choice> =
+                Scope::ALL.iter().map(|scope| chrome::Choice::new(scope.label())).collect();
+            let current = Scope::ALL.iter().position(|scope| *scope == self.scope).unwrap_or(0);
+            let page = cx.weak_entity();
+            div().id("review-scope").tooltip(chrome::tip("What to review")).child(chrome::choice(
+                "review-scope-choice",
+                &values,
+                current,
+                Some(px(152.)), // off-scale: wide enough for its longest value
+                move |index, _, cx| {
+                    let _ = page.update(cx, |page, cx| page.set_scope(Scope::ALL[index], cx));
+                },
+            ))
+        });
+        let approve = has_pr.then(|| {
+            chrome::button("review-approve", if self.approved { "Approved" } else { "Approve" }, false)
+                .when(self.approved, |button| button.bg(theme::fill_pressed()))
+                .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
+        });
+        let merge = has_pr.then(|| self.merge_button(window, cx));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_3))
+            .h(px(akyba_design::size::BAR))
+            .pl(len(space::SPACE_4))
+            .pr(len(space::SPACE_1))
+            .relative()
+            .child(chrome::surface(chrome::line::card(), theme::color(color::SURFACE), 1.))
+            .text_scale(text::LABEL)
+            .child(branch)
+            .children(pull_request)
+            .children(author)
+            .child(div().flex_1())
+            .child(self.ask_control(cx))
+            .children(scope)
+            .children(approve)
+            .children(merge)
+            .into_any_element()
+    }
+
+    /// Ask for a review, or the review asked for: running, or with what it found. Its menu offers
+    /// the other agents first and the author last.
+    fn ask_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let author = self.loaded.as_ref().and_then(|loaded| loaded.author);
+        let (mark, words): (Option<Agent>, String) = match &self.ask {
+            None => (None, "Ask for a review".to_owned()),
+            Some(AskState::Running { agent, .. }) => {
+                (Some(*agent), format!("{} is reviewing…", source::short_name(*agent)))
+            }
+            Some(AskState::Done { agent, .. }) => {
+                let count = self.open_findings();
+                let found = match count {
+                    0 => "nothing found".to_owned(),
+                    1 => "1 finding".to_owned(),
+                    _ => format!("{count} findings"),
+                };
+                (Some(*agent), format!("{} review · {found}", source::short_name(*agent)))
+            }
+            Some(AskState::Failed { agent, .. }) => {
+                (Some(*agent), format!("{} review didn't finish", source::short_name(*agent)))
+            }
+        };
+        let running = matches!(self.ask, Some(AskState::Running { .. }));
+        let open = self.menu == Some(Menu::Ask);
+        let button = div()
+            .id("review-ask")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .h(len(chrome::CONTROL_HEIGHT))
+            .px(len(space::SPACE_3))
+            .cursor_pointer()
+            .text_color(theme::color(color::INK_MUTED))
+            .when(open, |button| button.bg(theme::fill_pressed()))
+            .hover(|style| style.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
+            .children(mark.map(|agent| {
+                chrome::agent_mark(agent, icon::SM, theme::color(if running { color::BLUE } else { color::INK_MUTED }))
+            }))
+            .child(words)
+            .child(chrome::icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
+            .when_some(
+                match &self.ask {
+                    Some(AskState::Failed { reason, .. }) => Some(reason.clone()),
+                    _ => None,
+                },
+                |button, reason| button.tooltip(chrome::tip_saying(reason)),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Ask, cx)));
+        let menu = open.then(|| {
+            let done = match &self.ask {
+                Some(AskState::Done { agent, .. } | AskState::Failed { agent, .. }) => Some(*agent),
+                _ => None,
+            };
+            // The one that reviewed first, to run again; then the others; the author last, as a
+            // second agent reads code it didn't write more freshly.
+            let mut order: Vec<Agent> = done.into_iter().collect();
+            order.extend(Agent::ALL.into_iter().filter(|agent| Some(*agent) != done && Some(*agent) != author));
+            order.extend(author.filter(|author| Some(*author) != done));
+            let facts = order
+                .into_iter()
+                .map(|agent| {
+                    let page = cx.weak_entity();
+                    let fact = crate::shell::menu::Fact::new(
+                        chrome::agent_mark(agent, icon::SM, theme::color(color::INK_MUTED)),
+                        if Some(agent) == done { "Run again".to_owned() } else { source::short_name(agent).to_owned() },
+                    )
+                    .act(move |_, cx| {
+                        let _ = page.update(cx, |page, cx| page.ask_for_review(agent, cx));
+                    });
+                    if Some(agent) == done {
+                        fact.detail(source::short_name(agent))
+                    } else if Some(agent) == author {
+                        fact.detail("wrote these changes")
+                    } else {
+                        fact
+                    }
+                })
+                .collect();
+            let page = cx.weak_entity();
+            crate::shell::menu::render(
+                "review-ask-menu",
+                None,
+                facts,
+                Vec::new(),
+                |_, _, _| {},
+                move |_, cx| {
+                    let _ = page.update(cx, ReviewPage::close_menu);
+                },
+                cx,
+            )
+        });
+        div().relative().flex_none().child(button).children(menu).into_any_element()
+    }
+
+    /// Merge, and beside it the ways the repository allows; Merged once it is.
+    fn merge_button(&self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.merged.is_some() {
+            return chrome::button("review-merged", "Merged", false).cursor_default().into_any_element();
+        }
+        let methods = self.loaded.as_ref().map(|loaded| loaded.merge_methods.clone()).unwrap_or_default();
+        let first = methods.first().copied().unwrap_or(source::MergeMethod::Squash);
+        let open = self.menu == Some(Menu::Merge);
+        let split = chrome::split_button(
+            "review-merge",
+            "Merge",
+            self.approved,
+            open,
+            cx.listener(move |this, _, window, cx| this.merge(first, window, cx)),
+            cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Merge, cx)),
+        );
+        let menu = open.then(|| {
+            let facts = methods
+                .iter()
+                .map(|method| {
+                    let (page, method) = (cx.weak_entity(), *method);
+                    crate::shell::menu::Fact::new(div(), method.label()).detail(method.detail()).act(
+                        move |window, cx| {
+                            let _ = page.update(cx, |page, cx| page.merge(method, window, cx));
+                        },
+                    )
+                })
+                .collect();
+            let page = cx.weak_entity();
+            crate::shell::menu::render(
+                "review-merge-menu",
+                None,
+                facts,
+                Vec::new(),
+                |_, _, _| {},
+                move |_, cx| {
+                    let _ = page.update(cx, ReviewPage::close_menu);
+                },
+                cx,
+            )
+        });
+        div().relative().flex_none().child(split).children(menu).into_any_element()
+    }
+
+    /// The card in the middle: its title row, then what's picked.
+    #[expect(clippy::too_many_lines, reason = "one part of the page, read top to bottom as it's drawn")]
+    fn middle(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (title, about, body) = match &self.picked {
+            Picked::Overview => (title_words(None, "Overview", None), None, self.overview(cx)),
+            Picked::Chapter(index) => {
+                let chapters = self.chapters();
+                let at = chapters.iter().position(|(known, _)| known == index).map_or(0, |at| at + 1);
+                let chapter =
+                    self.loaded.as_ref().and_then(|loaded| loaded.guide.as_ref()?.chapters.get(*index).cloned());
+                let title = chapter.as_ref().map_or_else(String::new, |chapter| chapter.title.clone());
+                let body = if self.chapter_files(*index).is_empty() {
+                    quiet_middle("Nothing in this chapter changed in this scope.")
+                } else {
+                    super::diff::render(self, cx)
+                };
+                (
+                    title_words(Some(format!("{at:02} / {:02}", chapters.len())), &title, None),
+                    chapter.map(|chapter| chapter.about),
+                    body,
+                )
+            }
+            Picked::File(path) => {
+                let kind = self.kind_of(path);
+                let note = match kind {
+                    akyba_core::review::FileKind::Test => Some("A test, not counted".to_owned()),
+                    akyba_core::review::FileKind::Generated | akyba_core::review::FileKind::Lockfile => {
+                        Some("Generated, not counted".to_owned())
+                    }
+                    akyba_core::review::FileKind::Code => None,
+                };
+                let body = if self.files_for(&self.picked).is_empty() {
+                    quiet_middle("This file has no changes in this scope.")
+                } else {
+                    super::diff::render(self, cx)
+                };
+                (title_words(None, path, note), None, body)
+            }
+            Picked::Turn(number) => {
+                let turn =
+                    self.loaded.as_ref().and_then(|loaded| loaded.turns.iter().find(|turn| turn.number == *number));
+                let asked = turn
+                    .and_then(|turn| turn.asked.clone())
+                    .map_or_else(|| format!("Turn {number}"), |asked| format!("“{asked}”"));
+                let time = turn.map(|turn| super::nav::clock(turn.ended));
+                (title_words(Some(format!("Turn {number}")), &asked, time), None, super::diff::render(self, cx))
+            }
+        };
+        let body = if self.loaded.is_none() { quiet_middle("Reading the branch…") } else { body };
+        let mark = match &self.picked {
+            Picked::Chapter(index) if !self.chapter_files(*index).is_empty() => {
+                let index = *index;
+                let done = self.chapter_done(index);
+                Some(
+                    super::diff::word(
+                        "review-mark-chapter",
+                        if done { "Chapter reviewed" } else { "Mark chapter reviewed" },
+                        done,
+                    )
+                    .text_scale(text::LABEL)
+                    .on_click(cx.listener(move |this, _, _, cx| this.mark_chapter(index, cx))),
+                )
+            }
+            _ => None,
+        };
+        let split = self.diff.read(cx).mode() == DiffMode::Split;
+        let toggle = (!matches!(self.picked, Picked::Overview)).then(|| {
+            chrome::icon_button("review-split", "columns-2", true)
+                .when(split, |button| button.bg(theme::fill_pressed()))
+                .tooltip(chrome::tip(if split { "One column" } else { "Side by side" }))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx)))
+        });
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_4))
+            .h(px(akyba_design::size::BAR))
+            .pl(len(space::SPACE_4))
+            .pr(len(space::SPACE_1))
+            .border_b_1()
+            .border_color(chrome::line::inside())
+            .child(div().flex_1().min_w_0().child(title))
+            .children(self.problem.clone().map(|problem| chrome::problem(problem).flex_none().text_scale(text::META)))
+            .children(self.said.clone().filter(|_| self.problem.is_none()).map(|said| {
+                div().flex_none().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(said)
+            }))
+            .children(mark)
+            .children(toggle);
+        chrome::card()
+            .flex_1()
+            .child(head)
+            .children(about.map(|about| {
+                div()
+                    .flex_none()
+                    .px(len(space::SPACE_4))
+                    .py(len(space::SPACE_3))
+                    .border_b_1()
+                    .border_color(chrome::line::inside())
+                    .text_scale(text::BODY)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child(about)
+            }))
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    }
+
+    /// What changed and why, in the guide's words: its steps, and the path before and after.
+    #[expect(clippy::too_many_lines, reason = "one part of the page, read top to bottom as it's drawn")]
+    fn overview(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(loaded) = &self.loaded else { return quiet_middle("Reading the branch…") };
+        let Some(guide) = &loaded.guide else {
+            return quiet_middle("No guide for this branch yet. Its files are in the sidebar, in Files.");
+        };
+        let chapters = self.chapters();
+        let steps = chapters.iter().enumerate().map(|(at, (index, chapter))| {
+            let index = *index;
+            let files: Vec<String> = self
+                .chapter_files(index)
+                .iter()
+                .map(|file| file.path.strip_prefix("src/").unwrap_or(&file.path).to_owned())
+                .collect();
+            div()
+                .id(("review-step", index))
+                .flex()
+                .items_baseline()
+                .gap(len(space::SPACE_4))
+                .h(len(chrome::CONTROL_HEIGHT))
+                .px(len(space::SPACE_3))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::fill_hover()))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(akyba_design::font::MONO)
+                        .text_color(theme::color(color::INK_FAINT))
+                        .child(format!("{:02}", at + 1)),
+                )
+                .child(div().flex_none().text_color(chrome::row_name()).child(chapter.title.clone()))
+                .child(div().min_w_0().truncate().text_color(theme::color(color::INK_MUTED)).child(files.join(", ")))
+                .on_click(cx.listener(move |this, _, _, cx| this.pick(Picked::Chapter(index), cx)))
+        });
+        let path = |label: &'static str, steps: &[akyba_core::review::PathStep]| {
+            div()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_3))
+                .child(div().w(px(96.)).flex_none().text_color(theme::color(color::INK_MUTED)).child(label)) // off-scale: the labels' column
+                .children(steps.iter().enumerate().flat_map(|(at, step)| {
+                    let arrow = (at > 0).then(|| {
+                        chrome::icon("chevron-right", icon::SM, theme::color(color::INK_FAINT)).into_any_element()
+                    });
+                    let words = div()
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .text_color(theme::color(if step.wrong { color::INK } else { color::INK_MUTED }))
+                        .when(step.wrong, |words| {
+                            words.child(chrome::icon("circle-alert", icon::SM, theme::color(color::RED)))
+                        })
+                        .child(step.words.clone());
+                    let card = div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .gap(len(space::SPACE_1))
+                        .px(len(space::SPACE_4))
+                        .py(len(space::SPACE_3))
+                        .child(chrome::surface(chrome::line::control(), gpui_kit::transparent_black(), 1.))
+                        .child(
+                            div()
+                                .font_family(akyba_design::font::MONO)
+                                .text_color(theme::color(color::INK))
+                                .child(step.label.clone()),
+                        )
+                        .child(words);
+                    arrow.into_iter().chain([card.into_any_element()])
+                }))
+        };
+        let hidden = self.hidden_files().len();
+        let open = self.open_findings();
+        let mut footnote = String::new();
+        if hidden > 0 {
+            let _ = write!(footnote, "{hidden} test and generated files are left out of the count. ");
+        }
+        if let (Some(AskState::Done { agent, .. }), true) = (&self.ask, open > 0) {
+            let plural = if open == 1 { "" } else { "s" };
+            let _ =
+                write!(footnote, "{} review left {open} finding{plural} in the chapters.", source::short_name(*agent));
+        }
+        div()
+            .id("review-overview")
+            .size_full()
+            .overflow_y_scroll()
+            .px(len(space::SPACE_6))
+            .py(len(space::SPACE_6))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .max_w(px(760.)) // off-scale: a reading width
+                    .gap(len(space::SPACE_3))
+                    .child(
+                        div().text_scale(text::TITLE).text_color(theme::color(color::INK)).child(guide.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_scale(text::BODY)
+                            .text_color(theme::color(color::INK_MUTED))
+                            .child(guide.summary.clone()),
+                    )
+                    .child(chrome::heading("Steps", None).px_0())
+                    .child(div().flex().flex_col().mx(len(-space::SPACE_3)).text_scale(text::LABEL).children(steps))
+                    .when(!guide.before.is_empty() || !guide.after.is_empty(), |overview| {
+                        overview.child(chrome::heading("The path, before and after", None).px_0()).child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(len(space::SPACE_3))
+                                .text_scale(text::LABEL)
+                                .when(!guide.before.is_empty(), |paths| paths.child(path("Before", &guide.before)))
+                                .when(!guide.after.is_empty(), |paths| paths.child(path("After", &guide.after))),
+                        )
+                    })
+                    .when(!footnote.is_empty(), |overview| {
+                        overview.child(
+                            div()
+                                .pt(len(space::SPACE_5))
+                                .text_scale(text::META)
+                                .text_color(theme::color(color::INK_MUTED))
+                                .child(footnote),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+/// The middle card's title: a faint number or label, the words, and a faint note after them.
+fn title_words(number: Option<String>, words: &str, note: Option<String>) -> AnyElement {
+    div()
+        .flex()
+        .min_w_0()
+        .items_baseline()
+        .gap(len(space::SPACE_3))
+        .text_scale(text::LABEL)
+        .children(number.map(|number| {
+            div()
+                .flex_none()
+                .font_family(akyba_design::font::MONO)
+                .text_color(theme::color(color::INK_FAINT))
+                .child(number)
+        }))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(theme::name_weight())
+                .text_color(theme::color(color::INK))
+                .child(SharedString::from(words.to_owned())),
+        )
+        .children(note.map(chrome::tag))
+        .into_any_element()
+}
+
+/// One quiet line in the middle, where there's nothing to show.
+fn quiet_middle(words: &'static str) -> AnyElement {
+    div()
+        .p(len(space::SPACE_5))
+        .text_scale(text::BODY)
+        .text_color(theme::color(color::INK_MUTED))
+        .child(words)
+        .into_any_element()
+}

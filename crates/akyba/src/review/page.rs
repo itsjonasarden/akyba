@@ -1,0 +1,838 @@
+//! The Review page: a branch's changes read in order, in the middle of the window where the agents'
+//! grid is, until ← or Esc goes back to them. Its sidebar is the guide (`nav`), its side panel what
+//! goes to the agent (`send`), its middle the overview or the diff of what's picked, with what a
+//! second agent found and your comments under their lines (`diff`). It keeps its place while the
+//! agents are in front, so coming back finds it where it was.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use akyba_core::agents::Agent;
+use akyba_core::agents::state::AgentState;
+use akyba_core::grid::layout::TabId;
+use akyba_core::review::{
+    Anchor, AskState, Author, Comment, Delivery, FileKind, Finding, FindingState, ReviewFile, Scope, Shown, Subject,
+    Target,
+};
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window};
+
+use super::source::{self, Loaded, MergeMethod};
+
+/// What the sidebar lists.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Guide,
+    Files,
+    Turns,
+}
+
+/// What the middle shows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Picked {
+    Overview,
+    /// A chapter of the guide, by its place in it.
+    Chapter(usize),
+    File(String),
+    Turn(u32),
+}
+
+/// A menu of the top row that's open.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Menu {
+    Ask,
+    Merge,
+}
+
+/// An agent working in the review's checkout: where To send can send.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SendTarget {
+    pub tab: TabId,
+    pub agent: Agent,
+    /// The pane's name.
+    pub name: String,
+    pub state: AgentState,
+}
+
+impl SendTarget {
+    /// How the target dropdown names it: "Claude in fix-login-redirect".
+    #[must_use]
+    pub fn words(&self) -> String {
+        format!("{} in {}", source::short_name(self.agent), self.name)
+    }
+}
+
+/// What the page asks of the window around it.
+pub enum ReviewEvent {
+    /// Back to the agents.
+    Back,
+    /// Paste `message` into the pane `tab`, or into the agent working in the checkout without one.
+    Send { tab: Option<TabId>, message: String },
+    /// Bring the pane `tab` to the front.
+    GoToPane(TabId),
+}
+
+/// The comment being written under a line, or one being changed.
+pub struct Writing {
+    pub position: DiffLinePosition,
+    pub editing: Option<String>,
+    pub input: Entity<InputState>,
+    _events: Subscription,
+}
+
+pub struct ReviewPage {
+    pub subject: Subject,
+    focus: FocusHandle,
+    /// What was read for the scope or turn shown; none until it's been read.
+    pub(super) loaded: Option<Loaded>,
+    /// Its changes, parsed for the diff.
+    pub(super) files: Vec<DiffFile>,
+    /// The diff in the middle: the files of what's picked.
+    pub(super) diff: Entity<DiffState>,
+    pub(super) tab: Tab,
+    pub(super) picked: Picked,
+    pub(super) scope: Scope,
+    /// The files ticked as reviewed, by path.
+    pub(super) reviewed: HashSet<String>,
+    /// Tests and generated files unfolded in the guide.
+    pub(super) hidden_open: bool,
+    pub(super) menu: Option<Menu>,
+    /// What the last action did, on the title row for a while ("Approved #42").
+    pub(super) said: Option<String>,
+    /// What went wrong, in words.
+    pub(super) problem: Option<String>,
+    pub(super) approved: bool,
+    pub(super) merged: Option<MergeMethod>,
+    pub(super) comments: Vec<Comment>,
+    pub(super) findings: Vec<Finding>,
+    pub(super) ask: Option<AskState>,
+    pub(super) writing: Option<Writing>,
+    /// The finding being dismissed, with the reason being typed.
+    pub(super) dismissing: Option<(String, Entity<InputState>)>,
+    /// The note on the whole review being written.
+    pub(super) noting: Option<(Entity<InputState>, Subscription)>,
+    /// Agents in the checkout, as the window last said, and the one To send goes to.
+    pub(super) targets: Vec<SendTarget>,
+    pub(super) target: Option<TabId>,
+    /// How wide To send's target dropdown is, as last drawn.
+    pub(super) send_width: gpui_kit::Pixels,
+    /// The line under the pointer, for ⌘E.
+    pub(super) hovered: Option<DiffLinePosition>,
+    /// Files shown whole, their unchanged lines unfolded.
+    pub(super) expanded: HashSet<String>,
+    next_id: u64,
+    /// Whether the comments and findings have been taken from a first reading.
+    taken: bool,
+    _redraw: Subscription,
+}
+
+impl EventEmitter<ReviewEvent> for ReviewPage {}
+
+impl Focusable for ReviewPage {
+    fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ReviewPage {
+    pub fn new(subject: Subject, cx: &mut Context<Self>) -> Self {
+        let diff = cx.new(|cx| DiffState::new(Vec::new(), cx));
+        // Syntax colours arrive from the background after the files do.
+        let redraw = cx.observe(&diff, |_, _, cx| cx.notify());
+        let mut page = Self {
+            subject,
+            focus: cx.focus_handle(),
+            loaded: None,
+            files: Vec::new(),
+            diff,
+            tab: Tab::Guide,
+            picked: Picked::Overview,
+            scope: Scope::WholeBranch,
+            reviewed: HashSet::new(),
+            hidden_open: false,
+            menu: None,
+            said: None,
+            problem: None,
+            approved: false,
+            merged: None,
+            comments: Vec::new(),
+            findings: Vec::new(),
+            ask: None,
+            writing: None,
+            dismissing: None,
+            noting: None,
+            targets: Vec::new(),
+            target: None,
+            send_width: gpui_kit::px(260.),
+            hovered: None,
+            expanded: HashSet::new(),
+            next_id: 0,
+            taken: false,
+            _redraw: redraw,
+        };
+        page.reload(cx);
+        page
+    }
+
+    /// Whether this page reviews `checkout`'s branch.
+    #[must_use]
+    pub fn reviews(&self, checkout: &std::path::Path) -> bool {
+        self.subject.checkout == checkout
+    }
+
+    /// What the diff is of: the turn picked, else the scope.
+    pub(super) fn shown(&self) -> Shown {
+        match &self.picked {
+            Picked::Turn(number) => Shown::Turn(*number),
+            _ => Shown::Scope(self.scope),
+        }
+    }
+
+    /// Reads the review again for what's shown, off the main thread.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let (subject, shown) = (self.subject.clone(), self.shown());
+        let expanded: Vec<String> = self.expanded.iter().cloned().collect();
+        cx.spawn(async move |this, cx| {
+            let (loaded, files) = cx
+                .background_spawn(async move {
+                    let mut loaded = source::load(&subject, &shown);
+                    for path in &expanded {
+                        source::expand(&subject, &shown, path, &mut loaded);
+                    }
+                    let files = DiffFile::parse(&loaded.patch).unwrap_or_default();
+                    (loaded, files)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.take(loaded, files, cx));
+        })
+        .detach();
+    }
+
+    fn take(&mut self, loaded: Loaded, files: Vec<DiffFile>, cx: &mut Context<Self>) {
+        // What you write and decide is the page's from then on; a new reading only brings the code.
+        if !std::mem::replace(&mut self.taken, true) {
+            self.comments.clone_from(&loaded.comments);
+            self.findings.clone_from(&loaded.findings);
+            self.ask.clone_from(&loaded.ask);
+            self.next_id = self.comments.len() as u64;
+            for file in loaded.files.iter().filter(|file| file.reviewed) {
+                self.reviewed.insert(file.path.clone());
+            }
+            // A review opens where it reads best: the guide's overview, or its files without one.
+            if loaded.guide.is_none() {
+                self.tab = Tab::Files;
+            }
+        }
+        self.loaded = Some(loaded);
+        self.files = files;
+        self.show_picked(cx);
+    }
+
+    /// Puts the files of what's picked in the diff.
+    fn show_picked(&mut self, cx: &mut Context<Self>) {
+        let files = self.files_for(&self.picked);
+        self.diff.update(cx, |diff, cx| diff.set_files(files, cx));
+        cx.notify();
+    }
+
+    /// The parsed files of what `picked` shows, in reading order.
+    pub(super) fn files_for(&self, picked: &Picked) -> Vec<DiffFile> {
+        let find = |path: &str| self.files.iter().find(|file| file.path().as_ref() == path).cloned();
+        match picked {
+            Picked::Overview => Vec::new(),
+            Picked::Chapter(index) => self.chapter_files(*index).iter().filter_map(|file| find(&file.path)).collect(),
+            Picked::File(path) => find(path).into_iter().collect(),
+            // A turn's own changes, the counted files first.
+            Picked::Turn(_) => {
+                let (counted, rest): (Vec<_>, Vec<_>) =
+                    self.review_files().into_iter().partition(|file| file.kind.counted());
+                counted.iter().chain(&rest).filter_map(|file| find(&file.path)).collect()
+            }
+        }
+    }
+
+    /// The files of what's shown, with your ticks.
+    pub(super) fn review_files(&self) -> Vec<ReviewFile> {
+        let Some(loaded) = &self.loaded else { return Vec::new() };
+        loaded
+            .files
+            .iter()
+            .map(|file| ReviewFile { reviewed: self.reviewed.contains(&file.path), ..file.clone() })
+            .collect()
+    }
+
+    /// The chapters with something to read in what's shown: each with its place in the guide.
+    pub(super) fn chapters(&self) -> Vec<(usize, akyba_core::review::Chapter)> {
+        let Some(guide) = self.loaded.as_ref().and_then(|loaded| loaded.guide.as_ref()) else { return Vec::new() };
+        let files = self.review_files();
+        guide
+            .chapters
+            .iter()
+            .enumerate()
+            .filter(|(_, chapter)| chapter.files.iter().any(|path| files.iter().any(|file| file.path == *path)))
+            .map(|(index, chapter)| (index, chapter.clone()))
+            .collect()
+    }
+
+    /// A chapter's files in what's shown, in its order.
+    pub(super) fn chapter_files(&self, index: usize) -> Vec<ReviewFile> {
+        let Some(chapter) = self.loaded.as_ref().and_then(|loaded| loaded.guide.as_ref()?.chapters.get(index)) else {
+            return Vec::new();
+        };
+        let files = self.review_files();
+        chapter.files.iter().filter_map(|path| files.iter().find(|file| file.path == *path).cloned()).collect()
+    }
+
+    /// Tests, generated files and lock files in what's shown: left out of the count.
+    pub(super) fn hidden_files(&self) -> Vec<ReviewFile> {
+        self.review_files().into_iter().filter(|file| !file.kind.counted()).collect()
+    }
+
+    /// Lines left to read and lines in all, of what's shown.
+    pub(super) fn lines_left(&self) -> (usize, usize) {
+        source::lines_left(&self.review_files())
+    }
+
+    /// Lines left in a chapter.
+    pub(super) fn chapter_left(&self, index: usize) -> usize {
+        source::lines_left(&self.chapter_files(index)).0
+    }
+
+    pub(super) fn chapter_done(&self, index: usize) -> bool {
+        let files = self.chapter_files(index);
+        !files.is_empty() && files.iter().all(|file| file.reviewed)
+    }
+
+    pub fn pick(&mut self, picked: Picked, cx: &mut Context<Self>) {
+        let turn_changed = matches!(picked, Picked::Turn(_)) || matches!(self.picked, Picked::Turn(_));
+        let reload = turn_changed && picked != self.picked;
+        self.picked = picked;
+        self.writing = None;
+        self.menu = None;
+        if reload {
+            self.reload(cx);
+        } else {
+            self.show_picked(cx);
+        }
+    }
+
+    pub fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        match (tab, &self.picked) {
+            (Tab::Turns, Picked::Turn(_))
+            | (Tab::Guide | Tab::Files, Picked::Overview | Picked::Chapter(_) | Picked::File(_)) => {
+                cx.notify();
+            }
+            (Tab::Turns, _) => {
+                let last = self.loaded.as_ref().and_then(|loaded| loaded.turns.last()).map(|turn| turn.number);
+                match last {
+                    Some(number) => self.pick(Picked::Turn(number), cx),
+                    None => cx.notify(),
+                }
+            }
+            (_, Picked::Turn(_)) => self.pick(Picked::Overview, cx),
+        }
+    }
+
+    pub fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        self.scope = scope;
+        if matches!(self.picked, Picked::Turn(_)) {
+            self.picked = Picked::Overview;
+            self.tab = Tab::Guide;
+        }
+        self.reload(cx);
+    }
+
+    pub fn toggle_split(&mut self, cx: &mut Context<Self>) {
+        let mode = if self.diff.read(cx).mode() == DiffMode::Split { DiffMode::Unified } else { DiffMode::Split };
+        self.diff.update(cx, |diff, cx| diff.set_mode(mode, cx));
+        cx.notify();
+    }
+
+    pub fn toggle_reviewed(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.reviewed.remove(path) {
+            self.reviewed.insert(path.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// Ticks a chapter's files, and goes on to the next chapter with something to read.
+    pub fn mark_chapter(&mut self, index: usize, cx: &mut Context<Self>) {
+        for file in self.chapter_files(index) {
+            self.reviewed.insert(file.path);
+        }
+        let next = self.chapters().into_iter().map(|(at, _)| at).find(|at| *at > index && !self.chapter_done(*at));
+        match next {
+            Some(next) => self.pick(Picked::Chapter(next), cx),
+            None => cx.notify(),
+        }
+    }
+
+    /// Shows a file whole: its unchanged lines between changes unfolded.
+    pub fn expand(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.expanded.insert(path.to_owned()) {
+            self.reload(cx);
+        }
+    }
+
+    pub fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
+        self.menu = if self.menu == Some(menu) { None } else { Some(menu) };
+        cx.notify();
+    }
+
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+    }
+
+    // --- Comments -------------------------------------------------------------------------------
+
+    fn next_id(&mut self) -> String {
+        self.next_id += 1;
+        format!("c{}", self.next_id + 100)
+    }
+
+    /// Opens the box for a comment under `range`'s last line.
+    pub fn start_comment(&mut self, range: &DiffLineRange, window: &mut Window, cx: &mut Context<Self>) {
+        let position = DiffLinePosition::new(range.path().clone(), range.side(), range.start().max(range.end()));
+        self.open_box(position, None, String::new(), window, cx);
+    }
+
+    /// Opens a written comment's box again, to change it.
+    pub fn edit_comment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(comment) = self.comments.iter().find(|comment| comment.id == id) else { return };
+        let Some(position) = position_of(&comment.anchor) else { return };
+        let text = comment.text.clone();
+        self.open_box(position, Some(id.to_owned()), text, window, cx);
+    }
+
+    fn open_box(
+        &mut self,
+        position: DiffLinePosition,
+        editing: Option<String>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("What should the agent change here?").default_value(text)
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.save_comment(cx);
+            }
+        });
+        self.writing = Some(Writing { position, editing, input, _events: events });
+        cx.notify();
+    }
+
+    pub fn save_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(writing) = self.writing.take() else { return };
+        let text = writing.input.read(cx).value().trim().to_owned();
+        if let Some(id) = writing.editing {
+            if text.is_empty() {
+                self.comments.retain(|comment| comment.id != id);
+            } else if let Some(comment) = self.comments.iter_mut().find(|comment| comment.id == id) {
+                comment.text = text;
+            }
+        } else if !text.is_empty() {
+            let path = writing.position.path().to_string();
+            let line = writing.position.line();
+            let removed = writing.position.side() == DiffSide::Original;
+            let code = self.line_text(&writing.position).into_iter().collect();
+            let id = self.next_id();
+            self.comments.push(Comment {
+                id,
+                author: Author::You,
+                anchor: Anchor::Lines { path, start: line, end: line, removed },
+                code,
+                text,
+                delivery: Delivery::Queued,
+                written: now(),
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_comment(&mut self, cx: &mut Context<Self>) {
+        self.writing = None;
+        cx.notify();
+    }
+
+    /// The code on a line of the diff, to quote with a comment on it.
+    fn line_text(&self, position: &DiffLinePosition) -> Option<String> {
+        self.files
+            .iter()
+            .find(|file| file.path() == position.path())?
+            .source_lines()
+            .find(|(at, _)| at == position)
+            .map(|(_, text)| text.to_string())
+    }
+
+    /// Takes a comment off To send (✕, or "Take it off" on a finding): a finding goes back to open.
+    pub fn take_off(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.comments.retain(|comment| comment.id != id);
+        for finding in &mut self.findings {
+            if finding.state == (FindingState::Queued { comment: id.to_owned() }) {
+                finding.state = FindingState::Open;
+            }
+        }
+        cx.notify();
+    }
+
+    /// The comments waiting in To send, oldest first.
+    pub(super) fn queued(&self) -> Vec<&Comment> {
+        self.comments.iter().filter(|comment| comment.delivery == Delivery::Queued).collect()
+    }
+
+    /// Comments sent and not yet addressed, newest first.
+    pub(super) fn sent(&self) -> Vec<&Comment> {
+        self.comments
+            .iter()
+            .rev()
+            .filter(|comment| matches!(comment.delivery, Delivery::Sent { .. } | Delivery::Waiting { .. }))
+            .collect()
+    }
+
+    // --- Findings -------------------------------------------------------------------------------
+
+    /// Puts a finding in To send.
+    pub fn queue_finding(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(finding) = self.findings.iter().find(|finding| finding.id == id).cloned() else { return };
+        let comment = self.next_id();
+        let position = DiffLinePosition::new(finding.path.clone(), DiffSide::Modified, finding.line);
+        let code = self.line_text(&position).into_iter().collect();
+        self.comments.push(Comment {
+            id: comment.clone(),
+            author: Author::Finding { agent: finding.agent, id: finding.id.clone() },
+            anchor: Anchor::Lines {
+                path: finding.path.clone(),
+                start: finding.line,
+                end: finding.line,
+                removed: false,
+            },
+            code,
+            text: finding.headline.clone(),
+            delivery: Delivery::Queued,
+            written: now(),
+        });
+        if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
+            finding.state = FindingState::Queued { comment };
+        }
+        cx.notify();
+    }
+
+    /// Asks why a finding is dismissed (the reason may stay empty).
+    pub fn start_dismiss(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Why, if you like"));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.dismissing = Some((id.to_owned(), input));
+        cx.notify();
+    }
+
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        let Some((id, input)) = self.dismissing.take() else { return };
+        let reason = Some(input.read(cx).value().trim().to_owned()).filter(|reason| !reason.is_empty());
+        if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
+            finding.state = FindingState::Dismissed { reason };
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_dismiss(&mut self, cx: &mut Context<Self>) {
+        self.dismissing = None;
+        cx.notify();
+    }
+
+    pub fn restore(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
+            finding.state = FindingState::Open;
+        }
+        cx.notify();
+    }
+
+    /// The findings still to decide or queued, not dismissed.
+    pub(super) fn open_findings(&self) -> usize {
+        self.findings.iter().filter(|finding| !matches!(finding.state, FindingState::Dismissed { .. })).count()
+    }
+
+    /// Has `agent` review the branch, read-only, and shows what it finds.
+    pub fn ask_for_review(&mut self, agent: Agent, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.ask = Some(AskState::Running { agent, started: now() });
+        cx.notify();
+        let subject = self.subject.clone();
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async move { source::ask(agent, &subject) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match found {
+                    Ok(findings) => {
+                        let count = findings.len();
+                        // Ones dismissed before stay dismissed; the rest are new.
+                        let dismissed: Vec<String> = this
+                            .findings
+                            .iter()
+                            .filter(|finding| matches!(finding.state, FindingState::Dismissed { .. }))
+                            .map(|finding| finding.id.clone())
+                            .collect();
+                        this.findings.retain(|finding| dismissed.contains(&finding.id));
+                        this.findings.extend(findings.into_iter().filter(|finding| !dismissed.contains(&finding.id)));
+                        this.ask = Some(AskState::Done { agent, head: String::new(), findings: count });
+                    }
+                    Err(reason) => this.ask = Some(AskState::Failed { agent, reason }),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // --- To send --------------------------------------------------------------------------------
+
+    pub fn start_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.note().unwrap_or_default();
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("A note on the whole review").default_value(text));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.save_note(cx);
+            }
+        });
+        self.noting = Some((input, events));
+        cx.notify();
+    }
+
+    /// The note on the whole review, when there is one waiting.
+    pub(super) fn note(&self) -> Option<String> {
+        self.queued().into_iter().find(|comment| comment.anchor == Anchor::Note).map(|comment| comment.text.clone())
+    }
+
+    pub fn save_note(&mut self, cx: &mut Context<Self>) {
+        let Some((input, _)) = self.noting.take() else { return };
+        let text = input.read(cx).value().trim().to_owned();
+        self.comments.retain(|comment| !(comment.anchor == Anchor::Note && comment.delivery == Delivery::Queued));
+        if !text.is_empty() {
+            let id = self.next_id();
+            self.comments.push(Comment {
+                id,
+                author: Author::You,
+                anchor: Anchor::Note,
+                code: Vec::new(),
+                text,
+                delivery: Delivery::Queued,
+                written: now(),
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_note(&mut self, cx: &mut Context<Self>) {
+        self.noting = None;
+        cx.notify();
+    }
+
+    pub fn clear_note(&mut self, cx: &mut Context<Self>) {
+        self.comments.retain(|comment| !(comment.anchor == Anchor::Note && comment.delivery == Delivery::Queued));
+        cx.notify();
+    }
+
+    /// The agents in the checkout, as the window sees them; the target stays while it's among them.
+    pub fn set_targets(&mut self, targets: Vec<SendTarget>) -> bool {
+        if targets == self.targets {
+            return false;
+        }
+        if !targets.iter().any(|target| Some(target.tab) == self.target) {
+            self.target = targets.first().map(|target| target.tab);
+        }
+        self.targets = targets;
+        true
+    }
+
+    pub fn set_target(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        self.target = Some(tab);
+        cx.notify();
+    }
+
+    /// The agent To send goes to.
+    pub(super) fn chosen_target(&self) -> Option<&SendTarget> {
+        self.targets.iter().find(|target| Some(target.tab) == self.target)
+    }
+
+    /// Sends what's in To send to the agent chosen, as one message.
+    pub fn send(&mut self, cx: &mut Context<Self>) {
+        let queued: Vec<Comment> = self.queued().into_iter().cloned().collect();
+        if queued.is_empty() {
+            return;
+        }
+        let message = source::message(&queued.iter().collect::<Vec<_>>(), &self.findings);
+        let target = self.chosen_target().cloned();
+        let ids: Vec<String> = queued.iter().map(|comment| comment.id.clone()).collect();
+        if let Some(target) = &target {
+            let sent_to = Target { agent: target.agent, tab: target.tab.0, checkout: self.subject.checkout.clone() };
+            let turn = self.loaded.as_ref().and_then(|loaded| loaded.turns.last()).map_or(0, |turn| turn.number);
+            source::mark_sent(&mut self.comments, &ids, &sent_to, now(), turn);
+        } else {
+            self.comments.retain(|comment| !ids.contains(&comment.id));
+        }
+        let who = target.as_ref().map_or("the agent", |target| source::short_name(target.agent));
+        self.said = Some(format!("Sent {} to {who}", queued.len()));
+        cx.emit(ReviewEvent::Send { tab: target.map(|target| target.tab), message });
+        cx.notify();
+    }
+
+    // --- GitHub ---------------------------------------------------------------------------------
+
+    pub fn approve(&mut self, cx: &mut Context<Self>) {
+        if self.approved {
+            return;
+        }
+        let subject = self.subject.clone();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_spawn(async move { source::approve(&subject) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(()) => {
+                        this.approved = true;
+                        this.said = this.subject.pull_request.map(|number| format!("Approved #{number}"));
+                        this.problem = None;
+                    }
+                    Err(problem) => this.problem = Some(problem),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks, then merges the pull request the way `method` does.
+    pub fn merge(&mut self, method: MergeMethod, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let Some(number) = self.subject.pull_request else { return };
+        let base = self.subject.base.clone();
+        let commits = self.loaded.as_ref().map_or(0, |loaded| loaded.turns.len());
+        let cost = match method {
+            MergeMethod::Squash => format!("Its changes become one commit on {base}, and #{number} closes."),
+            MergeMethod::Merge => format!("Its commits join {base} with a merge commit, and #{number} closes."),
+            MergeMethod::Rebase => format!("Its commits are put on top of {base} one by one, and #{number} closes."),
+        };
+        let _ = commits;
+        let page = cx.weak_entity();
+        crate::chrome::confirm(
+            format!("{} #{number}?", method.label()),
+            cost,
+            method.label(),
+            move |_, cx| {
+                let _ = page.update(cx, |this, cx| this.merge_now(method, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn merge_now(&mut self, method: MergeMethod, cx: &mut Context<Self>) {
+        let subject = self.subject.clone();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_spawn(async move { source::merge(&subject, method) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(()) => {
+                        this.merged = Some(method);
+                        this.said = Some(method.done(&this.subject.base));
+                        this.problem = None;
+                    }
+                    Err(problem) => this.problem = Some(problem),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // --- The window -----------------------------------------------------------------------------
+
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.emit(ReviewEvent::Back);
+    }
+
+    /// The file and line under the pointer, or the first line of what's picked: where ⌘E opens.
+    #[must_use]
+    pub fn pointed_line(&self, cx: &gpui_kit::App) -> Option<(PathBuf, usize)> {
+        let position = self.hovered.clone().or_else(|| self.diff.read(cx).top_visible_line(DiffSide::Modified))?;
+        Some((self.subject.checkout.join(position.path().as_ref()), position.line()))
+    }
+
+    /// The pane of the agent that wrote the changes, when it's in the window.
+    pub(super) fn author_pane(&self) -> Option<&SendTarget> {
+        let author = self.loaded.as_ref().and_then(|loaded| loaded.author)?;
+        self.targets.iter().find(|target| target.agent == author)
+    }
+
+    /// The kind a path is counted as, by the reading.
+    pub(super) fn kind_of(&self, path: &str) -> FileKind {
+        self.loaded
+            .as_ref()
+            .and_then(|loaded| loaded.files.iter().find(|file| file.path == path))
+            .map_or(FileKind::Code, |file| file.kind)
+    }
+
+    /// For a spike: picks what `AKYBA_REVIEW_SHOW` and `AKYBA_REVIEW_TAB` say, and opens
+    /// `AKYBA_REVIEW_OPEN_MENU`'s menu.
+    pub fn spike(&mut self, cx: &mut Context<Self>) {
+        if let Ok(tab) = std::env::var("AKYBA_REVIEW_TAB") {
+            self.tab = match tab.as_str() {
+                "files" => Tab::Files,
+                "turns" => Tab::Turns,
+                _ => Tab::Guide,
+            };
+        }
+        if let Ok(scope) = std::env::var("AKYBA_REVIEW_SCOPE") {
+            self.scope = Scope::ALL
+                .into_iter()
+                .find(|known| known.label().eq_ignore_ascii_case(&scope.replace('-', " ")))
+                .unwrap_or(self.scope);
+        }
+        if let Ok(show) = std::env::var("AKYBA_REVIEW_SHOW") {
+            let (kind, value) = show.split_once(':').unwrap_or((show.as_str(), ""));
+            self.picked = match kind {
+                "chapter" => Picked::Chapter(value.parse::<usize>().unwrap_or(1).saturating_sub(1)),
+                "file" => Picked::File(value.to_owned()),
+                "turn" => Picked::Turn(value.parse().unwrap_or(1)),
+                _ => Picked::Overview,
+            };
+        }
+        if std::env::var_os("AKYBA_REVIEW_SPLIT").is_some() {
+            self.diff.update(cx, |diff, cx| diff.set_mode(DiffMode::Split, cx));
+        }
+        self.menu = match std::env::var("AKYBA_REVIEW_OPEN_MENU").as_deref() {
+            Ok("ask") => Some(Menu::Ask),
+            Ok("merge") => Some(Menu::Merge),
+            _ => None,
+        };
+        self.reload(cx);
+    }
+}
+
+/// Where a comment sits in the diff: under the line it's about.
+pub(super) fn position_of(anchor: &Anchor) -> Option<DiffLinePosition> {
+    match anchor {
+        Anchor::Lines { path, end, removed, .. } => Some(DiffLinePosition::new(
+            path.clone(),
+            if *removed { DiffSide::Original } else { DiffSide::Modified },
+            *end,
+        )),
+        _ => None,
+    }
+}
+
+/// Now, in seconds since 1970.
+pub(super) fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or(0)
+}

@@ -1173,5 +1173,6 @@ impl Workspace {
             .children(self.pull_request_of(tab).and_then(|pr| fix_checks_button(cell_id, tab, pr, cx)))
             .children(self.pull_request_of(tab).and_then(|pr| preview_chip(cell_id, pr)))
             .children(self.render_review_notes(cell, cx))
+            .children(self.render_review_chip(cell, cx))
     }
 }
