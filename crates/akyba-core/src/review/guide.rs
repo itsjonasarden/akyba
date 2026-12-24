@@ -91,11 +91,12 @@ fn steps(listed: &[Value]) -> Vec<PathStep> {
         .iter()
         .filter_map(|step| {
             let words = |key: &str| step.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
-            let (label, words, wrong) = match step {
-                Value::String(label) => (label.trim().to_owned(), String::new(), false),
-                _ => (words("label"), words("words"), step.get("wrong").and_then(Value::as_bool).unwrap_or(false)),
+            let flag = |key: &str| step.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let (label, words, wrong, same) = match step {
+                Value::String(label) => (label.trim().to_owned(), String::new(), false, false),
+                _ => (words("label"), words("words"), flag("wrong"), flag("same")),
             };
-            (!label.is_empty() || !words.is_empty()).then_some(PathStep { label, words, wrong })
+            (!label.is_empty() || !words.is_empty()).then_some(PathStep { label, words, wrong, same })
         })
         .collect()
 }
@@ -200,7 +201,7 @@ mod tests {
     #[test]
     fn chapters_name_each_file_once_however_the_agent_wrote_it() {
         let answer = r#"Here's the guide:
-{"title": "Carts", "summary": "s", "before": ["/cart"], "after": [{"label": "/cart", "words": "kept"}],
+{"title": "Carts", "summary": "s", "before": ["/cart"], "after": [{"label": "/cart", "words": "kept", "same": true}],
  "chapters": [
   {"title": "One", "about": "a", "files": ["./src/cart.ts", "/tmp/akyba-review/acme-web-abc-123/src/orders.ts"]},
   {"title": "Again", "about": "b", "files": ["src/cart.ts", "src/ghost.ts"]},
@@ -211,6 +212,8 @@ mod tests {
             guide.chapters.iter().map(|chapter| (chapter.title.as_str(), chapter.files.len())).collect();
         assert_eq!(chapters, [("One", 2), ("Two", 1)], "a chapter left with nothing goes");
         assert_eq!((guide.before[0].label.as_str(), guide.after[0].words.as_str()), ("/cart", "kept"));
+        // A step after the change marked as working as before keeps the mark; a bare label has none.
+        assert_eq!((guide.before[0].same, guide.after[0].same), (false, true));
         // A guide with no chapters still places every file.
         let bare = parse(r#"{"title": "Carts", "summary": "s", "chapters": []}"#, "h", &files()).expect("a guide");
         assert_eq!(bare.chapters.len(), 1);
