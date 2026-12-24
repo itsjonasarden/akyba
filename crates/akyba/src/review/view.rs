@@ -43,6 +43,10 @@ impl ReviewPage {
         let subject = &self.subject;
         let loaded = self.loaded.as_ref();
         let muted = theme::color(color::INK_MUTED);
+        // The branch and its base as one line of words, so where the row is short they're cut with …
+        // from the end, before anything else gives way; the tooltip says them whole.
+        let into = format!("{} → {}", subject.branch, subject.base);
+        let base_from = subject.branch.len() + 1;
         let branch = div()
             .id("review-branch")
             .flex()
@@ -50,8 +54,12 @@ impl ReviewPage {
             .items_center()
             .gap(len(space::SPACE_2))
             .child(chrome::icon("git-branch", icon::SM, muted))
-            .child(div().min_w_0().truncate().text_color(theme::color(color::INK)).child(subject.branch.clone()))
-            .child(div().flex_none().text_color(muted).child(format!("→ {}", subject.base)))
+            .child(
+                div().min_w_0().truncate().text_color(theme::color(color::INK)).child(
+                    gpui_kit::StyledText::new(into.clone())
+                        .with_highlights([(base_from..into.len(), gpui_kit::HighlightStyle::color(muted))]),
+                ),
+            )
             .tooltip(chrome::tip_saying(format!("{} into {}", subject.branch, subject.base)));
         let pull_request = loaded.and_then(|loaded| loaded.pull_request.as_ref()).map(|pr| {
             let (name, tint, state) = match (self.merged, self.approved) {
@@ -135,6 +143,33 @@ impl ReviewPage {
                 .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
         });
         let merge = has_pr.then(|| self.merge_button(window, cx));
+        let room = &self.top_room;
+        // The marks and the actions keep their size; the branch's words give way first, down to a
+        // few letters, and then the review's control drops its words for its mark alone.
+        let marks = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_3))
+            .children(pull_request)
+            .children(author)
+            .child(width_probe(self.top_room.clone(), |room| &room.marks));
+        let actions = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_3))
+            .children(scope)
+            .children(approve)
+            .children(merge)
+            .child(width_probe(self.top_room.clone(), |room| &room.actions));
+        // The row's padding, and the gaps between its five parts: the branch, the marks, the space
+        // between, the review's control and the actions.
+        let around = space::SPACE_4 + space::SPACE_1 + 4. * space::SPACE_3;
+        let left = room.row.get() - around - room.marks.get() - room.actions.get();
+        let short = room.row.get() > 0. && left < self.ask_width(cx) + BRANCH_LEAST;
         div()
             .flex()
             .flex_none()
@@ -149,22 +184,18 @@ impl ReviewPage {
             .relative()
             .child(chrome::surface(chrome::line::card(), theme::color(color::SURFACE), 1.))
             .text_scale(text::LABEL)
+            .child(width_probe(self.top_room.clone(), |room| &room.row))
             .child(branch)
-            .children(pull_request)
-            .children(author)
+            .child(marks)
             .child(div().flex_1())
-            .child(self.ask_control(cx))
-            .children(scope)
-            .children(approve)
-            .children(merge)
+            .child(self.ask_control(short, cx))
+            .child(actions)
             .into_any_element()
     }
 
-    /// Ask for a review, or the review asked for: running, or with what it found. Its menu offers
-    /// the other agents first and the author last.
-    fn ask_control(&self, cx: &mut Context<Self>) -> AnyElement {
-        let author = self.loaded.as_ref().and_then(|loaded| loaded.author);
-        let (mark, words): (Option<Agent>, String) = match &self.ask {
+    /// What the review's control says, and the mark before it, if any.
+    fn ask_words(&self) -> (Option<Agent>, String) {
+        match &self.ask {
             None => (None, "Ask for a review".to_owned()),
             Some(AskState::Running { agent, .. }) => {
                 (Some(*agent), format!("{} is reviewing…", source::short_name(*agent)))
@@ -181,21 +212,43 @@ impl ReviewPage {
             Some(AskState::Failed { agent, .. }) => {
                 (Some(*agent), format!("{} review didn't finish", source::short_name(*agent)))
             }
-        };
+        }
+    }
+
+    /// How wide the review's control is with its words: as `quiet_menu_button` draws it, its
+    /// padding, the mark, the words and the chevron, with the gaps between them.
+    fn ask_width(&self, cx: &gpui_kit::App) -> f32 {
+        let (mark, words) = self.ask_words();
+        let words = f32::from(chrome::text_width(&words, text::LABEL, theme::weight(text::LABEL), cx));
+        let mark = if mark.is_some() { icon::SM + space::SPACE_2 } else { 0. };
+        2. * space::SPACE_3 + mark + words + space::SPACE_2 + icon::SM
+    }
+
+    /// Ask for a review, or the review asked for: running, or with what it found. Its menu offers
+    /// the other agents first and the author last. `short`: the row has no room for its words, so
+    /// it shows its mark alone (a search's for asking) and says them in its tooltip.
+    fn ask_control(&self, short: bool, cx: &mut Context<Self>) -> AnyElement {
+        let author = self.loaded.as_ref().and_then(|loaded| loaded.author);
+        let (mark, words) = self.ask_words();
         let running = matches!(self.ask, Some(AskState::Running { .. }));
         let open = self.menu == Some(Menu::Ask);
-        let mark = mark.map(|agent| {
-            chrome::agent_mark(agent, icon::SM, theme::color(if running { color::BLUE } else { color::INK_MUTED }))
-                .into_any_element()
-        });
-        let button = chrome::quiet_menu_button("review-ask", mark, words, open)
-            .when_some(
-                match &self.ask {
-                    Some(AskState::Failed { reason, .. }) => Some(reason.clone()),
-                    _ => None,
-                },
-                |button, reason| button.tooltip(chrome::tip_saying(reason)),
-            )
+        let ink = theme::color(if running { color::BLUE } else { color::INK_MUTED });
+        let mark = match mark {
+            Some(agent) => Some(chrome::agent_mark(agent, icon::SM, ink).into_any_element()),
+            None if short => Some(chrome::icon("scan-search", icon::SM, ink).into_any_element()),
+            None => None,
+        };
+        let reason = match &self.ask {
+            Some(AskState::Failed { reason, .. }) => Some(reason.clone()),
+            _ => None,
+        };
+        let tip = match (short, reason) {
+            (true, Some(reason)) => Some(format!("{words}: {reason}")),
+            (true, None) => Some(words.clone()),
+            (false, reason) => reason,
+        };
+        let button = chrome::quiet_menu_button("review-ask", mark, if short { String::new() } else { words }, open)
+            .when_some(tip, |button, tip| button.tooltip(chrome::tip_saying(tip)))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Ask, cx)));
         let menu = open.then(|| {
             let done = match &self.ask {
@@ -579,22 +632,33 @@ impl ReviewPage {
     /// An unseen box over the paths that notes how wide they may be, and draws again when that
     /// changed, so the boxes are placed for the width the overview has now.
     fn path_probe(&self) -> impl IntoElement + use<> {
-        let room = self.path_room.clone();
-        gpui_kit::canvas(
-            move |bounds, window, _| {
-                let width = f32::from(bounds.size.width);
-                if (room.get() - width).abs() > 0.5 {
-                    room.set(width);
-                    window.refresh();
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        width_probe(self.path_room.clone(), |room| room)
     }
+}
+
+/// The fewest points the branch's words keep before the review's control drops its words: a few
+/// letters and the …, enough to tell one branch from another.
+const BRANCH_LEAST: f32 = icon::SM + space::SPACE_2 + 64.; // off-scale: about eight letters
+
+/// An unseen box over its parent that notes the parent's width in the cell `cell` picks out of
+/// `owner`, and draws again when that changed, so what depends on the room is laid out for the room
+/// there is now. The parent is `relative`.
+fn width_probe<T: 'static>(owner: std::rc::Rc<T>, cell: fn(&T) -> &std::cell::Cell<f32>) -> impl IntoElement {
+    gpui_kit::canvas(
+        move |bounds, window, _| {
+            let width = f32::from(bounds.size.width);
+            let room = cell(&owner);
+            if (room.get() - width).abs() > 0.5 {
+                room.set(width);
+                window.refresh();
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// A box of the path: the code-ish label over a few words, `width` wide, the words wrapping in it.
