@@ -2146,6 +2146,9 @@ impl Workspace {
     /// The sidebar's button and shortcut (⌘B). A maximised pane covers the sidebar, so asking for
     /// it then restores the pane and shows it, rather than toggling something unseen.
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.toggle_review_panel(akyba_core::review::room::Side::Sidebar, cx) {
+            return;
+        }
         self.panels.sidebar = self.uncover() || !self.panels.sidebar;
         self.remember_panels(cx);
         cx.notify();
@@ -2939,8 +2942,20 @@ impl Workspace {
             }
             None => grid,
         };
-        let panels = if reviewing.is_some() { Panels { editor: false, ..panels } } else { panels };
-        let sidebar = self.render_review_sidebar(cx).unwrap_or_else(|| self.render_sidebar(cx));
+        // The review's side panels show as the room it has allows (`fit_review`).
+        let fit = self.reviewing.fit;
+        let panels = if reviewing.is_some() {
+            Panels { editor: false, sidebar: fit.sidebar, tickets: fit.panel }
+        } else {
+            panels
+        };
+        let over = reviewing.as_ref().and_then(|_| self.render_review_over(cx));
+        // The review's sidebar is drawn once: over the middle when it's open there.
+        let sidebar = if over.is_some() && !panels.sidebar {
+            div().into_any_element()
+        } else {
+            self.render_review_sidebar(cx).unwrap_or_else(|| self.render_sidebar(cx))
+        };
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_state(&self.panel_sizes.editor)
@@ -2990,30 +3005,42 @@ impl Workspace {
                 .into_any_element(),
             None => work.into_any_element(),
         };
-        div().flex_1().min_h_0().child(
-            h_resizable("workbench")
-                .with_state(&self.panel_sizes.sidebar)
-                .with_handle_appearance(PanelSizes::handle(
-                    "sidebar-divider",
-                    &self.panel_sizes.sidebar,
-                    0,
-                    PanelSizes::SIDEBAR,
-                ))
-                .child(
-                    resizable_panel()
-                        // A spike sets its width (`AKYBA_SIDEBAR_WIDTH=200`, the narrowest), to see it there.
-                        .size(px(std::env::var("AKYBA_SIDEBAR_WIDTH")
-                            .ok()
-                            .and_then(|width| width.parse().ok())
-                            .unwrap_or(PanelSizes::SIDEBAR)))
-                        .size_range(px(200.)..px(480.))
-                        .visible(panels.sidebar)
-                        .child(div().size_full().pr(half_gap).child(
-                            div().relative().size_full().child(sidebar).child(crate::shell::tour::on_panel("sidebar")),
-                        )),
-                )
-                .child(resizable_panel().child(work)),
-        )
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                h_resizable("workbench")
+                    .with_state(&self.panel_sizes.sidebar)
+                    .with_handle_appearance(PanelSizes::handle(
+                        "sidebar-divider",
+                        &self.panel_sizes.sidebar,
+                        0,
+                        PanelSizes::SIDEBAR,
+                    ))
+                    .child(
+                        resizable_panel()
+                            // A spike sets its width (`AKYBA_SIDEBAR_WIDTH=200`, the narrowest), to see it there.
+                            .size(px(std::env::var("AKYBA_SIDEBAR_WIDTH")
+                                .ok()
+                                .and_then(|width| width.parse().ok())
+                                .unwrap_or(PanelSizes::SIDEBAR)))
+                            .size_range(px(200.)..px(480.))
+                            .visible(panels.sidebar)
+                            .child(
+                                div().size_full().pr(half_gap).child(
+                                    div()
+                                        .relative()
+                                        .size_full()
+                                        .child(sidebar)
+                                        .child(crate::shell::tour::on_panel("sidebar")),
+                                ),
+                            ),
+                    )
+                    .child(resizable_panel().child(work)),
+            )
+            // Over the work area's edge, past the sidebar's divider and To send's.
+            .children(over)
     }
 
     /// The next agent that asks for you, after the one in front: this Mac's panes, then each linked
@@ -3418,7 +3445,7 @@ impl Render for Workspace {
         self.refresh_pull_requests_view(window, cx);
         self.sync_conversations(window, cx);
         self.sync_remote_conversations(window, cx);
-        self.sync_review(cx);
+        self.sync_review(window, cx);
         self.keyboard_in = self.layout.focused_tab().filter(|tab| self.is_looking_at(*tab, window, cx));
         self.remote_keyboard = self.remote_with_keyboard(window, cx);
         // With nothing holding the keyboard (Akyba just came forward, a dialog just closed),

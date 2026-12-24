@@ -102,6 +102,8 @@ pub enum ReviewEvent {
     GoToPane(TabId),
     /// Files were ticked or unticked, and the ticks saved: the panes' Review chips count again.
     Ticked,
+    /// The top row's To send chip: To send, hidden for room, opens over the middle or closes.
+    ToggleToSend,
 }
 
 /// The comment being written under a line, or one being changed.
@@ -169,6 +171,9 @@ pub struct ReviewPage {
     pub(super) path_room: Rc<Cell<f32>>,
     /// How wide the top row and its parts that never give way were, as last drawn.
     pub(super) top_room: Rc<TopRoom>,
+    /// Which side panels the window has room for, as the workspace last decided: the top row starts
+    /// with the way back when the sidebar is hidden, and ends with To send's chip when it is.
+    pub(super) fit: akyba_core::review::room::Fit,
     /// The code each box of the guide's path names, before then after: where a click on it goes.
     pub(super) path_code: Vec<Option<CodeAt>>,
     next_id: u64,
@@ -235,6 +240,7 @@ impl ReviewPage {
             expanded: HashSet::new(),
             path_room: Rc::default(),
             top_room: Rc::default(),
+            fit: akyba_core::review::room::Fit::default(),
             path_code: Vec::new(),
             next_id: 0,
             taken: false,
@@ -1129,6 +1135,12 @@ impl ReviewPage {
         })
         .detach();
         cx.emit(ReviewEvent::Back);
+    }
+
+    /// Which side panels the window has room for, as the workspace decided this frame. Whether it
+    /// changed, so the top row is drawn again with its chip and back button as they now are.
+    pub fn set_fit(&mut self, fit: akyba_core::review::room::Fit) -> bool {
+        std::mem::replace(&mut self.fit, fit) != fit
     }
 
     /// Esc: closes the open menu or the box being written in, the one thing at a time Esc closes.

@@ -518,6 +518,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   they wait until it finishes, under Waiting, even across a quit: at the next start they go to that
   agent once its pane is back, or return to To send if it isn't. ⌘E opens the file under the pointer at its line, in the editor beside
   the review.
+- **In a narrow window** the top row keeps its scope, Approve and Merge whole: To send makes room
+  first, and a "To send 3" chip at the end of the row (or ⌘I) opens it over the middle's right edge,
+  until Esc or the chip again. Narrower still, the sidebar goes too, and ← starts the row (as it does
+  whenever the sidebar is hidden); ⌘B then opens the sidebar over the middle. Both come back as the
+  window widens, except a panel you hid yourself.
 
 ![The Review page: a chapter's diff, a second agent's finding under its line, and To send](images/review.png)
 

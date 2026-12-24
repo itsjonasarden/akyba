@@ -80,7 +80,17 @@ impl Workspace {
     /// their toggles in the status bar: the sidebar, the editor, and the tickets when a tracker is
     /// connected.
     pub fn panels_shown(&self) -> (bool, bool, Option<bool>) {
-        let panels = self.panels.on_screen(self.covered());
+        let mut panels = self.panels.on_screen(self.covered());
+        // The review's show as the room allows, hidden for room counting as hidden.
+        if self.review_in_front().is_some() {
+            let fit = self.reviewing.fit;
+            let over = |side| fit.over == Some(side);
+            panels = Panels {
+                sidebar: fit.sidebar || over(akyba_core::review::room::Side::Sidebar),
+                tickets: fit.panel || over(akyba_core::review::room::Side::Panel),
+                ..panels
+            };
+        }
         let right = self.tracker.connected() || self.simulator_tab_applies();
         (panels.sidebar, panels.editor, right.then_some(panels.tickets))
     }
