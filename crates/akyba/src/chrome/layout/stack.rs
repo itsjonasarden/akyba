@@ -2,7 +2,7 @@
 //! what they act on.
 
 use akyba_design::{Tabs, space};
-use gpui_kit::{IntoElement, ParentElement as _, Styled as _, div};
+use gpui_kit::{IntoElement, ParentElement as _, Styled as _, div, px};
 
 use crate::chrome::look;
 use crate::theme::len;
@@ -13,10 +13,18 @@ pub fn chip_row() -> gpui_kit::Div {
     div().flex().flex_none().items_center().gap(len(space::SPACE_0))
 }
 
-/// A row of tabs: bare, as each tab carries its own bar.
+/// A row of tabs: bare, as each tab carries its own bar. Side by side with no gap, so the bars are
+/// one line and no tab's fill stands apart as a box.
 pub fn tab_row() -> gpui_kit::Div {
     let Tabs::Underline = look().tabs;
-    div().flex().flex_none().items_center().gap(len(space::SPACE_0))
+    div().flex().flex_none().items_center()
+}
+
+/// Tabs across a card (the sidebar's Files and Changes, the Review page's Guide, Files and Turns, the
+/// right panel's): each an equal share, the row out to the card's inner edges, so the bars run the
+/// card's width as its section lines do and the outer tabs' fill reaches its sides.
+pub fn tab_strip() -> gpui_kit::Div {
+    tab_row().mx(px(0.) - crate::chrome::card_bleed())
 }
 
 /// Buttons that belong together (Back and Continue, Cancel and Remove), side by side, each as wide

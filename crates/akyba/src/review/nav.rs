@@ -58,15 +58,17 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
                         .child(title),
                 ),
         );
-    let tabs = div().flex().flex_none().children(
-        [(Tab::Guide, "Guide"), (Tab::Files, "Files"), (Tab::Turns, "Turns")].map(|(which, words)| {
+    // The same tabs as the sidebar's Files and Changes, edge to edge.
+    let tabs = chrome::tab_strip().children([(Tab::Guide, "Guide"), (Tab::Files, "Files"), (Tab::Turns, "Turns")].map(
+        |(which, words)| {
             let page = page.clone();
             chrome::tab(SharedString::from(format!("review-tab-{words}")), tab == which)
                 .flex_1()
+                .px(len(space::SPACE_4))
                 .child(words)
                 .on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_tab(which, cx)))
-        }),
-    );
+        },
+    ));
     let list = match tab {
         Tab::Guide => guide(page, cx),
         Tab::Files => files(page, cx),
