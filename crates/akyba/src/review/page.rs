@@ -623,13 +623,14 @@ impl ReviewPage {
         self.comments.iter().filter(|comment| comment.delivery == Delivery::Queued).collect()
     }
 
-    /// Comments sent and not yet addressed, newest first.
+    /// Comments sent and waiting for their agent to take them, oldest first.
+    pub(super) fn waiting(&self) -> Vec<&Comment> {
+        self.comments.iter().filter(|comment| matches!(comment.delivery, Delivery::Waiting { .. })).collect()
+    }
+
+    /// Comments the agent was given and hasn't addressed yet, newest first.
     pub(super) fn sent(&self) -> Vec<&Comment> {
-        self.comments
-            .iter()
-            .rev()
-            .filter(|comment| matches!(comment.delivery, Delivery::Sent { .. } | Delivery::Waiting { .. }))
-            .collect()
+        self.comments.iter().rev().filter(|comment| matches!(comment.delivery, Delivery::Sent { .. })).collect()
     }
 
     // --- Findings -------------------------------------------------------------------------------
