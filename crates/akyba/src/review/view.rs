@@ -227,9 +227,9 @@ impl ReviewPage {
                         let _ = page.update(cx, |page, cx| page.ask_for_review(agent, cx));
                     });
                     if Some(agent) == done {
-                        fact.detail(source::short_name(agent))
+                        fact.tag(source::short_name(agent))
                     } else if Some(agent) == author {
-                        fact.detail("wrote these changes")
+                        fact.tag("wrote these changes")
                     } else {
                         fact
                     }
@@ -273,7 +273,7 @@ impl ReviewPage {
                 .iter()
                 .map(|method| {
                     let (page, method) = (cx.weak_entity(), *method);
-                    crate::shell::menu::Fact::new(div(), method.label()).detail(method.detail(commits)).act(
+                    crate::shell::menu::Fact::new(div(), method.label()).tag(method.detail(commits)).act(
                         move |window, cx| {
                             let _ = page.update(cx, |page, cx| page.merge(method, window, cx));
                         },

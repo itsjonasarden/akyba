@@ -37,6 +37,8 @@ pub struct Fact {
     pub mark: AnyElement,
     pub words: SharedString,
     pub detail: Option<SharedString>,
+    /// A word or two after the words, on their line (`Fact::tag`).
+    pub tag: Option<SharedString>,
     pub open: Option<Open>,
     /// A section's title among the facts (`Fact::heading`), not a fact.
     pub heading: bool,
@@ -50,6 +52,7 @@ impl Fact {
             mark: mark.into_any_element(),
             words: words.into(),
             detail: None,
+            tag: None,
             open: None,
             heading: false,
             picked: false,
@@ -72,6 +75,14 @@ impl Fact {
     #[must_use]
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// A word or two after the line's words, on their baseline, faint and the same size (`chrome::tag`):
+    /// who wrote the changes, what a way of merging does. A longer thought is a `detail`, under them.
+    #[must_use]
+    pub fn tag(mut self, tag: impl Into<SharedString>) -> Self {
+        self.tag = Some(tag.into());
         self
     }
 
@@ -417,7 +428,7 @@ pub fn lines(
 /// A fact's line: its mark, its words and second line, drawn as every menu line is
 /// (`chrome::menu_row`): a fill under the pointer when it opens or chooses something.
 fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
-    let Fact { mark, words, detail, open, heading, picked } = fact;
+    let Fact { mark, words, detail, tag, open, heading, picked } = fact;
     if heading {
         return chrome::menu_label(words).into_any_element();
     }
@@ -427,7 +438,7 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
         .flex()
         .flex_col()
         // Each line as tall as its letters, so a name and its second line read as one.
-        .child(div().line_height(px(text::LABEL.size)).text_color(chrome::row_name()).child(words))
+        .child(chrome::name_with_tag(words, tag).line_height(px(text::LABEL.size)).text_color(chrome::row_name()))
         .children(detail.map(|detail| {
             div()
                 .mt(px(2.)) // off-scale: the tight gap between a name and its second line
