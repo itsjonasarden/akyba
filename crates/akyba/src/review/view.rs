@@ -113,7 +113,8 @@ impl ReviewPage {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(super::page::ReviewEvent::GoToPane(tab))))
         });
         let has_pr = loaded.is_some_and(|loaded| loaded.pull_request.is_some());
-        let scope = (!matches!(self.picked, Picked::Turn(_))).then(|| {
+        // A turn or a commit is its own scope: no scope to choose while one is picked.
+        let scope = (!matches!(self.picked, Picked::Turn(_) | Picked::Commit(_))).then(|| {
             let values: Vec<chrome::Choice> =
                 Scope::ALL.iter().map(|scope| chrome::Choice::new(scope.label())).collect();
             let current = Scope::ALL.iter().position(|scope| *scope == self.scope).unwrap_or(0);
