@@ -14,7 +14,7 @@ impl Workspace {
                 }),
             )
         };
-        chrome::tab_row()
+        chrome::tab_strip()
             .child(tab("Files", SidebarTab::Files, cx).on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {

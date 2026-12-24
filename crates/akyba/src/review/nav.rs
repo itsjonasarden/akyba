@@ -39,11 +39,15 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     let title = this.loaded.as_ref().map_or_else(|| this.subject.branch.clone(), |loaded| loaded.title.clone());
     let tab = this.tab;
     let back = page.clone();
+    // One line a control high, as the middle's row and To send's head are, so the three heads end on
+    // one line: the review's name, then its title, faint, cut short (whole under the pointer).
     let header = div()
         .flex()
         .flex_none()
         .items_center()
         .gap(len(space::SPACE_2))
+        .h(len(chrome::CONTROL_HEIGHT))
+        .text_scale(text::LABEL)
         .child(
             chrome::icon_button("review-back", "arrow-left", true)
                 .tooltip(chrome::tip_for("Back to agents", super::BackToAgents))
@@ -51,23 +55,27 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
         )
         .child(
             div()
+                .flex()
                 .flex_1()
                 .min_w_0()
+                .items_baseline()
+                .gap(len(space::SPACE_2))
                 .child(
                     div()
-                        .text_scale(text::SUBTITLE)
-                        .line_height(px(16.)) // off-scale: two lines a control high, as the sidebar's header
+                        .flex_none()
                         .font_weight(theme::name_weight())
                         .text_color(theme::color(color::INK))
                         .child(number.map_or_else(|| "Review".to_owned(), |number| format!("Review #{number}"))),
                 )
                 .child(
                     div()
-                        .text_scale(text::MICRO)
-                        .line_height(px(12.)) // off-scale: the second of those two lines
-                        .text_color(theme::color(color::INK_FAINT))
+                        .id("review-title")
+                        .flex_1()
+                        .min_w_0()
                         .truncate()
-                        .child(title),
+                        .text_color(theme::color(color::INK_FAINT))
+                        .child(title.clone())
+                        .tooltip(chrome::tip_saying(title)),
                 ),
         );
     // A branch whose work wasn't done in Akyba's panes has commits to list, not turns.
@@ -76,15 +84,17 @@ pub fn render(page: &Entity<ReviewPage>, cx: &mut App) -> AnyElement {
     } else {
         "Turns"
     };
-    let tabs = div().flex().flex_none().children(
-        [(Tab::Guide, "Guide"), (Tab::Files, "Files"), (Tab::Turns, steps)].map(|(which, words)| {
+    // The same tabs as the sidebar's Files and Changes, edge to edge.
+    let tabs = chrome::tab_strip().children([(Tab::Guide, "Guide"), (Tab::Files, "Files"), (Tab::Turns, steps)].map(
+        |(which, words)| {
             let page = page.clone();
             chrome::tab(SharedString::from(format!("review-tab-{words}")), tab == which)
                 .flex_1()
+                .px(len(space::SPACE_4))
                 .child(words)
                 .on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_tab(which, cx)))
-        }),
-    );
+        },
+    ));
     let list = match tab {
         Tab::Guide => guide(page, cx),
         Tab::Files => files(page, cx),
@@ -150,24 +160,27 @@ fn file_row(page: &Entity<ReviewPage>, file: &ReviewFile, indent: bool, picked: 
             icon::SM,
             theme::color(color::INK_MUTED),
         ))
+        // The name takes the room it needs and the folder what's left, each cut short with an
+        // ellipsis (the folder first) before the counts, which keep theirs.
         .child(
             div()
                 .flex()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .items_baseline()
                 .gap(len(space::SPACE_2))
                 .child(
                     div()
-                        .flex_none()
-                        .max_w_full()
+                        .flex_shrink(1.)
+                        .min_w_0()
                         .truncate()
                         .text_color(if file.kind.counted() { chrome::row_name() } else { chrome::row_quiet() })
                         .when(gone, gpui_kit::Styled::line_through)
                         .child(name),
                 )
                 .when(folder && !dir.is_empty(), |names| {
-                    names.child(chrome::tag(dir).text_scale(text::META).min_w_0().truncate())
+                    names.child(chrome::tag(dir).text_scale(text::META).flex_1().min_w_0().truncate())
                 }),
         )
         .child(crate::git::changes_view::stats(file.added, file.removed))
@@ -198,7 +211,7 @@ fn guide(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
         row("review-overview-row", this.picked == Picked::Overview)
             .child(chrome::icon("book-open", icon::SM, theme::color(color::INK_MUTED)))
             .child(div().flex_none().text_color(chrome::row_name()).child("Overview"))
-            .child(chrome::tag("What changed and why").text_scale(text::META).min_w_0().truncate())
+            .child(chrome::tag("What changed and why").text_scale(text::META).flex_shrink(1.).min_w_0().truncate())
             .on_click(move |_, _, cx| overview.update(cx, |page, cx| page.pick(Picked::Overview, cx)))
             .into_any_element(),
     );
@@ -249,8 +262,9 @@ fn guide(page: &Entity<ReviewPage>, cx: &App) -> Vec<AnyElement> {
         rows.push(
             row("review-hidden", false)
                 .child(chrome::fold_chevron(open))
-                .child(div().flex_none().text_color(chrome::row_quiet()).child("Tests and generated"))
-                .child(chrome::tag(files).text_scale(text::META).flex_1().min_w_0().truncate())
+                // The title gives way; how many files and lines are never cut.
+                .child(div().flex_1().min_w_0().truncate().text_color(chrome::row_quiet()).child("Tests and generated"))
+                .child(chrome::tag(files).text_scale(text::META))
                 .child(count(lines.to_string()))
                 .tooltip(chrome::tip("Tests and generated files, left out of the count"))
                 .on_click(move |_, _, cx| {

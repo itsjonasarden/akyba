@@ -54,19 +54,6 @@ pub fn quiet_toggle(
         .child(label.into())
 }
 
-/// A quiet button with an icon before its words (Add a note), drawn as `quiet_button` is.
-pub fn quiet_icon_button(
-    id: impl Into<ElementId>,
-    name: &str,
-    label: impl Into<gpui_kit::SharedString>,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let ink = theme::color(color::INK_MUTED);
-    quiet(id)
-        .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
-        .child(crate::chrome::icon(name, akyba_design::icon::SM, ink))
-        .child(label.into())
-}
-
 /// A quiet button that opens a menu (a second agent's review, what it found): a mark before its
 /// words when it has one, a chevron after them, pressed while its menu is open (`open`).
 pub fn quiet_menu_button(

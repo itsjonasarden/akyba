@@ -113,7 +113,8 @@ impl ReviewPage {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(super::page::ReviewEvent::GoToPane(tab))))
         });
         let has_pr = loaded.is_some_and(|loaded| loaded.pull_request.is_some());
-        let scope = (!matches!(self.picked, Picked::Turn(_))).then(|| {
+        // A turn or a commit is its own scope: no scope to choose while one is picked.
+        let scope = (!matches!(self.picked, Picked::Turn(_) | Picked::Commit(_))).then(|| {
             let values: Vec<chrome::Choice> =
                 Scope::ALL.iter().map(|scope| chrome::Choice::new(scope.label())).collect();
             let current = Scope::ALL.iter().position(|scope| *scope == self.scope).unwrap_or(0);
@@ -139,7 +140,10 @@ impl ReviewPage {
             .flex_none()
             .items_center()
             .gap(len(space::SPACE_3))
-            .h(px(akyba_design::size::BAR))
+            // A bar, and the 1pt more that puts its bottom edge on the side panels' head lines, which
+            // sit under their heads' 4pt gap; its controls stay 4 in from its top edge, as theirs are.
+            .h(px(akyba_design::size::BAR + 1.))
+            .pb(px(1.)) // off-scale: the 1pt line under the side panels' heads
             .pl(len(space::SPACE_4))
             .pr(len(space::SPACE_1))
             .relative()

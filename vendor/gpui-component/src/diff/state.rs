@@ -582,6 +582,15 @@ impl DiffState {
     pub fn files(&self) -> &[DiffFile] {
         &self.files
     }
+
+    /// Akyba's patch: how far from a line's left edge its code starts, side by side or not, at the
+    /// code size `font_size`: past the row's padding, the line-number lanes and the change's sign.
+    /// Cards under a line are set in by as much, so they start where the code does.
+    pub fn code_start(&self, font_size: Pixels, rem: Pixels) -> Pixels {
+        let digits = self.files.iter().map(DiffFile::line_number_digits).max().unwrap_or(1);
+        let lanes = if self.mode == DiffMode::Split { 1. } else { 2. };
+        rem * 0.5 + super::gutter_width(font_size, rem, digits) * lanes + rem
+    }
     pub fn mode(&self) -> DiffMode {
         self.mode
     }

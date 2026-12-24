@@ -335,10 +335,70 @@ fn patch(shown: &Shown) -> (String, Vec<Moved>) {
     for file in FILES {
         out.push_str(&section(file, shown, false, &mut moves));
     }
-    if std::env::var_os("AKYBA_REVIEW_BIG").is_some() && matches!(shown, Shown::Scope(Scope::WholeBranch)) {
+    if big() && matches!(shown, Shown::Scope(Scope::WholeBranch)) {
+        out.push_str(&big_patch());
         out.push_str(&big_branch());
     }
     (out, moves)
+}
+
+/// Whether the spike adds a big branch to the review (`AKYBA_REVIEW_BIG=1`).
+fn big() -> bool {
+    std::env::var_os("AKYBA_REVIEW_BIG").is_some()
+}
+
+/// The files the big branch has, with very long paths.
+const BIG_ADAPTER: &str =
+    "src/features/checkout/payment-providers/international/adapters/regional-settlement-queue-adapter.ts";
+const BIG_FLAGS: &str = "config/environments/production/feature-flags-for-international-checkout.json";
+const BIG_RETRY: &str = "src/features/checkout/payment-providers/international/retry/settlement-retry-policy.ts";
+
+/// A big branch on top of the made-up one, for a spike (`AKYBA_REVIEW_BIG=1`): a rewrite of
+/// thousands of lines under a very long path, a JSON file whose keys sit on the tints, and dozens
+/// of generated files, so long names and four-digit counts can be pictured.
+fn big_patch() -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "diff --git a/{BIG_ADAPTER} b/{BIG_ADAPTER}\n--- a/{BIG_ADAPTER}\n+++ b/{BIG_ADAPTER}\n@@ -10,5678 +10,1234 @@ export class SettlementQueueAdapter {{"
+    );
+    for at in 0..5678 {
+        let _ = writeln!(out, "-    settle_{at}: legacySettle(region, {at}),");
+    }
+    for at in 0..1234 {
+        let _ = writeln!(out, "+    settle{at}: queue.settle(region, {{ attempt: {at} }}),");
+    }
+    let _ =
+        writeln!(out, "diff --git a/{BIG_FLAGS} b/{BIG_FLAGS}\n--- a/{BIG_FLAGS}\n+++ b/{BIG_FLAGS}\n@@ -1,5 +1,6 @@");
+    for row in [
+        " {",
+        "-  \"internationalCheckout\": false,",
+        "+  \"internationalCheckout\": true,",
+        "+  \"settlementQueue\": \"regional\",",
+        "   \"retryLimit\": 3,",
+        "-  \"currencies\": [\"USD\", \"EUR\"]",
+        "+  \"currencies\": [\"USD\", \"EUR\", \"GBP\"]",
+        " }",
+    ] {
+        let _ = writeln!(out, "{row}");
+    }
+    let _ = writeln!(
+        out,
+        "diff --git a/{BIG_RETRY} b/{BIG_RETRY}\nnew file mode 100644\n--- /dev/null\n+++ b/{BIG_RETRY}\n@@ -0,0 +1,3 @@"
+    );
+    let _ = writeln!(
+        out,
+        "+// Retries a settlement a few times before it gives up.\n+export const RETRIES = 3;\n+export const BACKOFF_MS = 250;"
+    );
+    for number in 1..=54 {
+        let path =
+            format!("src/generated/api-clients/international-payments/settlement-schema-{number:02}.generated.ts");
+        let _ = writeln!(
+            out,
+            "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,2 @@\n+// Generated from the settlement schema.\n+export type Settlement{number} = {{ id: string }};"
+        );
+    }
+    out
 }
 
 /// What `AKYBA_REVIEW_BIG=1` adds to the whole branch: a generated client of 178 files deep in long
@@ -546,7 +606,16 @@ pub fn guide() -> Guide {
                 "session.ts moved to src/auth with one change: the cookie is now httpOnly and same-site.",
                 &["src/auth/session.ts"],
             ),
-        ],
+        ]
+        .into_iter()
+        .chain(big().then(|| {
+            chapter(
+                "Send every international settlement through one regional queue, with retries and flags",
+                "The adapter settles through the regional queue instead of the old per-provider calls, retries a few times, and the feature flags turn it on.",
+                &[BIG_ADAPTER, BIG_FLAGS, BIG_RETRY],
+            )
+        }))
+        .collect(),
     }
 }
 
@@ -641,6 +710,10 @@ pub fn loaded(shown: &Shown) -> Loaded {
     };
     let with_findings = matches!(ask, Some(AskState::Done { .. }));
     let mut comments = comments();
+    // Nothing in To send yet (`AKYBA_REVIEW_EMPTY=1`).
+    if std::env::var_os("AKYBA_REVIEW_EMPTY").is_some() {
+        comments.clear();
+    }
     if !with_findings {
         comments.retain(|comment| !matches!(comment.author, Author::Finding { .. }));
     }

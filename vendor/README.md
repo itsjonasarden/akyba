@@ -106,6 +106,12 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
   `DiffFile::line_in` and `range_in` say where a line is in it, so comments follow theirs.
 - `src/diff/mod.rs`: a picked line is outlined in the focus colour, its text keeping its colours,
   instead of filled like a text selection.
+- `src/diff/mod.rs`, `src/diff/state.rs`, `src/input/editor.rs`: `Diff::editor_text` draws the code at the
+  editor's size and line height (the theme's monospace size, rows 1.5 times it) instead of a size
+  relative to the interface's, so the Review page reads as the editor does; `DiffState::code_start`
+  says how far in a line's code starts at that size, so cards under a line start where it does.
+- `src/diff/mod.rs`: `set_change_text` lets Akyba redraw a syntax colour on a changed line, given the
+  change's green or red, so every colour stays readable on the tint (`akyba_design::on_change`).
 - `src/input/overlay.rs`, `src/input/popovers/`: an error under the pointer and its symbol's type are
   one card, the error first, instead of two over each other.
 

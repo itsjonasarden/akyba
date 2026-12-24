@@ -29,14 +29,14 @@ pub use blocks::steps::{step_count, step_footer, step_row, step_rows};
 pub use layout::card_list::{card_bleed, card_list, card_row_inset, pane_gap, section_line};
 pub use layout::scroll::more_below;
 pub use layout::split::{dialog_room, resettable_resize_handle};
-pub use layout::stack::{Above, button_group, chip_row, over_buttons, over_buttons_near, tab_row};
+pub use layout::stack::{Above, button_group, chip_row, over_buttons, over_buttons_near, tab_row, tab_strip};
 pub use layout::surface::{
     card, dialog_surface, floating, floating_surface, glow_color, keyboard_ring, line, panel, ringed_panel, slab,
     slab_words, surface, well,
 };
 pub use primitives::button::{
-    button, danger_button, large_button, primary_ink, quiet_button, quiet_icon_button, quiet_menu_button, quiet_toggle,
-    row_action, row_button, split_button,
+    button, danger_button, large_button, primary_ink, quiet_button, quiet_menu_button, quiet_toggle, row_action,
+    row_button, split_button,
 };
 pub use primitives::checkbox::checkbox;
 pub use primitives::chip::{chip, toggle_chip};
