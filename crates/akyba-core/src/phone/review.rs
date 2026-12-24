@@ -75,6 +75,9 @@ pub struct CommentRow {
     pub text: String,
     /// `queued` (in To send), `waiting` (sent, its agent still busy), `sent` or `addressed`.
     pub delivery: &'static str,
+    /// The agent it waits for or was sent to, while `waiting` or `sent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<&'static str>,
 }
 
 /// Something a second agent's review found.
@@ -421,6 +424,10 @@ fn comment_row(comment: &Comment) -> CommentRow {
             Delivery::Waiting { .. } => "waiting",
             Delivery::Sent { .. } => "sent",
             Delivery::Addressed { .. } => "addressed",
+        },
+        to: match &comment.delivery {
+            Delivery::Waiting { target } | Delivery::Sent { target, .. } => Some(agent_name(target.agent)),
+            Delivery::Queued | Delivery::Addressed { .. } => None,
         },
     };
     match &comment.anchor {
@@ -895,6 +902,7 @@ index 7777777..8888888 100644
             ("comments", "author", &["you", "github", "finding"]),
             ("comments", "anchor", &["lines", "file", "commit", "turn", "note"]),
             ("comments", "delivery", &["queued", "waiting", "sent", "addressed"]),
+            ("comments", "to", &["claude", "antigravity"]),
             ("findings", "state", &["open", "queued", "dismissed"]),
             ("findings", "severity", &["high", "medium", "low"]),
             ("findings", "confidence", &["proven", "worth_checking"]),

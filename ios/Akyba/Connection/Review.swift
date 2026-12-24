@@ -44,6 +44,13 @@ nonisolated struct Review: Decodable, Equatable, Sendable {
     /// What's in To send, not sent yet.
     var toSend: [Comment] { comments.filter { $0.delivery == .queued } }
 
+    /// To send's groups, as the Mac's: what's still to send and what waits for a busy agent, oldest
+    /// first, and what the agent was given, newest first. A comment waiting for its agent isn't sent
+    /// yet, so it's never among the sent.
+    var toSendGroups: (queued: [Comment], waiting: [Comment], sent: [Comment]) {
+        (toSend, comments.filter { $0.delivery == .waiting }, comments.filter { $0.delivery == .sent }.reversed())
+    }
+
     /// The code, read first; the tests, generated files and lock files are folded away after it.
     var codeFiles: [File] { files.filter(\.counted) }
     var foldedFiles: [File] { files.filter { !$0.counted } }
@@ -151,8 +158,10 @@ nonisolated extension Review {
         var turn: Int?
         var text: String
         var delivery: Delivery
+        /// The agent it waits for or was sent to.
+        var to: Agent?
 
-        private enum CodingKeys: String, CodingKey { case id, author, by, anchor, path, line, end, removed, commit, turn, text, delivery }
+        private enum CodingKeys: String, CodingKey { case id, author, by, anchor, path, line, end, removed, commit, turn, text, delivery, to }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -169,6 +178,7 @@ nonisolated extension Review {
             text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
             // A state a newer Mac knows is at least on its way.
             delivery = (try? container.decode(Delivery.self, forKey: .delivery)) ?? .sent
+            to = (try? container.decodeIfPresent(String.self, forKey: .to)).flatMap { $0.flatMap(Agent.init(rawValue:)) }
         }
 
         /// Where it points, in a few words: "upload.ts:5", "upload.ts", "Turn 2".

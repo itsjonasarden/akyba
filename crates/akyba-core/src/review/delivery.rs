@@ -53,6 +53,33 @@ pub fn message(comments: &[&Comment]) -> String {
     out
 }
 
+/// To send's groups: what's still to send, oldest first; what was sent to a busy agent and waits
+/// until it finishes, oldest first; and what the agent was given, newest first. A comment waiting
+/// for its agent isn't sent yet, so it's never among the sent: it can still come back to To send
+/// if its pane closes. Addressed comments are in none.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Groups<'a> {
+    pub queued: Vec<&'a Comment>,
+    pub waiting: Vec<&'a Comment>,
+    pub sent: Vec<&'a Comment>,
+}
+
+/// `comments` in To send's groups.
+#[must_use]
+pub fn groups(comments: &[Comment]) -> Groups<'_> {
+    let mut groups = Groups::default();
+    for comment in comments {
+        match comment.delivery {
+            Delivery::Queued => groups.queued.push(comment),
+            Delivery::Waiting { .. } => groups.waiting.push(comment),
+            Delivery::Sent { .. } => groups.sent.push(comment),
+            Delivery::Addressed { .. } => {}
+        }
+    }
+    groups.sent.reverse();
+    groups
+}
+
 /// Comments sent to agents that were busy, waiting per pane until it's idle. It only keeps count;
 /// the app pastes what it hands back, and marks the comments sent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -180,6 +207,27 @@ mod tests {
         assert!(text.contains(
             "\n7. src/cart.ts, line 12 (found in Antigravity's review):\nHigh severity: Totals round twice\n"
         ));
+    }
+
+    #[test]
+    fn to_send_keeps_what_waits_for_a_busy_agent_apart_from_what_it_was_given() {
+        let with = |id: &str, delivery| Comment { delivery, ..comment(id, Author::You, Anchor::Note, &[], "x") };
+        let busy = target(Agent::Codex, 2);
+        let comments = [
+            with("c1", Delivery::Sent { target: target(Agent::Claude, 1), at: 10, turn: 1 }),
+            with("c2", Delivery::Queued),
+            with("c3", Delivery::Waiting { target: busy.clone() }),
+            with("c4", Delivery::Addressed { turn: 2 }),
+            with("c5", Delivery::Sent { target: target(Agent::Antigravity, 3), at: 20, turn: 2 }),
+            with("c6", Delivery::Waiting { target: busy }),
+            with("c7", Delivery::Queued),
+        ];
+        let ids = |list: &[&Comment]| list.iter().map(|comment| comment.id.clone()).collect::<Vec<_>>();
+        let grouped = groups(&comments);
+        assert_eq!(ids(&grouped.queued), ["c2", "c7"]);
+        assert_eq!(ids(&grouped.waiting), ["c3", "c6"], "waiting for the busy agent, oldest first");
+        assert_eq!(ids(&grouped.sent), ["c5", "c1"], "given to the agent, newest first; nothing waiting");
+        assert_eq!(groups(&[]), Groups::default());
     }
 
     #[test]

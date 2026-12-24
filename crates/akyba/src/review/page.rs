@@ -13,7 +13,7 @@ use akyba_core::assistants::wire::Stop;
 use akyba_core::grid::layout::TabId;
 use akyba_core::review::{
     Anchor, AskState, Author, Comment, Delivery, FileKind, Finding, FindingState, Guide, ReviewFile, Scope, Shown,
-    Subject, Target,
+    Subject, Target, delivery,
 };
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -671,17 +671,17 @@ impl ReviewPage {
 
     /// The comments waiting in To send, oldest first.
     pub(super) fn queued(&self) -> Vec<&Comment> {
-        self.comments.iter().filter(|comment| comment.delivery == Delivery::Queued).collect()
+        delivery::groups(&self.comments).queued
     }
 
     /// Comments sent and waiting for their agent to take them, oldest first.
     pub(super) fn waiting(&self) -> Vec<&Comment> {
-        self.comments.iter().filter(|comment| matches!(comment.delivery, Delivery::Waiting { .. })).collect()
+        delivery::groups(&self.comments).waiting
     }
 
     /// Comments the agent was given and hasn't addressed yet, newest first.
     pub(super) fn sent(&self) -> Vec<&Comment> {
-        self.comments.iter().rev().filter(|comment| matches!(comment.delivery, Delivery::Sent { .. })).collect()
+        delivery::groups(&self.comments).sent
     }
 
     // --- Findings -------------------------------------------------------------------------------

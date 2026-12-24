@@ -64,6 +64,15 @@ struct ReviewTests {
             "Split this commit.", "Keep the old name.", "Squash before merging.",
         ])
         #expect(comments.map(\.delivery) == [.queued, .sent, .queued, .waiting, .addressed, .queued, .queued])
+        #expect(comments.map(\.to) == [nil, .claude, nil, .antigravity, nil, nil, nil])
+        #expect(comments.map(\.deliveryWords) == [
+            "In To send", "Sent to Claude", "In To send", "Waits until Antigravity finishes", "Addressed", "In To send", "In To send",
+        ])
+        // What waits for a busy agent has its own group in To send, never among the sent.
+        let groups = review.toSendGroups
+        #expect(groups.queued.map(\.id) == ["c1", "c3", "c6", "c7"])
+        #expect(groups.waiting.map(\.id) == ["c4"])
+        #expect(groups.sent.map(\.id) == ["c2"])
         #expect(comments.map(\.place) == ["upload.ts:3", "upload.ts:2", "upload.ts:4", "upload.test.ts", "a1b2c3d", "Turn 1", "The whole change"])
         #expect(review.toSend.map(\.id) == ["c1", "c3", "c6", "c7"])
         // An addressed comment isn't shown in its file any more.

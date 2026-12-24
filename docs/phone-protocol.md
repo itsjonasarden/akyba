@@ -388,6 +388,15 @@ here. It works the same whichever agent the pane runs.
       "end": 5,
       "text": "Wait a little longer each time.",
       "delivery": "queued"
+    },
+    {
+      "id": "c2",
+      "author": "you",
+      "anchor": "file",
+      "path": "tests/upload.test.ts",
+      "text": "Test the third failure too.",
+      "delivery": "waiting",
+      "to": "codex"
     }
   ],
   "findings": [
@@ -413,7 +422,10 @@ here. It works the same whichever agent the pane runs.
 - A comment's `author` is `you`, `github` or `finding`, with `by` the GitHub login or the
   agent whose review found it. `anchor` is `lines` (`path`, `line`, `end`, `removed` only when
   true), `file` (`path`), `commit` (`commit`), `turn` (`turn`) or `note`. `delivery` is `queued`
-  (in To send), `waiting`, `sent` or `addressed` (a later turn changed its lines).
+  (in To send), `waiting` (sent to an agent still busy), `sent` or `addressed` (a later turn
+  changed its lines); `to` is the agent a `waiting` or `sent` comment is for. To send lists
+  `waiting` comments under their own Waiting group ("Waits until Codex finishes"), never with the
+  sent ones.
 - A finding's `severity` is `high`, `medium` or `low`; `confidence` `proven` or `worth_checking`;
   `state` `open`, `queued` (in To send) or `dismissed`, with the `reason` given.
 - `pull_request` and `last_looked` are left out when there's none.

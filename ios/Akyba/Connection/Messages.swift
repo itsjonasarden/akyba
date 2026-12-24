@@ -564,6 +564,15 @@ nonisolated enum Agent: String, Codable, Equatable, Sendable, CaseIterable {
         }
     }
 
+    /// Its name in a few words, as the Mac's review says it: "Waits until Claude finishes".
+    var shortName: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .antigravity: "Antigravity"
+        }
+    }
+
     /// Its own mark, in the icon set.
     var icon: String { rawValue }
 }

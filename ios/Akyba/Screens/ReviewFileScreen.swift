@@ -348,8 +348,8 @@ extension Review.Comment {
     var deliveryWords: String {
         switch delivery {
         case .queued: String(localized: "In To send")
-        case .waiting: String(localized: "Waiting for the agent")
-        case .sent: String(localized: "Sent")
+        case .waiting: to.map { String(localized: "Waits until \($0.shortName) finishes") } ?? String(localized: "Waiting for the agent")
+        case .sent: to.map { String(localized: "Sent to \($0.shortName)") } ?? String(localized: "Sent")
         case .addressed: String(localized: "Addressed")
         }
     }
