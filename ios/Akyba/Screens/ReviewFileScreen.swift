@@ -7,13 +7,16 @@ struct ReviewFileScreen: View {
     @Environment(ReviewScreen.Model.self) private var model
     let session: MacSession
     let path: String
+    /// The commit whose change to the file is shown, rather than the review's scope.
+    var commit: String?
 
     var body: some View {
         let review = session.reviews[model.paneID]
         let file = review?.files.first { $0.path == path }
-        let diff = session.diff(model.paneID, path: path, scope: model.scope)
+        let diff = session.diff(model.paneID, path: path, scope: model.scope, commit: commit)
+        let folder = (path as NSString).deletingLastPathComponent
         VStack(spacing: 0) {
-            Header(title: (path as NSString).lastPathComponent, subtitle: file?.folder) {
+            Header(title: (path as NSString).lastPathComponent, subtitle: subtitle(folder: folder)) {
                 if let file {
                     Button { model.toggle(file, session: session) } label: {
                         ReviewTick(reviewed: file.reviewed)
@@ -48,7 +51,13 @@ struct ReviewFileScreen: View {
             if let review { ToSendBar(review: review) }
         }
         .akybaScreen()
-        .task(id: model.scope) { session.askDiff(model.paneID, path: path, scope: model.scope) }
+        .task(id: model.scope) { session.askDiff(model.paneID, path: path, scope: model.scope, commit: commit) }
+    }
+
+    /// Its folder, and in a commit the commit's short hash.
+    private func subtitle(folder: String) -> String? {
+        let parts = [folder.isEmpty ? nil : folder, commit.map { String($0.prefix(7)) }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// The new side's line numbers the diff shows, so a finding elsewhere in the file shows above it.
@@ -348,8 +357,8 @@ extension Review.Comment {
     var deliveryWords: String {
         switch delivery {
         case .queued: String(localized: "In To send")
-        case .waiting: String(localized: "Waiting for the agent")
-        case .sent: String(localized: "Sent")
+        case .waiting: to.map { String(localized: "Waits until \($0.shortName) finishes") } ?? String(localized: "Waiting for the agent")
+        case .sent: to.map { String(localized: "Sent to \($0.shortName)") } ?? String(localized: "Sent")
         case .addressed: String(localized: "Addressed")
         }
     }

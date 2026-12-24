@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// To send, as the Mac's right panel has it: the comments still to go, each to take off, those
-/// sent and waiting for the agent apart under them, who they go to, and the one button that sends
-/// them all to the pane's agent as one message.
+/// waiting for a busy agent apart under them ("Waits until Claude finishes"), then those it was
+/// given, who they go to, and the one button that sends them all to the pane's agent as one message.
 struct ReviewToSendSheet: View {
     @Environment(\.theme) private var theme
     let review: Review?
@@ -12,8 +12,7 @@ struct ReviewToSendSheet: View {
     let send: () -> Void
 
     var body: some View {
-        let queued = review?.toSend ?? []
-        let waiting = review?.comments.filter { $0.delivery == .waiting } ?? []
+        let (queued, waiting, sent) = review?.toSendGroups ?? ([], [], [])
         VStack(alignment: .leading, spacing: Spacing.between) {
             SectionLabel(text: String(localized: "To send"), count: queued.count)
 
@@ -25,6 +24,11 @@ struct ReviewToSendSheet: View {
                         SectionLabel(text: String(localized: "Waiting"), count: waiting.count)
                             .padding(.top, queued.isEmpty ? 0 : Spacing.between)
                         rows(waiting)
+                    }
+                    if !sent.isEmpty {
+                        SectionLabel(text: String(localized: "Sent"), count: sent.count)
+                            .padding(.top, queued.isEmpty && waiting.isEmpty ? 0 : Spacing.between)
+                        rows(sent)
                     }
                 }
             }

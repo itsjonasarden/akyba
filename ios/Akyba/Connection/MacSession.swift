@@ -76,6 +76,8 @@ final class MacSession {
     private(set) var diffs: [String: FileDiff] = [:]
     /// Each pane's review, as last read.
     private(set) var reviews: [String: Review] = [:]
+    /// One commit of a pane's branch read as a review, by `commitKey`.
+    private(set) var commitReviews: [String: Review] = [:]
     /// Each pane's conversation so far, its pages joined, oldest first.
     private(set) var conversations: [String: Conversation] = [:]
     /// Runs of steps opened or closed by hand, by `<pane>/<first step's id>`: kept while the session
@@ -453,9 +455,13 @@ final class MacSession {
         case .changes(let changes):
             self.changes[changes.pane] = changes
         case .diff(let diff):
-            diffs[MacSession.diffKey(diff.pane, path: diff.path, scope: diff.scope)] = diff
+            diffs[MacSession.diffKey(diff.pane, path: diff.path, scope: diff.scope, commit: diff.commit)] = diff
         case .review(let review):
-            reviews[review.pane] = review
+            if let commit = review.commit {
+                commitReviews[MacSession.commitKey(review.pane, commit: commit)] = review
+            } else {
+                reviews[review.pane] = review
+            }
         case .conversation(let page):
             if let id = page.agentID {
                 let earlier = askedEarlier.remove(page.pane + "\u{0}" + id) != nil
@@ -749,23 +755,37 @@ final class MacSession {
         send(.changes(pane: pane, scope: scope))
     }
 
-    func askDiff(_ pane: String, path: String, scope: ChangeScope = .uncommitted) {
-        send(.diff(pane: pane, path: path, scope: scope))
+    func askDiff(_ pane: String, path: String, scope: ChangeScope = .uncommitted, commit: String? = nil) {
+        send(.diff(pane: pane, path: path, scope: scope, commit: commit))
     }
 
-    func diff(_ pane: String, path: String, scope: ChangeScope = .uncommitted) -> FileDiff? {
-        diffs[MacSession.diffKey(pane, path: path, scope: scope)]
+    func diff(_ pane: String, path: String, scope: ChangeScope = .uncommitted, commit: String? = nil) -> FileDiff? {
+        diffs[MacSession.diffKey(pane, path: path, scope: scope, commit: commit)]
     }
 
-    /// A diff's place among the ones read: the same file differs between scopes.
-    private static func diffKey(_ pane: String, path: String, scope: ChangeScope) -> String {
-        [pane, scope.rawValue, path].joined(separator: "\u{0}")
+    /// A diff's place among the ones read: the same file differs between scopes, and in each commit.
+    private static func diffKey(_ pane: String, path: String, scope: ChangeScope, commit: String?) -> String {
+        [pane, scope.rawValue, commit ?? "", path].joined(separator: "\u{0}")
+    }
+
+    private static func commitKey(_ pane: String, commit: String) -> String {
+        [pane, commit].joined(separator: "\u{0}")
     }
 
     // MARK: Review
 
     func askReview(_ pane: String, scope: ChangeScope) {
         send(.review(pane: pane, scope: scope))
+    }
+
+    /// Asks for the files one commit of the pane's branch changed.
+    func askCommit(_ pane: String, commit: String, scope: ChangeScope) {
+        send(.review(pane: pane, scope: scope, commit: commit))
+    }
+
+    /// One commit of the pane's branch, as last read.
+    func commitReview(_ pane: String, commit: String) -> Review? {
+        commitReviews[MacSession.commitKey(pane, commit: commit)]
     }
 
     /// A comment on a line of the review, or the whole file without one, into To send.

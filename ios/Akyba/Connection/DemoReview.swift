@@ -1,8 +1,9 @@
 import Foundation
 
-/// The demo Mac's review of its first pane's branch: four files, two of the agent's turns, a
-/// comment from GitHub, one sent before, and two findings of a second agent, changed by what's done
-/// on the phone the way a real Mac changes its saved review.
+/// The demo Mac's review of its first pane's branch: four files, two of the agent's turns and a
+/// commit made by hand, a comment from GitHub, one sent before and one waiting for the busy agent,
+/// and two findings of a second agent, changed by what's done on the phone the way a real Mac
+/// changes its saved review.
 nonisolated struct DemoReview {
     private struct Comment {
         let id: String
@@ -73,6 +74,7 @@ nonisolated struct DemoReview {
     private var comments: [Comment] = [
         Comment(id: "c1", author: "github", by: "sam-acme", path: "src/upload.ts", line: 5, text: String(localized: "Could the wait grow each time?")),
         Comment(id: "c2", path: "src/retry.ts", line: 9, text: String(localized: "Say why it gave up."), delivery: "sent"),
+        Comment(id: "c3", path: "src/upload.ts", line: 9, text: String(localized: "Return what send() gave back."), delivery: "waiting"),
     ]
     private var findings: [Finding] = [
         Finding(id: "f1", path: "src/upload.ts", line: 7, severity: "high", confidence: "proven",
@@ -82,11 +84,15 @@ nonisolated struct DemoReview {
                 headline: String(localized: "The first retry starts at once after a timeout"),
                 scenario: String(localized: "A request that timed out after 30 seconds is tried again 200 ms later.")),
     ]
-    private var counter = 2
+    private var counter = 3
 
-    /// The review as the demo Mac sends it.
-    func message(pane: String, scope: ChangeScope) -> [String: Any] {
-        let files = Self.files.map { file -> [String: Any] in
+    /// The commit no turn made: the lock file, bumped by hand.
+    private static let byHand = "4e1d2a9c7b3f8e6d5a4c3b2a1f0e9d8c7b6a5f4e"
+    private static let byHandFiles: Set<String> = ["pnpm-lock.yaml"]
+
+    /// The review as the demo Mac sends it; with `commit`, the files of that commit.
+    func message(pane: String, scope: ChangeScope, commit: String? = nil) -> [String: Any] {
+        let files = Self.files.filter { commit == nil || Self.byHandFiles.contains($0.path) }.map { file -> [String: Any] in
             let added = file.lines.filter { $0["kind"] as? String == "added" }.count
             let removed = file.lines.filter { $0["kind"] as? String == "removed" }.count
             return ["path": file.path, "kind": file.kind, "status": file.status, "added": added, "removed": removed, "reviewed": reviewed.contains(file.path)]
@@ -94,7 +100,7 @@ nonisolated struct DemoReview {
         let counted = files.filter { $0["kind"] as? String == "code" }
         let lines = { (file: [String: Any]) in (file["added"] as? Int ?? 0) + (file["removed"] as? Int ?? 0) }
         let now = Date().timeIntervalSince1970
-        return [
+        var message: [String: Any] = [
             "type": "review", "pane": pane, "scope": scope.rawValue, "branch": "abc-123-retry-uploads", "base": "main", "pull_request": 166,
             "files": files,
             "left": counted.filter { $0["reviewed"] as? Bool != true }.map(lines).reduce(0, +),
@@ -103,9 +109,13 @@ nonisolated struct DemoReview {
                 ["number": 1, "agent": "claude", "ended": now - 3_600, "asked": String(localized: "Retry failed uploads three times"), "files": 3],
                 ["number": 2, "agent": "claude", "ended": now - 600, "asked": String(localized: "Wait a little between tries"), "files": 1],
             ],
+            "commits": [
+                ["hash": Self.byHand, "subject": String(localized: "Bump the lock file"), "time": now - 1_800, "files": 1, "added": 1, "removed": 1],
+            ],
             "comments": comments.map { comment -> [String: Any] in
                 var row: [String: Any] = ["id": comment.id, "author": comment.author, "anchor": comment.line == nil ? "file" : "lines", "path": comment.path, "text": comment.text, "delivery": comment.delivery]
                 if let by = comment.by { row["by"] = by }
+                if comment.delivery == "waiting" || comment.delivery == "sent" { row["to"] = "claude" }
                 if let line = comment.line { row["line"] = line; row["end"] = line }
                 if comment.removed { row["removed"] = true }
                 return row
@@ -118,15 +128,19 @@ nonisolated struct DemoReview {
             },
             "last_looked": 1,
         ]
+        if let commit { message["commit"] = commit }
+        return message
     }
 
-    /// A file's diff, for one of the review's files.
-    func diff(pane: String, path: String, scope: ChangeScope) -> [String: Any]? {
-        guard let file = Self.files.first(where: { $0.path == path }) else { return nil }
+    /// A file's diff, for one of the review's files, or of the commit's.
+    func diff(pane: String, path: String, scope: ChangeScope, commit: String? = nil) -> [String: Any]? {
+        guard commit == nil || Self.byHandFiles.contains(path), let file = Self.files.first(where: { $0.path == path }) else { return nil }
         let first = file.lines.first
         let header = "@@ -\(first?["old"] as? Int ?? 0) +\(first?["new"] as? Int ?? 0) @@"
-        return ["type": "diff", "pane": pane, "path": path, "scope": scope.rawValue, "binary": false, "truncated": false,
-                "hunks": [["header": header, "lines": file.lines]]]
+        var diff: [String: Any] = ["type": "diff", "pane": pane, "path": path, "scope": scope.rawValue, "binary": false, "truncated": false,
+                                   "hunks": [["header": header, "lines": file.lines]]]
+        if let commit { diff["commit"] = commit }
+        return diff
     }
 
     mutating func comment(path: String, line: Int?, removed: Bool, text: String) {

@@ -13,8 +13,8 @@ use super::protocol::{DiffScope, ToPhone, agent_name};
 use crate::agents::state::AgentState;
 use crate::review::store::ReviewState;
 use crate::review::{
-    Anchor, Author, Comment, Confidence, Delivery, FileKind, FileStatus, Finding, FindingState, Range, Scope, Severity,
-    Shown, Subject, Target, Turn, files, scope, turns,
+    Anchor, Author, Comment, Commit, Confidence, Delivery, FileKind, FileStatus, Finding, FindingState, Range, Scope,
+    Severity, Shown, Subject, Target, Turn, commits, files, scope, turns,
 };
 
 /// One file of the review, as the phone lists it.
@@ -47,6 +47,21 @@ pub struct TurnRow {
     pub files: usize,
 }
 
+/// A commit on the branch that no kept turn made, as the Mac's Turns list shows it: every commit
+/// past the base on a branch whose work wasn't done in Akyba's panes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CommitRow {
+    pub hash: String,
+    /// The first line of its message.
+    pub subject: String,
+    /// When it was committed, in seconds since 1970.
+    pub time: i64,
+    /// How many files it changed, and its lines added and removed.
+    pub files: usize,
+    pub added: usize,
+    pub removed: usize,
+}
+
 /// A comment for the agent: in To send, on its way, sent or addressed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommentRow {
@@ -75,6 +90,9 @@ pub struct CommentRow {
     pub text: String,
     /// `queued` (in To send), `waiting` (sent, its agent still busy), `sent` or `addressed`.
     pub delivery: &'static str,
+    /// The agent it waits for or was sent to, while `waiting` or `sent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<&'static str>,
 }
 
 /// Something a second agent's review found.
@@ -180,6 +198,35 @@ pub fn patch_in(data: &Path, folder: &Path, scope: DiffScope) -> Option<String> 
     Some(patch(&subject, scope, &turns, last_looked))
 }
 
+/// What one commit of `subject`'s branch changed; empty for a commit that isn't there, or for a
+/// name that isn't a commit's hash (a phone's words never reach git as an option). Blocks.
+#[must_use]
+pub fn commit_patch(subject: &Subject, hash: &str) -> String {
+    let hex = (4..=64).contains(&hash.len()) && hash.chars().all(|c| c.is_ascii_hexdigit());
+    if !hex {
+        return String::new();
+    }
+    scope::range(subject, &Shown::Commit(hash.to_owned()), &[], None)
+        .map(|range| scope::patch(&subject.checkout, &range))
+        .unwrap_or_default()
+}
+
+/// The commits on `subject`'s branch that none of `turns` made, oldest first. Blocks.
+#[must_use]
+pub fn branch_commits(subject: &Subject, state: &ReviewState, turns: &[Turn]) -> Vec<Commit> {
+    let log = commits::list(&subject.checkout, &subject.base, state.looked_head.as_deref());
+    commits::outside_turns(&subject.checkout, log, turns)
+}
+
+/// What was read of a branch besides its diff: its kept turns, the commits none of them made, and
+/// the commit the diff is of, when it's one commit's.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct History<'a> {
+    pub turns: &'a [Turn],
+    pub commits: &'a [Commit],
+    pub commit: Option<&'a str>,
+}
+
 /// The review as the phone reads it, from what was read of it.
 #[must_use]
 pub fn answer<S: std::hash::BuildHasher>(
@@ -188,9 +235,10 @@ pub fn answer<S: std::hash::BuildHasher>(
     subject: &Subject,
     patch: &str,
     state: &ReviewState,
-    turns: &[Turn],
+    history: History<'_>,
     blobs: &HashMap<String, String, S>,
 ) -> ToPhone {
+    let History { turns, commits, commit } = history;
     let listed = files::files(patch, |path| blobs.get(path).is_some_and(|blob| state.is_reviewed(path, blob)));
     let (left, total) = files::lines_left(&listed);
     ToPhone::Review {
@@ -223,27 +271,51 @@ pub fn answer<S: std::hash::BuildHasher>(
                 files: turn.files.len(),
             })
             .collect(),
+        commits: commits
+            .iter()
+            .map(|commit| CommitRow {
+                hash: commit.hash.clone(),
+                subject: commit.subject.clone(),
+                time: commit.time,
+                files: commit.files,
+                added: commit.added,
+                removed: commit.removed,
+            })
+            .collect(),
         comments: state.comments.iter().map(comment_row).collect(),
         findings: state.findings.iter().map(finding_row).collect(),
         last_looked: state.last_looked,
+        commit: commit.map(str::to_owned),
     }
 }
 
-/// Reads the review of the pane working in `folder` at `scope`, from the state kept in `data`.
-/// `None` outside a repository or on no branch. Blocks.
+/// Reads the review of the pane working in `folder` at `scope`, or of one `commit` of its branch,
+/// from the state kept in `data`. `None` outside a repository or on no branch. Blocks.
 #[must_use]
-pub fn read(data: &Path, folder: &Path, pull_request: Option<u64>, pane: &str, scope: DiffScope) -> Option<ToPhone> {
+pub fn read(
+    data: &Path,
+    folder: &Path,
+    pull_request: Option<u64>,
+    pane: &str,
+    scope: DiffScope,
+    commit: Option<&str>,
+) -> Option<ToPhone> {
     let subject = subject(folder, pull_request)?;
     let state = ReviewState::load(data, &subject);
-    Some(read_with(&subject, &state, pane, scope))
+    Some(read_with(&subject, &state, pane, scope, commit))
 }
 
-fn read_with(subject: &Subject, state: &ReviewState, pane: &str, scope: DiffScope) -> ToPhone {
+fn read_with(subject: &Subject, state: &ReviewState, pane: &str, scope: DiffScope, commit: Option<&str>) -> ToPhone {
     let turns = turns::list(&subject.checkout, &subject.branch);
-    let patch = patch(subject, scope, &turns, state.last_looked);
+    let commits = branch_commits(subject, state, &turns);
+    let patch = match commit {
+        Some(hash) => commit_patch(subject, hash),
+        None => patch(subject, scope, &turns, state.last_looked),
+    };
     let paths: Vec<String> = files::files(&patch, |_| false).into_iter().map(|file| file.path).collect();
     let blobs = files::blob_ids(&subject.checkout, &paths);
-    answer(pane, scope, subject, &patch, state, &turns, &blobs)
+    let history = History { turns: &turns, commits: &commits, commit };
+    answer(pane, scope, subject, &patch, state, history, &blobs)
 }
 
 /// Makes `change` to the review of the pane working in `folder`, saves it, and answers the review
@@ -274,7 +346,7 @@ pub fn change(
     };
     apply(&mut state, change, &patch, blob.as_deref(), now)?;
     state.save(data, &subject).map_err(|_| "Akyba couldn't save the review.".to_owned())?;
-    Ok(read_with(&subject, &state, pane, scope))
+    Ok(read_with(&subject, &state, pane, scope, None))
 }
 
 /// Makes `change` to `state`: `patch` is what the comment's line is quoted from, `blob` the version
@@ -422,6 +494,10 @@ fn comment_row(comment: &Comment) -> CommentRow {
             Delivery::Sent { .. } => "sent",
             Delivery::Addressed { .. } => "addressed",
         },
+        to: match &comment.delivery {
+            Delivery::Waiting { target } | Delivery::Sent { target, .. } => Some(agent_name(target.agent)),
+            Delivery::Queued | Delivery::Addressed { .. } => None,
+        },
     };
     match &comment.anchor {
         Anchor::Lines { path, start, end, removed } => {
@@ -534,7 +610,8 @@ diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
     }
 
     fn review_of(state: &ReviewState) -> serde_json::Value {
-        serde_json::to_value(answer("1-2", DiffScope::Branch, &cart(), PATCH, state, &[], &blobs())).expect("json")
+        serde_json::to_value(answer("1-2", DiffScope::Branch, &cart(), PATCH, state, History::default(), &blobs()))
+            .expect("json")
     }
 
     #[test]
@@ -816,7 +893,7 @@ index 7777777..8888888 100644
         ]
     }
 
-    fn every_state() -> (Subject, ReviewState, Vec<Turn>, HashMap<String, String>) {
+    fn every_state() -> (Subject, ReviewState, Vec<Turn>, Vec<Commit>, HashMap<String, String>) {
         let subject = Subject {
             repo: PathBuf::from("/work/acme-web"),
             checkout: PathBuf::from("/work/acme-web"),
@@ -849,7 +926,17 @@ index 7777777..8888888 100644
                 .into_iter()
                 .map(|(path, blob)| (path.to_owned(), blob.to_owned()))
                 .collect();
-        (subject, state, turns, blobs)
+        // One commit no turn made: done by hand, between the turns.
+        let commits = vec![Commit {
+            hash: "c0ffee1234567890c0ffee1234567890c0ffee12".to_owned(),
+            subject: "Bump the lock file".to_owned(),
+            time: 1_798_000_900,
+            files: 1,
+            added: 1,
+            removed: 1,
+            seen: false,
+        }];
+        (subject, state, turns, commits, blobs)
     }
 
     /// The phone's test reads this file as the review the Mac sends (ios/AkybaTests/Fixtures), so it
@@ -857,14 +944,15 @@ index 7777777..8888888 100644
     /// written again (`AKYBA_WRITE_FIXTURES=1`) and the phone's test checked against it.
     #[test]
     fn the_phones_fixture_is_the_review_the_mac_sends() {
-        let (subject, state, turns, blobs) = every_state();
+        let (subject, state, turns, commits, blobs) = every_state();
+        let history = History { turns: &turns, commits: &commits, commit: None };
         let sent = serde_json::to_value(answer(
             "4294967297-2",
             DiffScope::Branch,
             &subject,
             EVERY_PATCH,
             &state,
-            &turns,
+            history,
             &blobs,
         ))
         .expect("json");
@@ -895,6 +983,8 @@ index 7777777..8888888 100644
             ("comments", "author", &["you", "github", "finding"]),
             ("comments", "anchor", &["lines", "file", "commit", "turn", "note"]),
             ("comments", "delivery", &["queued", "waiting", "sent", "addressed"]),
+            ("comments", "to", &["claude", "antigravity"]),
+            ("commits", "subject", &["Bump the lock file"]),
             ("findings", "state", &["open", "queued", "dismissed"]),
             ("findings", "severity", &["high", "medium", "low"]),
             ("findings", "confidence", &["proven", "worth_checking"]),
@@ -930,14 +1020,14 @@ index 7777777..8888888 100644
         git(&repo, &["checkout", "-q", "-b", "abc-123-cart"]);
         fs::write(repo.join("cart.ts"), "const total = sum(items);\n").expect("write");
 
-        let shown =
-            serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::Branch).expect("a review")).expect("json");
+        let shown = serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::Branch, None).expect("a review"))
+            .expect("json");
         assert_eq!(shown["branch"], "abc-123-cart");
         assert_eq!(shown["base"], "main");
         assert_eq!(shown["files"][0]["path"], "cart.ts");
         assert_eq!(shown["left"], 2);
         // No turns kept yet: the last turn shows nothing rather than failing.
-        let last = serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::LastTurn).expect("a review"))
+        let last = serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::LastTurn, None).expect("a review"))
             .expect("json");
         assert_eq!(last["files"], json!([]));
 
@@ -952,8 +1042,8 @@ index 7777777..8888888 100644
         change(&data, &repo, None, "1-2", DiffScope::Branch, note, 2).expect("written");
 
         // Read again from disk, as the Mac's page would: the tick and the comment are there.
-        let again =
-            serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::Branch).expect("a review")).expect("json");
+        let again = serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::Branch, None).expect("a review"))
+            .expect("json");
         assert_eq!(again["files"][0]["reviewed"], true);
         assert_eq!(again["comments"][0]["text"], "Guard it.");
         let subject = subject(&repo, None).expect("a branch");
@@ -961,11 +1051,36 @@ index 7777777..8888888 100644
 
         // The agent changes the file again: it's to read again.
         fs::write(repo.join("cart.ts"), "const total = sum(items) ?? 0;\n").expect("write");
-        let changed =
-            serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::Branch).expect("a review")).expect("json");
+        let changed = serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::Branch, None).expect("a review"))
+            .expect("json");
         assert_eq!(changed["files"][0]["reviewed"], false);
 
+        // Work done outside Akyba's panes: no turns, so the branch's commits are listed, and one
+        // commit's review and diff hold only what it changed.
+        fs::write(repo.join("cart.ts"), "const total = sum(items);\n").expect("write");
+        git(&repo, &["commit", "-qam", "Sum the cart\n\nWith a body the list leaves out."]);
+        fs::write(repo.join("totals.ts"), "export const zero = 0;\n").expect("write");
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "Add the totals"]);
+        let listed = serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::Branch, None).expect("a review"))
+            .expect("json");
+        let commits = listed["commits"].as_array().expect("commits");
+        let subjects: Vec<&str> = commits.iter().map(|commit| commit["subject"].as_str().unwrap_or("")).collect();
+        assert_eq!(subjects, ["Sum the cart", "Add the totals"]);
+        assert_eq!((commits[1]["files"].clone(), commits[1]["added"].clone()), (json!(1), json!(1)));
+        let second = commits[1]["hash"].as_str().expect("a hash").to_owned();
+        let one =
+            serde_json::to_value(read(&data, &repo, None, "1-2", DiffScope::Branch, Some(&second)).expect("a review"))
+                .expect("json");
+        assert_eq!(one["commit"], second.as_str());
+        assert_eq!(one["files"].as_array().map(Vec::len), Some(1));
+        assert_eq!(one["files"][0]["path"], "totals.ts");
+        assert_eq!(one["commits"], listed["commits"], "the list stays the branch's");
+        assert!(commit_patch(&subject, &second).contains("+export const zero = 0;"));
+        // Words that aren't a commit's hash never reach git.
+        assert_eq!(commit_patch(&subject, "--output=/tmp/x"), "");
+
         // Outside a repository there's no review.
-        assert!(read(&data, work.path(), None, "1-2", DiffScope::Branch).is_none());
+        assert!(read(&data, work.path(), None, "1-2", DiffScope::Branch, None).is_none());
     }
 }

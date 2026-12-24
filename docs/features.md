@@ -696,9 +696,12 @@ question; answer it first. A Mac with an older Akyba can only say Sent.
 A pane's ⋯ has Review changes: its branch read as a review, the same one the Mac's Review page keeps.
 It shows the branch and what it goes into, its pull request, the lines of code left to read and a scope
 (Whole branch, Last turn, Since I last looked, Uncommitted); the files to tick as reviewed, with tests,
-generated files and lock files folded away; and each file's diff, where a tap on a line writes a comment
+generated files and lock files folded away; the agent's turns under Turns and the commits none of them
+made under Commits (every commit, on a branch whose work wasn't done in Akyba's panes), each commit a tap
+from its files and their diffs; and each file's diff, where a tap on a line writes a comment
 into To send and a second agent's findings sit under their lines with Send to agent and Dismiss. To send
-goes to the pane's agent as one message once it's idle, the same for Claude Code, Codex and Antigravity.
+goes to the pane's agent as one message once it's idle, the same for Claude Code, Codex and Antigravity;
+while the agent works they wait under Waiting ("Waits until Codex finishes"), apart from those sent.
 Ask for a review, the guide, Approve and Merge are on the Mac only; findings and To send work on both.
 The first time a pane has changes, Yin's card beside its ⋯ says where Review is, once.
 The Mac's assistants are on its page, under Stats, with the square and the words of whoever needs you, has news,

@@ -68,26 +68,32 @@ pub fn changes(
     .detach();
 }
 
+/// The diff a phone asks for: a file, at a scope, or in one commit of the branch.
+pub struct Wanted {
+    pub path: String,
+    pub scope: DiffScope,
+    pub commit: Option<String>,
+}
+
 /// Sends one file's diff in `folder` (a pane's), read off the main thread.
-pub fn diff(
-    server: Rc<Server>,
-    client: ClientId,
-    pane: String,
-    folder: Option<PathBuf>,
-    path: String,
-    scope: DiffScope,
-    cx: &mut App,
-) {
+pub fn diff(server: Rc<Server>, client: ClientId, pane: String, folder: Option<PathBuf>, wanted: Wanted, cx: &mut App) {
     let Some(folder) = folder else { return failed(&server, client, "That pane has closed.") };
-    let wanted = path.clone();
+    let Wanted { path, scope, commit } = wanted;
+    let (file, hash) = (path.clone(), commit.clone());
     let data = crate::settings::data_dir();
     let read = cx.background_spawn(async move {
         let top = git::toplevel(&folder)?;
-        changes::diff(&scoped_patch(&top, scope, data.as_deref()), &wanted)
+        let patch = match hash {
+            Some(hash) => akyba_core::phone::review::subject(&top, None)
+                .map(|subject| akyba_core::phone::review::commit_patch(&subject, &hash))
+                .unwrap_or_default(),
+            None => scoped_patch(&top, scope, data.as_deref()),
+        };
+        changes::diff(&patch, &file)
     });
     cx.spawn(async move |_| match read.await {
         Some((hunks, binary, truncated)) => {
-            send(&server, client, &ToPhone::Diff { pane, path, scope, hunks, binary, truncated });
+            send(&server, client, &ToPhone::Diff { pane, path, scope, commit, hunks, binary, truncated });
         }
         None => failed(&server, client, "That file has no changes any more."),
     })

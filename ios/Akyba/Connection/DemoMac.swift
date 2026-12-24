@@ -118,10 +118,10 @@ actor DemoMac: MacLink {
                 ["path": "src/upload.ts", "state": "modified", "added": 4, "removed": 1],
                 ["path": "tests/upload.test.ts", "state": "added", "added": 18, "removed": 0],
             ], "truncated": false])
-        case .diff(let pane, let path, let scope) where review.diff(pane: pane, path: path, scope: scope) != nil:
-            emit(review.diff(pane: pane, path: path, scope: scope) ?? [:])
-        case .review(let pane, let scope):
-            emit(review.message(pane: pane, scope: scope))
+        case .diff(let pane, let path, let scope, let commit) where review.diff(pane: pane, path: path, scope: scope, commit: commit) != nil:
+            emit(review.diff(pane: pane, path: path, scope: scope, commit: commit) ?? [:])
+        case .review(let pane, let scope, let commit):
+            emit(review.message(pane: pane, scope: scope, commit: commit))
         case .reviewComment(let pane, let path, let line, let removed, let text, let scope):
             review.comment(path: path, line: line, removed: removed, text: text)
             emit(review.message(pane: pane, scope: scope))
@@ -142,7 +142,7 @@ actor DemoMac: MacLink {
             emit(review.message(pane: pane, scope: scope))
             set(pane, state: "working", waiting: nil)
             finishLater(pane, reply: String(localized: "Addressed the review comments. This is the demo Mac, so nothing changed."))
-        case .diff(let pane, let path, let scope):
+        case .diff(let pane, let path, let scope, _):
             emit(["type": "diff", "pane": pane, "path": path, "scope": scope.rawValue, "binary": false, "truncated": false, "hunks": [[
                 "header": "@@ -3,3 +3,6 @@ export async function upload(",
                 "lines": [
