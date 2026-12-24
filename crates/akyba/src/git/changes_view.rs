@@ -44,6 +44,8 @@ pub enum ChangesEvent {
     Updated { files: Vec<DiffFile>, scope: Scope },
     /// Ask the agent working in the checkout to resolve its conflicts, with this message.
     Resolve { message: String },
+    /// Open the Review page on the checkout's branch.
+    Review,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -574,25 +576,16 @@ impl ChangesView {
         cx.notify();
     }
 
-    /// Opens the branch's whole diff as a review.
+    /// Opens the branch's review: the Review page for this Mac's, the whole diff in the editor for
+    /// another Mac's, whose git is read through the link.
     fn review_branch(&mut self, cx: &mut Context<Self>) {
-        self.reviewing_branch = true;
         if self.linked.is_some() {
+            self.reviewing_branch = true;
             self.opening_branch = true;
             self.reload(cx);
             return;
         }
-        let repo = self.repo.clone();
-        cx.spawn(async move |this, cx| {
-            let files = cx
-                .background_spawn(async move { DiffFile::parse(&git::patch(&repo, Scope::Branch)).unwrap_or_default() })
-                .await;
-            let _ = this.update(cx, |_, cx| {
-                let path = files.first().map(|file| file.path().to_string()).unwrap_or_default();
-                cx.emit(ChangesEvent::Open { files, scope: Scope::Branch, path });
-            });
-        })
-        .detach();
+        cx.emit(ChangesEvent::Review);
     }
 
     fn render_item(&self, item: Item, cx: &mut Context<Self>) -> AnyElement {
@@ -714,37 +707,28 @@ impl ChangesView {
             .into_any_element()
     }
 
-    /// The branch, and its whole diff as a review.
-    fn render_footer(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The list's head: how many files changed, and the review of the whole branch at its end.
+    fn render_head(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         // Only when there's something to review: work not yet committed, or commits of its own.
         (!self.files.is_empty() || self.commits_past_base > 0).then(|| {
-            // An action, as the sidebar's rows are: its mark and words, lit under the pointer.
-            // Its line and its row's fill run to the card's inner edges, as the lists' do.
-            // Its row takes on the room above it, under the line, and below it, down to the line or
-            // edge under the sidebar's content (the footer reaches past its box there, which is padded
-            // by as much), so its fill, hover and click reach both while its words stay put.
-            chrome::card_list(div())
+            let count = match self.files.len() {
+                0 => "Nothing uncommitted".to_owned(),
+                1 => "1 changed file".to_owned(),
+                count => format!("{count} changed files"),
+            };
+            div()
+                .flex()
                 .flex_none()
-                .mb(px(0.) - len(space::SPACE_1))
-                .border_t_1()
-                .border_color(crate::chrome::line::inside())
+                .items_center()
+                .justify_between()
+                .h(px(akyba_design::size::ROW))
+                .pl(chrome::card_row_inset(space::SPACE_3))
+                .text_scale(text::META)
+                .text_color(theme::color(color::INK_MUTED))
+                .child(count)
                 .child(
-                    div()
-                        .id("review-branch")
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_2))
-                        .h(px(akyba_design::size::ROW + space::SPACE_1 * 2.))
-                        .py(len(space::SPACE_1))
-                        .px(chrome::card_row_inset(space::SPACE_2))
-                        .rounded(theme::corner(akyba_design::radius::RADIUS_SM))
-                        .cursor_pointer()
-                        .text_scale(text::LABEL)
-                        .text_color(theme::color(color::INK))
-                        .hover(|style| style.bg(theme::fill_hover()))
-                        .child(chrome::icon("git-pull-request", icon::SM, theme::color(color::INK_MUTED)))
-                        .child("Review this branch")
-                        .tooltip(chrome::tip("Everything this branch changed, committed or not, as a review"))
+                    chrome::icon_button("review-branch", "diff", true)
+                        .tooltip(chrome::tip_for("Review this branch", crate::review::ReviewBranch))
                         .on_click(cx.listener(|this, _, _, cx| this.review_branch(cx))),
                 )
         })
@@ -801,6 +785,7 @@ impl Render for ChangesView {
             .size_full()
             .flex()
             .flex_col()
+            .children(self.render_head(cx))
             .children(self.render_conflicts(cx))
             .child(list)
             .children(self.render_menu(cx))
@@ -811,6 +796,5 @@ impl Render for ChangesView {
                     .py(len(space::SPACE_2))
                     .text_scale(text::META)
             }))
-            .children(self.render_footer(cx))
     }
 }

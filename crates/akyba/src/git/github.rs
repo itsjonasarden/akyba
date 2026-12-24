@@ -555,6 +555,11 @@ fn gh_command(root: &Path) -> Command {
     command
 }
 
+/// What `gh` prints for `args` in `root`, when it succeeds: for the Review page's calls.
+pub fn run(root: &Path, args: &[&str]) -> Option<String> {
+    gh(root, args).map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 #[profiling::function]
 fn gh(root: &Path, args: &[&str]) -> Option<Output> {
     let output = gh_command(root).args(args).output().ok()?;

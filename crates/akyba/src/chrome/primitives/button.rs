@@ -73,6 +73,55 @@ pub fn button(
         .child(div().min_w_0().truncate().child(label))
 }
 
+/// A button with other ways of doing the same at its end (Merge, then squash, merge commit or
+/// rebase): its words, a short rule, and a chevron that opens the menu, on one surface, so the
+/// outline runs round both. Each part lights under the pointer on its own; the chevron stays pressed
+/// while its menu is open (`open`). `primary` draws it blue, as the one action a view is for.
+pub fn split_button(
+    id: &'static str,
+    label: impl Into<gpui_kit::SharedString>,
+    primary: bool,
+    open: bool,
+    main: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    more: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> gpui_kit::Div {
+    use gpui_kit::StatefulInteractiveElement as _;
+    let ink = if primary { crate::chrome::primary_ink() } else { theme::color(color::INK) };
+    let part = |part: &'static str| {
+        div()
+            .id((id, usize::from(part != "main")))
+            .flex()
+            .items_center()
+            .h_full()
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::fill_hover()))
+    };
+    let button = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(len(CONTROL_HEIGHT))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .text_scale(text::LABEL)
+        .font_weight(theme::weight(text::LABEL));
+    let button = if primary {
+        primary_surface(button)
+    } else {
+        let Buttons::Outline = look().buttons;
+        button.relative().text_color(ink).child(surface(line::control(), theme::tone(tone::WASH), 1.))
+    };
+    button
+        .child(part("main").px(len(space::SPACE_4)).child(label.into()).on_click(main))
+        .child(div().flex_none().w(px(1.)).h(len(space::SPACE_4)).bg(ink.opacity(0.3)))
+        .child(
+            part("more")
+                .px(len(space::SPACE_2))
+                .when(open, |part| part.bg(theme::fill_pressed()))
+                .child(crate::chrome::icon("chevron-down", akyba_design::icon::SM, ink))
+                .on_click(more),
+        )
+}
+
 /// The one large button of setup's first screen: the primary action, 44px tall, beside a headline.
 pub fn large_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
     primary_surface(

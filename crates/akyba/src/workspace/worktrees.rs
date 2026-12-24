@@ -255,6 +255,7 @@ impl Workspace {
                 let stale = this.checkout_refresh == Refresh::RunningStale;
                 this.checkout_refresh = Refresh::Idle;
                 this.checkouts = checkouts;
+                this.read_review_lines(cx);
                 this.share_env_files(cx);
                 this.refresh_overlaps(cx);
                 this.refresh_links(cx);

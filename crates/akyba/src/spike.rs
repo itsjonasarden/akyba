@@ -12,6 +12,14 @@
 //!   `AKYBA_REVIEW_WRITE=12` opens a comment's box on its line 12;
 //!   `AKYBA_REVIEW_SELECT=12` picks line 12, which shows its +; `AKYBA_REVIEW_SHOW_REVERT=1` shows
 //!   each change's Revert).
+//! - `AKYBA_FAKE_REVIEW=1` opens the Review page over a made-up review (acme-web's
+//!   fix-login-redirect into main, pull request #42, with turns, chapters, findings and comments)
+//!   instead of reading git or asking GitHub; `AKYBA_REVIEW_TAB=guide|files|turns` picks its
+//!   sidebar's tab, `AKYBA_REVIEW_SHOW=overview|chapter:2|file:src/middleware.ts|turn:4` what the
+//!   middle shows, `AKYBA_REVIEW_SCOPE=last-turn` its scope, `AKYBA_REVIEW_SPLIT=1` side by side,
+//!   `AKYBA_REVIEW_OPEN_MENU=ask|merge` opens that menu, `AKYBA_REVIEW_ASK=none|running` has no
+//!   second agent's review yet or one under way, and `AKYBA_REVIEW_BACK=1` goes back to the agents
+//!   after opening it (the panes' Review chip).
 //! - `AKYBA_FILES_UNDO_GONE=1` undoes a made-up rename whose file has gone, so Files says why it can't.
 //! - `AKYBA_PICK=src/a.ts,README.md` picks those files in Files, or in Changes with
 //!   `AKYBA_SIDEBAR_TAB=changes`; `AKYBA_PICK_MENU=1` opens the right click's menu on them.
@@ -154,6 +162,11 @@ use crate::workspace::{Placement, Workspace};
 
 fn var<T: std::str::FromStr>(name: &str) -> Option<T> {
     std::env::var(name).ok().and_then(|value| value.parse().ok())
+}
+
+/// Whether the Review page shows its made-up review (`AKYBA_FAKE_REVIEW=1`), in an automated run.
+pub fn fake_review() -> bool {
+    std::env::var_os("AKYBA_FAKE_REVIEW").is_some() && is_automated()
 }
 
 /// Whether this run is driven by a script (screenshot or timed quit) rather than a person.
@@ -367,6 +380,7 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     }
     start_fake_agents(window, cx);
     review_from_env(window, cx);
+    fake_review_from_env(window, cx);
     if std::env::var_os("AKYBA_SAVE").is_some() {
         // After AKYBA_OPEN_FILE has opened its file.
         cx.spawn(async move |workspace, cx| {
@@ -590,6 +604,18 @@ fn open_lineage(cx: &mut Context<Workspace>) {
     cx.spawn(async move |workspace, cx| {
         cx.background_executor().timer(Duration::from_millis(1500)).await;
         let _ = workspace.update(cx, Workspace::show_lineage);
+    })
+    .detach();
+}
+
+/// Opens the made-up review (`AKYBA_FAKE_REVIEW`), after the made-up agents, so To send lists them.
+fn fake_review_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
+    if !fake_review() {
+        return;
+    }
+    cx.spawn_in(window, async move |workspace, cx| {
+        cx.background_executor().timer(Duration::from_millis(800)).await;
+        let _ = workspace.update_in(cx, Workspace::open_fake_review);
     })
     .detach();
 }

@@ -47,11 +47,15 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         | "OpenProject" | "OpenSettings" | "ShowDevices" | "Quit" | "CheckForUpdates" | "ShowShortcuts"
         | "ShowWhatsNew" | "TakeTour" | "GettingStarted" | "OpenDocs" | "ReportProblem"
         // How every pane with an agent shows it.
-        | "UseConversations" | "UseTerminals" => OnLinked::App,
+        | "UseConversations" | "UseTerminals"
+        // Leaving the Review page, which is this Mac's alone.
+        | "BackToAgents" => OnLinked::App,
         "SplitRight" | "SplitDown" | "EvenOutPanes" | "GoToFile" | "ShowHistory" | "ShowSchema" | "ShowLineage"
         | "ShowProblems" | "SetUpWorktree" | "StartApp" | "CreateRecipe" | "ShowWorktrees" | "CleanUpWorktrees"
         | "ShowRepoInFinder" | "RunCheck" | "EditPrBody" | "SendFailedChecks" | "SendReviewComments"
         | "OpenPullRequest" | "ShowPictures" | "ChooseSimulator" | "ShowPreview" | "ShowContext" | "TeachRepo"
+        // The Review page reads this Mac's git; a linked Mac's branch is reviewed in the editor.
+        | "ReviewBranch"
         // A linked Mac's panes show their terminals.
         | "SwitchPaneView"
         // What's done to a linked Mac's files is done there, out of reach of this Mac's undo.

@@ -81,6 +81,7 @@ mod panes;
 mod phone;
 mod pull_requests;
 mod remote;
+mod review;
 mod right_panel;
 mod sidebar_room;
 mod starting;
@@ -368,6 +369,8 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Delete the group", "trash", Box::new(DeleteGroup)),
         ("Sort panes by state, on or off", "list-filter", Box::new(ToggleSortByState)),
         ("Pull requests: start an agent on one", "git-pull-request", Box::new(ShowPullRequests)),
+        ("Review this branch", "git-pull-request", Box::new(crate::review::ReviewBranch)),
+        ("Back to agents", "arrow-left", Box::new(crate::review::BackToAgents)),
         ("New agent", "square-plus", Box::new(OpenTicketPicker)),
         ("Send to several agents", "send", Box::new(SendToSeveral)),
         ("Best of N: one task, several agents", "git-fork", Box::new(BestOfN)),
@@ -814,6 +817,8 @@ pub struct Workspace {
     remote_group: Option<String>,
     /// What's said under the linked Mac's pane in front, and what takes it away after a moment.
     linked_words: Option<(String, Task<()>)>,
+    /// The Review page, and whether it's in front.
+    reviewing: review::Reviewing,
 }
 
 /// A linked Mac's repo shown as this Mac's are (Machines): the same tree, changes list and editor,
@@ -2082,6 +2087,7 @@ impl Workspace {
             linked_aside: Vec::new(),
             remote_group: None,
             linked_words: None,
+            reviewing: review::Reviewing::default(),
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -2279,6 +2285,10 @@ impl Workspace {
             ChangesEvent::Resolve { message } => {
                 let repo = changes.read(cx).repo().to_owned();
                 this.send_to_agent(&repo, message, window, cx);
+            }
+            ChangesEvent::Review => {
+                let repo = changes.read(cx).repo().to_owned();
+                this.review_checkout(repo, None, window, cx);
             }
         })
     }
@@ -2904,7 +2914,32 @@ impl Workspace {
         } else {
             self.render_grid(cx)
         };
-        let sidebar = self.render_sidebar(cx);
+        // The review takes the grid's place while it's in front, its editor beside it rather than over it.
+        let reviewing = self.review_in_front();
+        let grid = match &reviewing {
+            Some(page) => {
+                let beside = self
+                    .reviewing
+                    .editor
+                    .then(|| div().flex_1().min_w_0().pl(half_gap).child(editor.clone()).into_any_element());
+                div()
+                    .flex()
+                    .size_full()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .when(beside.is_some(), |page| page.pr(half_gap))
+                            .child(page.clone()),
+                    )
+                    .children(beside)
+                    .into_any_element()
+            }
+            None => grid,
+        };
+        let panels = if reviewing.is_some() { Panels { editor: false, ..panels } } else { panels };
+        let sidebar = self.render_review_sidebar(cx).unwrap_or_else(|| self.render_sidebar(cx));
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_state(&self.panel_sizes.editor)
@@ -2936,7 +2971,11 @@ impl Workspace {
         );
         // The tickets panel joins the row only while it's shown: a hidden panel still counts in the
         // row's sizes, and the sidebar's handle then jumped as it was grabbed.
-        let tickets = if panels.tickets { self.render_right_panel(window, cx) } else { None };
+        let tickets = if panels.tickets {
+            self.render_review_panel(cx).or_else(|| self.render_right_panel(window, cx))
+        } else {
+            None
+        };
         let work = match tickets {
             Some(tickets) => h_resizable("work-and-tickets")
                 .with_state(&self.panel_sizes.side)
@@ -3378,6 +3417,7 @@ impl Render for Workspace {
         self.refresh_pull_requests_view(window, cx);
         self.sync_conversations(window, cx);
         self.sync_remote_conversations(window, cx);
+        self.sync_review(cx);
         self.keyboard_in = self.layout.focused_tab().filter(|tab| self.is_looking_at(*tab, window, cx));
         self.remote_keyboard = self.remote_with_keyboard(window, cx);
         // With nothing holding the keyboard (Akyba just came forward, a dialog just closed),
@@ -3509,7 +3549,16 @@ impl Render for Workspace {
             .offer(linked, cx.listener(|this, _: &NextAttention, window, cx| this.next_attention(window, cx)))
             .map(|root| Self::remote_actions(root, linked, cx))
             .offer(linked, cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .offer(linked, cx.listener(|this, _: &ToggleEditor, _, cx| this.toggle_editor(cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &ToggleEditor, window, cx| {
+                    if !this.review_editor(window, cx) {
+                        this.toggle_editor(cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::review::ReviewBranch, window, cx| this.review_branch(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::review::BackToAgents, window, cx| this.back_to_agents(window, cx)))
             .offer(linked, cx.listener(|_, _: &OpenProject, window, cx| Self::open_project(window, cx)))
             .offer(linked, cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .offer(linked, cx.listener(Self::show_devices))

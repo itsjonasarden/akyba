@@ -75,6 +75,15 @@ Closing the files to the right, to the left or the saved ones has no keys until 
 | ⌘Z      | Undo the last change made in Files    |
 | ⇧⌘Z     | Redo it                               |
 
+## On the Review page
+
+| Keys | Does                                               |
+| ---- | -------------------------------------------------- |
+| Esc  | Back to the agents                                 |
+| ⌘B   | The review's sidebar: Guide, Files and Turns       |
+| ⌘I   | To send                                            |
+| ⌘E   | The file under the pointer, at its line, beside it |
+
 ## In a review
 
 | Keys    | Does                            |

@@ -322,6 +322,8 @@ fn buttons() -> impl IntoElement {
     row()
         .child(chrome::button("plain", "Check now", false))
         .child(chrome::button("primary", "Add repository", true))
+        .child(chrome::split_button("split", "Merge", false, false, |_, _, _| {}, |_, _, _| {}))
+        .child(chrome::split_button("split-primary", "Merge", true, true, |_, _, _| {}, |_, _, _| {}))
         .child(chrome::icon_button("icon", "settings", false))
         .child(chrome::icon_button("quiet", "ellipsis", true))
         .child(chrome::corner_button("corner", "x", true))

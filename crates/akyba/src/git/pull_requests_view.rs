@@ -1,10 +1,9 @@
 //! Pull requests, a section of the sidebar when `gh` is signed in: the repo's open ones from GitHub,
 //! each with its state (the icon every place shows a pull request by), its checks, number, author and
-//! when it last changed, over its title. A click opens it on GitHub, as ↗ under the pointer does.
-//! The agent's mark beside it reviews it: its branch checked out in a worktree of its own, where the
-//! default agent starts with the repository's first message for pull requests (⌥: the other
-//! agent); a right click starts it in a new group or with the other agent. One that a pane works on
-//! shows that agent's state instead, which opens the pane. A search above them narrows them as it's
+//! when it last changed, over its title. A click opens its review (the Review page, its branch
+//! checked out in a worktree of its own), as the review icon under the pointer does; ↗ opens it on
+//! GitHub. A right click starts an agent on it, in a new group or with either agent. One that a pane
+//! works on shows that agent's state instead, which opens the pane. A search above them narrows them as it's
 //! typed, by number, title and description (`akyba_core::git::open_pull_requests::matches`); Escape
 //! empties it.
 
@@ -286,7 +285,7 @@ impl PullRequestsView {
     fn menu_facts(
         &self,
         pr: &OpenPullRequest,
-        other: Option<Agent>,
+        (default, other): (Agent, Option<Agent>),
         cx: &mut Context<Self>,
     ) -> Vec<crate::shell::menu::Fact> {
         let mark = |name: &'static str| chrome::icon(name, icon::SM, theme::color(color::INK_MUTED));
@@ -320,7 +319,7 @@ impl PullRequestsView {
                 });
             })
         }));
-        if let Some(agent) = other {
+        for agent in std::iter::once(default).chain(other) {
             let (workspace, picked) = (self.workspace.clone(), pr.clone());
             facts.push(
                 crate::shell::menu::Fact::new(
@@ -353,7 +352,7 @@ impl PullRequestsView {
         index: usize,
         pr: &OpenPullRequest,
         pane: Option<Working>,
-        (default, other): (Agent, Option<Agent>),
+        _: (Agent, Option<Agent>),
         shown: bool,
         hover: &gpui_kit::SharedString,
     ) -> gpui_kit::AnyElement {
@@ -391,27 +390,21 @@ impl PullRequestsView {
                 })
                 .into_any_element()
         } else {
+            // Its review: its branch checked out in a worktree of its own, read in the middle.
             let (workspace, picked) = (self.workspace.clone(), pr.clone());
-            let tip = match other {
-                Some(other) => format!("Review with {}\n⌥: review with {}", default.name(), other.name()),
-                None => format!("Review with {}", default.name()),
-            };
             div()
+                .relative()
                 .when(!shown, |side| side.invisible().group_hover(hover.clone(), gpui_kit::Styled::visible))
                 .child(
-                    chrome::mark_button(
-                        ("pull-request-review", index),
-                        chrome::agent_mark(default, icon::SM, theme::color(color::INK_MUTED)),
-                    )
-                    .tooltip(crate::chrome::tip_saying(tip))
-                    .on_click(move |event, window, cx| {
-                        cx.stop_propagation();
-                        let agent = if event.modifiers().alt { other.unwrap_or(default) } else { default };
-                        let pr = picked.clone();
-                        let _ = workspace
-                            .update(cx, |workspace, cx| workspace.start_pull_request_anywhere(pr, agent, window, cx));
-                    }),
+                    chrome::icon_button(("pull-request-review", index), "diff", true)
+                        .tooltip(crate::chrome::tip_saying(format!("Review #{}", pr.number)))
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            let pr = picked.clone();
+                            let _ = workspace.update(cx, |workspace, cx| workspace.review_pull_request(pr, window, cx));
+                        }),
                 )
+                .child(crate::shell::tour::on_control("pull-request-review"))
                 .into_any_element()
         };
         div().flex().items_center().child(github).child(main).into_any_element()
@@ -474,6 +467,8 @@ impl PullRequestsView {
         }
         let shown = self.shown == Some(pr.number);
         let side = self.row_side(index, pr, pane, agents, shown, &hover);
+        let (workspace, picked) = (self.workspace.clone(), pr.clone());
+        let linked = self.linked.is_some();
         let url = pr.url.clone();
         div()
             .id(("pull-request", index))
@@ -501,8 +496,14 @@ impl PullRequestsView {
                 ),
             )
             .child(div().flex_none().child(side))
-            .on_click(move |_, _, _| {
-                let _ = std::process::Command::new("open").arg(&url).spawn();
+            // This Mac's opens its review; a linked Mac's, its page on GitHub.
+            .on_click(move |_, window, cx| {
+                if linked {
+                    let _ = std::process::Command::new("open").arg(&url).spawn();
+                    return;
+                }
+                let pr = picked.clone();
+                let _ = workspace.update(cx, |workspace, cx| workspace.review_pull_request(pr, window, cx));
             })
             .on_mouse_down(
                 gpui_kit::MouseButton::Right,
@@ -575,7 +576,7 @@ impl Render for PullRequestsView {
         }
         let menu = self.menu.and_then(|(index, position)| {
             let pr = prs.get(index)?;
-            let facts = self.menu_facts(pr, other, cx);
+            let facts = self.menu_facts(pr, (default, other), cx);
             let close = cx.weak_entity();
             Some(crate::shell::menu::facts_at(
                 "pull-request-menu",

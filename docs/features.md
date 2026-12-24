@@ -397,11 +397,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   number (`216`, `#216`, or its first digits) finds it by its number, and words find the ones
   with every word in their title or description, whatever the case; Escape empties it. The
   iPhone's Pull requests has the same search. A click
-  opens one on GitHub, as ↗ at the row's right does under the pointer. The
-  agent's mark beside it reviews it: its branch checked out in a worktree of its own, where your agent starts, in a pane named after it,
-  with a first message asking it to review the pull request (Settings → the repository's settings
-  changes it, or empty starts it with none); ⌥ starts the other agent, and a right click starts it in
-  a new group or with the other agent. One an agent already works on shows that agent's mark in its
+  opens its review (below), its branch checked out in a worktree of its own, as the review icon at
+  the row's right does under the pointer; ↗ beside it opens it on GitHub. A right click starts an
+  agent on it, in a pane named after it, with a first message asking it to review the pull request
+  (Settings → the repository's settings changes it, or empty starts it with none), with either agent
+  or in a new group. One an agent already works on shows that agent's mark in its
   state's colour instead (orange when it needs you), and a click on it goes to its pane.
 - Several repositories in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repository has its own groups and open files, as a browser tab has its own page: click a repository and its terminals and files show,
@@ -475,9 +475,39 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 ## Review
 
+- **The Review page** (Repository → Review This Branch, the palette's Review this branch, a pane's
+  "Review · 44 lines" chip while its branch has lines you haven't read, the review icon at the top of
+  Changes, or a click on a pull request): a branch's changes in the middle of the window, in the
+  agents' place; ← in its sidebar, Esc or View → Back to Agents goes back, and it opens again where
+  you left it. Its top row says the branch and what it goes into, its pull request with its checks,
+  and the agent that wrote it (its state; a click goes to its pane), then **Ask for a review**:
+  another agent reads the changes in a worktree of its own and leaves findings (the menu offers the
+  other agents first, the author last, as "wrote these changes"); once it's done the button says how
+  many it found, and its menu runs it again. Then what to review (the whole branch, the last turn,
+  since you last looked, or what's uncommitted), and, for a pull request, **Approve** and **Merge**
+  (squash, a merge commit or rebase, those the repository allows, after asking).
+- **Guide, Files, Turns** (the sidebar, ⌘B): the guide's overview (what changed and why, its steps,
+  and the path before and after) and its chapters in reading order, each unfolding to its files, with
+  tests and generated files folded away and left out of the count; every file, by folder; or the
+  author's turns, what each was asked and when, with a line where you last looked. Each file has a
+  tick for reviewed; its foot says how many lines are left, with a meter.
+- **Reading a chapter**: a line on what it does, then its files' diffs with their headers held at the
+  top while their lines scroll (+ and −, a tag for new, deleted or moved, and Mark reviewed). Each
+  change is labelled by the function it's in; the lines between changes fold ("7 unchanged lines",
+  a click shows the whole file), and code moved from another file says where from. Mark chapter
+  reviewed ticks its files and goes to the next. The split icon shows it side by side.
+- **Findings and comments** sit under their lines: who found it, how bad (High, Medium, Low) and
+  whether it's proven or worth checking, what happens and when; Send to agent puts it in To send,
+  Dismiss puts it away, with a reason if you like. The + in a line's gutter takes your own comment.
+  Reviewers' comments from GitHub show there too.
+- **To send** (the side panel, ⌘I): your comments, the findings you chose and GitHub's comments,
+  each with ✕ to take it off, a note on the whole review, the agent in that checkout who gets them,
+  and "Send 3 to agent", one message with each one's file, lines and code. With the agent working,
+  they wait until it finishes. ⌘E opens the file under the pointer at its line, in the editor beside
+  the review.
 - **Changes**: every changed file, for your uncommitted work or the whole branch, with a diff for
-  each and checkboxes to stage them. "Review this branch", under them, reviews everything the branch
-  has that the default branch hasn't, uncommitted work too.
+  each and checkboxes to stage them. The review icon at their top opens the branch's Review page (on
+  a linked Mac, everything the branch has that the default branch hasn't, in the editor).
 - **Conflicts**: when a merge, rebase, cherry-pick or revert stops on conflicts, Changes says so at
   its top ("Conflicts in 3 files", and what stopped) and lists those files first. Resolve with your
   agent asks the agent working in that checkout, or a new one there, to resolve them keeping what

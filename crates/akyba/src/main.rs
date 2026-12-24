@@ -10,6 +10,7 @@ mod git;
 mod machines;
 mod phone;
 mod profiler;
+mod review;
 mod settings;
 mod shell;
 mod spike;
@@ -102,6 +103,7 @@ fn bind_keys(cx: &mut App) {
     editor::editor_view::bind_keys(cx);
     editor::files_view::bind_keys(cx);
     git::changes_view::bind_keys(cx);
+    review::bind_keys(cx);
     // Copy, paste and quit are macOS's own and stay where they are; the rest the user can change.
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
@@ -204,6 +206,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Worktrees…", ShowWorktrees),
             MenuItem::action("Clean Up Worktrees…", CleanUpWorktrees),
             MenuItem::action("Pull Requests", ShowPullRequests),
+            MenuItem::action("Review This Branch", review::ReviewBranch),
             MenuItem::action("Compare Attempts…", CompareAttempts),
             MenuItem::action("Create Worktree Recipe", CreateRecipe),
             MenuItem::separator(),
@@ -223,6 +226,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Toggle Editor", ToggleEditor),
             MenuItem::action("Toggle Side Panel", ToggleTickets),
             MenuItem::action("Pull Requests", TogglePullRequests),
+            MenuItem::action("Back to Agents", review::BackToAgents),
             MenuItem::separator(),
             MenuItem::action("Sort Panes by State", ToggleSortByState)
                 .checked(workspace::SORT_PANES_BY_STATE.load(std::sync::atomic::Ordering::Relaxed)),

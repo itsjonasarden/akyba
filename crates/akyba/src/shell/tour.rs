@@ -271,7 +271,7 @@ const HINTS: [(&str, &str, &str); 3] = [
     (
         "pull-request",
         "Your pull requests",
-        "Click one to open it on GitHub. Its buttons start an agent on it, or take you to the one already on it.",
+        "Click one to review it here. Right-click to start an agent on it; one already on it shows its state.",
     ),
     // The tour's Review stop, for those who took the tour before it had one.
     (REVIEW_STOP, REVIEW_TITLE, REVIEW_BODY),
