@@ -5,6 +5,7 @@
 pub mod addressed;
 pub mod delivery;
 pub mod files;
+pub mod github;
 pub mod model;
 pub mod scope;
 pub mod store;
