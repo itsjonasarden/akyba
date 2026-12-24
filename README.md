@@ -37,8 +37,8 @@ It isn't an IDE; it's where the agents live.
 
 - **Who needs you.** A pane rings orange when its agent waits for you, green when it's done. `⇧⌘A` jumps to the next one.
 - **A worktree per agent.** New agent (`⇧⌘N`) makes a branch and a worktree and starts the agent in it.
-- **Review every change.** Diffs, comments that go straight to the agent, pull requests and their checks,
-  and a second agent's review of the first one's work.
+- **Review every change.** A branch on one page, like a pull request: a guide to read it by, a second
+  agent's findings under their lines, and your comments back to the agent in one message. Also on the iPhone.
 - **Your issues.** ClickUp, GitHub, Jira or Linear: click an issue to start an agent on it.
 - **Several accounts.** When an account nears its limit, carry on in another, or in another agent. At
   the limit, agents go on in another account by themselves.
@@ -48,6 +48,8 @@ It isn't an IDE; it's where the agents live.
   calendar, through the servers your agent already has. They tell you what came in their own words,
   with a reply ready for your yes, in Akyba or over every app on your Mac, each with its own sounds.
 - **From your iPhone.** See every agent, allow a command or answer in one tap, wherever you are.
+
+<img src="docs/images/review.png" alt="The Review page: a chapter's diff with a second agent's finding and a comment under their lines, and To send beside them" />
 
 [Everything Akyba does →](https://akyba.dev/docs/getting-started)
 
