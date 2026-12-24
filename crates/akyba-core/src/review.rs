@@ -2,6 +2,9 @@
 //! read, and what a second agent finds. See `model` for the data; the Mac's page and the phone both
 //! draw from here.
 
+pub mod ask;
+pub mod findings;
+pub mod guide;
 pub mod model;
 pub mod moves;
 pub mod outline;
