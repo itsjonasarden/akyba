@@ -215,7 +215,7 @@ impl ReviewPage {
             self.comments.clone_from(&loaded.comments);
             self.findings.clone_from(&loaded.findings);
             self.ask.clone_from(&loaded.ask);
-            self.next_id = self.comments.len() as u64;
+            self.next_id = loaded.counter.max(self.comments.len() as u64);
             for file in loaded.files.iter().filter(|file| file.reviewed) {
                 self.reviewed.insert(file.path.clone());
             }
@@ -354,6 +354,7 @@ impl ReviewPage {
         if !self.reviewed.remove(path) {
             self.reviewed.insert(path.to_owned());
         }
+        self.persist(cx);
         cx.notify();
     }
 
@@ -362,6 +363,7 @@ impl ReviewPage {
         for file in self.chapter_files(index) {
             self.reviewed.insert(file.path);
         }
+        self.persist(cx);
         let next = self.chapters().into_iter().map(|(at, _)| at).find(|at| *at > index && !self.chapter_done(*at));
         match next {
             Some(next) => self.pick(Picked::Chapter(next), cx),
@@ -386,11 +388,26 @@ impl ReviewPage {
         cx.notify();
     }
 
+    /// Keeps what was decided (comments, ticks, findings, the guide), off the main thread.
+    fn persist(&self, cx: &mut Context<Self>) {
+        let subject = self.subject.clone();
+        let decided = source::Decided {
+            comments: self.comments.clone(),
+            findings: self.findings.clone(),
+            reviewed: self.reviewed.iter().cloned().collect(),
+            ask: self.ask.clone(),
+            guide: self.loaded.as_ref().and_then(|loaded| loaded.guide.clone()),
+            scope: self.scope,
+            counter: self.next_id,
+        };
+        cx.background_spawn(async move { source::save(&subject, decided) }).detach();
+    }
+
     // --- Comments -------------------------------------------------------------------------------
 
     fn next_id(&mut self) -> String {
         self.next_id += 1;
-        format!("c{}", self.next_id + 100)
+        format!("c{}", self.next_id)
     }
 
     /// Opens the box for a comment under `range`'s last line.
@@ -453,6 +470,7 @@ impl ReviewPage {
                 written: now(),
             });
         }
+        self.persist(cx);
         cx.notify();
     }
 
@@ -479,6 +497,7 @@ impl ReviewPage {
                 finding.state = FindingState::Open;
             }
         }
+        self.persist(cx);
         cx.notify();
     }
 
@@ -521,6 +540,7 @@ impl ReviewPage {
         if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
             finding.state = FindingState::Queued { comment };
         }
+        self.persist(cx);
         cx.notify();
     }
 
@@ -538,6 +558,7 @@ impl ReviewPage {
         if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
             finding.state = FindingState::Dismissed { reason };
         }
+        self.persist(cx);
         cx.notify();
     }
 
@@ -550,6 +571,7 @@ impl ReviewPage {
         if let Some(finding) = self.findings.iter_mut().find(|finding| finding.id == id) {
             finding.state = FindingState::Open;
         }
+        self.persist(cx);
         cx.notify();
     }
 
@@ -563,12 +585,21 @@ impl ReviewPage {
         self.menu = None;
         self.ask = Some(AskState::Running { agent, started: now() });
         cx.notify();
-        let subject = self.subject.clone();
+        let (subject, shown) = (self.subject.clone(), self.shown());
+        let dismissed: Vec<String> = self
+            .findings
+            .iter()
+            .filter(|finding| matches!(finding.state, FindingState::Dismissed { .. }))
+            .map(|finding| finding.headline.clone())
+            .collect();
         cx.spawn(async move |this, cx| {
-            let found = cx.background_spawn(async move { source::ask(agent, &subject) }).await;
+            let found = cx.background_spawn(async move { source::ask(agent, &subject, &shown, &dismissed) }).await;
             let _ = this.update(cx, |this, cx| {
                 match found {
-                    Ok(findings) => {
+                    Ok(source::Asked { findings, guide }) => {
+                        if let (Some(guide), Some(loaded)) = (guide, this.loaded.as_mut()) {
+                            loaded.guide = Some(guide);
+                        }
                         let count = findings.len();
                         // Ones dismissed before stay dismissed; the rest are new.
                         let dismissed: Vec<String> = this
@@ -583,6 +614,7 @@ impl ReviewPage {
                     }
                     Err(reason) => this.ask = Some(AskState::Failed { agent, reason }),
                 }
+                this.persist(cx);
                 cx.notify();
             });
         })
@@ -626,6 +658,7 @@ impl ReviewPage {
                 written: now(),
             });
         }
+        self.persist(cx);
         cx.notify();
     }
 
@@ -636,6 +669,7 @@ impl ReviewPage {
 
     pub fn clear_note(&mut self, cx: &mut Context<Self>) {
         self.comments.retain(|comment| !(comment.anchor == Anchor::Note && comment.delivery == Delivery::Queued));
+        self.persist(cx);
         cx.notify();
     }
 
@@ -680,6 +714,7 @@ impl ReviewPage {
         let who = target.as_ref().map_or("the agent", |target| source::short_name(target.agent));
         self.said = Some(format!("Sent {} to {who}", queued.len()));
         cx.emit(ReviewEvent::Send { tab: target.map(|target| target.tab), message });
+        self.persist(cx);
         cx.notify();
     }
 
@@ -740,7 +775,7 @@ impl ReviewPage {
                 match done {
                     Ok(()) => {
                         this.merged = Some(method);
-                        this.said = Some(method.done(&this.subject.base));
+                        this.said = Some(source::merged_words(method, &this.subject.base));
                         this.problem = None;
                     }
                     Err(problem) => this.problem = Some(problem),
@@ -755,6 +790,9 @@ impl ReviewPage {
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
+        // What's there now is what you've looked at, for "Since I last looked" next time.
+        let subject = self.subject.clone();
+        cx.background_spawn(async move { source::mark_looked(&subject) }).detach();
         cx.emit(ReviewEvent::Back);
     }
 

@@ -460,7 +460,7 @@ fn turns() -> Vec<Turn> {
         .collect()
 }
 
-fn guide() -> Guide {
+pub fn guide() -> Guide {
     let step =
         |label: &str, words: &str, wrong: bool| PathStep { label: label.to_owned(), words: words.to_owned(), wrong };
     let chapter = |title: &str, about: &str, files: &[&str]| Chapter {
@@ -499,7 +499,7 @@ fn guide() -> Guide {
     }
 }
 
-fn findings() -> Vec<Finding> {
+pub fn findings() -> Vec<Finding> {
     let finding = |id: &str, path: &str, line, severity, confidence, headline: &str, scenario: &str, state| Finding {
         id: id.to_owned(),
         agent: Agent::Codex,
@@ -612,6 +612,8 @@ pub fn loaded(shown: &Shown) -> Loaded {
         }),
         moves,
         merge_methods: vec![MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase],
+        commits: 4,
+        counter: 3,
     }
 }
 

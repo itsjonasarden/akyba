@@ -258,6 +258,7 @@ impl ReviewPage {
         }
         let methods = self.loaded.as_ref().map(|loaded| loaded.merge_methods.clone()).unwrap_or_default();
         let first = methods.first().copied().unwrap_or(source::MergeMethod::Squash);
+        let commits = self.loaded.as_ref().map_or(0, |loaded| loaded.commits);
         let open = self.menu == Some(Menu::Merge);
         let split = chrome::split_button(
             "review-merge",
@@ -272,7 +273,7 @@ impl ReviewPage {
                 .iter()
                 .map(|method| {
                     let (page, method) = (cx.weak_entity(), *method);
-                    crate::shell::menu::Fact::new(div(), method.label()).detail(method.detail()).act(
+                    crate::shell::menu::Fact::new(div(), method.label()).detail(method.detail(commits)).act(
                         move |window, cx| {
                             let _ = page.update(cx, |page, cx| page.merge(method, window, cx));
                         },

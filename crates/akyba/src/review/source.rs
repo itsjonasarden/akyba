@@ -6,8 +6,12 @@ use std::path::{Path, PathBuf};
 
 use akyba_core::agents::Agent;
 use akyba_core::git::pull_request::ChecksState;
+pub use akyba_core::review::files::{files, lines_left};
+pub use akyba_core::review::github::MergeMethod;
+use akyba_core::review::store::ReviewState;
 use akyba_core::review::{
-    AskState, Comment, Delivery, FileKind, FileStatus, Finding, Guide, ReviewFile, Scope, Shown, Subject, Turn,
+    AskState, Comment, Delivery, Finding, FindingState, Guide, ReviewFile, Scope, Shown, Subject, Turn, ask as asking,
+    findings as found, github, moves, outline, scope, turns,
 };
 
 /// Everything the page shows of one review at one scope, read together.
@@ -33,6 +37,10 @@ pub struct Loaded {
     pub moves: Vec<Moved>,
     /// How the pull request may be merged, as the repository allows.
     pub merge_methods: Vec<MergeMethod>,
+    /// The commits the branch has past its base, for the Merge menu's words.
+    pub commits: usize,
+    /// The last comment number given out, so a new one never takes an old one's id.
+    pub counter: u64,
 }
 
 /// What the top row says about a pull request.
@@ -55,51 +63,13 @@ pub struct Moved {
     pub lines: usize,
 }
 
-/// A way to merge a pull request on GitHub.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MergeMethod {
-    Squash,
-    Merge,
-    Rebase,
-}
-
-impl MergeMethod {
-    /// Its line in the Merge menu.
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Squash => "Squash and merge",
-            Self::Merge => "Create a merge commit",
-            Self::Rebase => "Rebase and merge",
-        }
-    }
-
-    /// What it does to the base branch, in a few words.
-    #[must_use]
-    pub fn detail(self) -> &'static str {
-        match self {
-            Self::Squash => "One commit on the base branch",
-            Self::Merge => "Keeps every commit, with a merge commit",
-            Self::Rebase => "Every commit, no merge commit",
-        }
-    }
-
-    /// What's said once it's done.
-    #[must_use]
-    pub fn done(self, base: &str) -> String {
-        match self {
-            Self::Squash => format!("Squashed and merged into {base}"),
-            Self::Merge => format!("Merged into {base}"),
-            Self::Rebase => format!("Rebased onto {base}"),
-        }
-    }
-
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Squash => "--squash",
-            Self::Merge => "--merge",
-            Self::Rebase => "--rebase",
-        }
+/// What's said once a pull request is merged `method`'s way into `base`.
+#[must_use]
+pub fn merged_words(method: MergeMethod, base: &str) -> String {
+    match method {
+        MergeMethod::Squash => format!("Squashed and merged into {base}"),
+        MergeMethod::Merge => format!("Merged into {base}"),
+        MergeMethod::Rebase => format!("Rebased onto {base}"),
     }
 }
 
@@ -113,26 +83,182 @@ pub fn subject(checkout: &Path, pull_request: Option<u64>) -> Option<Subject> {
     Some(Subject { repo, checkout: checkout.to_owned(), branch, base, pull_request })
 }
 
+/// Where reviews are kept: the app's data folder, a spike's or a test's own.
+fn folder() -> Option<PathBuf> {
+    crate::settings::data_dir()
+}
+
+/// What's kept for `subject`'s review: comments, ticks, findings, the guide.
+fn saved(subject: &Subject) -> ReviewState {
+    folder().map(|folder| ReviewState::load(&folder, subject)).unwrap_or_default()
+}
+
 /// Reads the review of `subject` as `shown` says: its changes, files, turns and what's kept for it.
 #[must_use]
 pub fn load(subject: &Subject, shown: &Shown) -> Loaded {
     if crate::spike::fake_review() {
         return super::fake::loaded(shown);
     }
-    let patch = match shown {
-        Shown::Scope(Scope::WholeBranch) => akyba_core::git::patch(&subject.checkout, akyba_core::git::Scope::Branch),
-        Shown::Scope(Scope::Uncommitted) => {
-            akyba_core::git::patch(&subject.checkout, akyba_core::git::Scope::Uncommitted)
-        }
-        // Without the turns kept per branch there's nothing to measure these from yet.
-        Shown::Scope(Scope::LastTurn | Scope::SinceLastLooked) | Shown::Turn(_) => String::new(),
-        Shown::Commit(hash) => commit_patch(&subject.checkout, hash),
-    };
-    let files = files(&patch, |_| false);
+    let state = saved(subject);
+    let turns = turns::list(&subject.checkout, &subject.branch);
+    let patch = scope::range(subject, shown, &turns, state.last_looked)
+        .map(|range| scope::patch(&subject.checkout, &range))
+        .unwrap_or_default();
+    let patch = label_changes(&subject.checkout, &patch);
+    let paths: Vec<String> = files(&patch, |_| false).into_iter().map(|file| file.path).collect();
+    let blobs = akyba_core::review::files::blob_ids(&subject.checkout, &paths);
+    let files = files(&patch, |path| blobs.get(path).is_some_and(|blob| state.is_reviewed(path, blob)));
+    let moves = moves::detect(&patch)
+        .into_iter()
+        .map(|moved| Moved { from: moved.from, to: moved.to, to_start: moved.to_start, lines: moved.lines })
+        .collect();
     let pull_request = subject.pull_request.and_then(|number| pull_request_facts(&subject.checkout, number));
-    let title = pull_request.as_ref().map_or_else(|| subject.branch.clone(), |pr| pr.title.clone());
+    let title = pull_request.as_ref().map_or_else(|| last_subject(&subject.checkout), |pr| pr.title.clone());
     let merge_methods = if pull_request.is_some() { merge_methods(&subject.checkout) } else { Vec::new() };
-    Loaded { title, patch, files, pull_request, merge_methods, ..Loaded::default() }
+    // Reviewers' unresolved threads join To send, once each: a kept one keeps where it stands.
+    let mut comments = state.comments.clone();
+    if let Some(number) = subject.pull_request {
+        let args = github::threads_args(number);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let threads = crate::git::github::run(&subject.checkout, &args).map(|json| github::threads(&json));
+        for thread in threads.unwrap_or_default() {
+            if !comments.iter().any(|kept| kept.id == thread.id) {
+                comments.push(thread);
+            }
+        }
+    }
+    Loaded {
+        title,
+        patch,
+        files,
+        author: turns.last().map(|turn| turn.agent),
+        turns,
+        last_looked: state.last_looked,
+        guide: state.guide.clone(),
+        comments,
+        findings: state.findings.clone(),
+        ask: state.ask.clone(),
+        pull_request,
+        moves,
+        merge_methods,
+        commits: commits_past(&subject.checkout, &subject.base),
+        counter: state.counter,
+    }
+}
+
+/// What the page decided, to keep: written over what's saved for the branch.
+pub struct Decided {
+    pub comments: Vec<Comment>,
+    pub findings: Vec<Finding>,
+    /// The files ticked, by path; each tick is kept with the version read.
+    pub reviewed: Vec<String>,
+    pub ask: Option<AskState>,
+    pub guide: Option<Guide>,
+    pub scope: Scope,
+    pub counter: u64,
+}
+
+/// Keeps what the page decided for `subject`. Dismissed findings are remembered by id, so a later
+/// review doesn't bring them back.
+pub fn save(subject: &Subject, decided: Decided) {
+    if crate::spike::fake_review() {
+        return;
+    }
+    let Some(folder) = folder() else { return };
+    let mut state = ReviewState::load(&folder, subject);
+    let blobs = akyba_core::review::files::blob_ids(&subject.checkout, &decided.reviewed);
+    state.reviewed = blobs.into_iter().collect();
+    for finding in &decided.findings {
+        match &finding.state {
+            FindingState::Dismissed { reason } => {
+                state.dismissed.insert(finding.id.clone(), reason.clone());
+            }
+            _ => {
+                state.dismissed.remove(&finding.id);
+            }
+        }
+    }
+    state.comments = decided.comments.into_iter().filter(|comment| !is_github(comment)).collect();
+    state.findings = decided.findings;
+    state.ask = decided.ask.filter(|ask| !matches!(ask, AskState::Running { .. }));
+    if decided.guide.is_some() {
+        state.guide = decided.guide;
+    }
+    state.scope = decided.scope;
+    state.counter = state.counter.max(decided.counter);
+    let _ = state.save(&folder, subject);
+}
+
+/// A reviewer's thread from GitHub: read again each time rather than kept, unless it was sent.
+fn is_github(comment: &Comment) -> bool {
+    matches!(comment.author, akyba_core::review::Author::GitHub { .. }) && comment.delivery == Delivery::Queued
+}
+
+/// Notes that you've looked at the branch as it is now, for "Since I last looked".
+pub fn mark_looked(subject: &Subject) {
+    if crate::spike::fake_review() {
+        return;
+    }
+    let Some(folder) = folder() else { return };
+    let mut state = ReviewState::load(&folder, subject);
+    let turn = turns::list(&subject.checkout, &subject.branch).last().map(|turn| turn.number);
+    let head = akyba_core::git::head(&subject.checkout).unwrap_or_default();
+    state.mark_looked(turn, &head);
+    let _ = state.save(&folder, subject);
+}
+
+/// The patch with each change that git couldn't place labelled by the function, type or block
+/// around it, read from the file as it is now.
+fn label_changes(checkout: &Path, patch: &str) -> String {
+    let mut out = String::with_capacity(patch.len());
+    let mut text: Option<String> = None;
+    let mut language = String::new();
+    for line in patch.split_inclusive('\n') {
+        if let Some(new) = line.strip_prefix("+++ b/") {
+            let file = new.trim_end();
+            text = std::fs::read_to_string(checkout.join(file)).ok();
+            file.rsplit('.').next().unwrap_or_default().clone_into(&mut language);
+        } else if line.starts_with("+++ ") {
+            text = None;
+        }
+        if line.starts_with("@@")
+            && enclosing(line) == TOP_OF_FILE
+            && let Some(text) = &text
+            && let Some(start) = new_start(line)
+            && let Some(around) = outline::enclosing(text, start, &language)
+        {
+            out.push_str(line.trim_end());
+            out.push(' ');
+            out.push_str(&around);
+            out.push('\n');
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+/// The first line of a hunk on the new side, from its `@@ -a,b +c,d @@` line.
+fn new_start(header: &str) -> Option<usize> {
+    let plus = header.split_whitespace().find(|part| part.starts_with('+'))?;
+    plus.trim_start_matches('+').split(',').next()?.parse().ok()
+}
+
+/// The branch's last commit's subject, as a title when there's no pull request.
+fn last_subject(checkout: &Path) -> String {
+    git_out(checkout, &["log", "-1", "--format=%s"]).map(|subject| subject.trim().to_owned()).unwrap_or_default()
+}
+
+/// How many commits the branch has that `base` hasn't.
+fn commits_past(checkout: &Path, base: &str) -> usize {
+    git_out(checkout, &["rev-list", "--count", &format!("{base}..HEAD")])
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn git_out(checkout: &Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").current_dir(checkout).args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Shows the file at `path` whole in `loaded`: its part of the patch read again with every unchanged
@@ -181,108 +307,6 @@ fn replace_section(patch: &str, file: &str, section: &str) -> String {
     out
 }
 
-fn commit_patch(checkout: &Path, hash: &str) -> String {
-    std::process::Command::new("git")
-        .current_dir(checkout)
-        .args(["show", "--no-color", "--no-ext-diff", "-M", "--format=", hash])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-        .unwrap_or_default()
-}
-
-/// What a file is, for counting: tests, generated files and lock files are left out of the lines.
-#[must_use]
-pub fn kind(path: &str) -> FileKind {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let locks = [
-        "Cargo.lock",
-        "pnpm-lock.yaml",
-        "package-lock.json",
-        "yarn.lock",
-        "Gemfile.lock",
-        "poetry.lock",
-        "go.sum",
-        "composer.lock",
-        "uv.lock",
-    ];
-    if locks.contains(&name) {
-        return FileKind::Lockfile;
-    }
-    let in_folder = |folder: &str| path.starts_with(&format!("{folder}/")) || path.contains(&format!("/{folder}/"));
-    if name.contains(".generated.") || name.ends_with(".pb.go") || name.ends_with(".min.js") || in_folder("dist") {
-        return FileKind::Generated;
-    }
-    let test_name = name.contains(".test.")
-        || name.contains(".spec.")
-        || name.contains("_test.")
-        || (name.starts_with("test_")
-            && std::path::Path::new(name).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("py")));
-    if test_name || in_folder("tests") || in_folder("__tests__") || in_folder("spec") {
-        return FileKind::Test;
-    }
-    FileKind::Code
-}
-
-/// The files a patch changes, in its order, with how many lines each adds and removes. A rename is
-/// one file, moved, with where it came from.
-#[must_use]
-pub fn files(patch: &str, reviewed: impl Fn(&str) -> bool) -> Vec<ReviewFile> {
-    let mut files: Vec<ReviewFile> = Vec::new();
-    let mut moved_from = None;
-    let mut old_path = None;
-    let mut status = FileStatus::Modified;
-    // Inside a hunk, a line is a line of code, whatever it starts with ("--- " is a removed "-- ").
-    let mut in_hunk = false;
-    for line in patch.lines() {
-        if line.starts_with("diff --git ") {
-            (moved_from, old_path, status, in_hunk) = (None, None, FileStatus::Modified, false);
-        } else if line.starts_with("@@") {
-            in_hunk = true;
-        } else if in_hunk {
-            if let Some(file) = files.last_mut() {
-                if line.starts_with('+') {
-                    file.added += 1;
-                } else if line.starts_with('-') {
-                    file.removed += 1;
-                }
-            }
-        } else if let Some(from) = line.strip_prefix("rename from ") {
-            moved_from = Some(from.to_owned());
-            status = FileStatus::Moved;
-        } else if line.starts_with("new file mode") {
-            status = FileStatus::Added;
-        } else if line.starts_with("deleted file mode") {
-            status = FileStatus::Deleted;
-        } else if let Some(from) = line.strip_prefix("--- ") {
-            old_path = from.strip_prefix("a/").map(str::to_owned);
-        } else if let Some(to) = line.strip_prefix("+++ ") {
-            // A deleted file goes to /dev/null: it's known by its old name.
-            let Some(name) = to.strip_prefix("b/").map(str::to_owned).or_else(|| old_path.take()) else { continue };
-            files.push(ReviewFile {
-                kind: kind(&name),
-                reviewed: reviewed(&name),
-                path: name,
-                moved_from: moved_from.take(),
-                added: 0,
-                removed: 0,
-                status,
-            });
-        }
-    }
-    files
-}
-
-/// The lines left to read and the lines in all, of the files counted.
-#[must_use]
-pub fn lines_left(files: &[ReviewFile]) -> (usize, usize) {
-    files.iter().filter(|file| file.kind.counted()).fold((0, 0), |(left, all), file| {
-        let lines = if file.status == FileStatus::Moved && file.lines() == 0 { 0 } else { file.lines() };
-        (if file.reviewed { left } else { left + lines }, all + lines)
-    })
-}
-
 /// How many lines of the branch in `checkout` are still to read, for a pane's Review chip: none
 /// when there's nothing to review.
 #[must_use]
@@ -305,33 +329,28 @@ pub fn enclosing(label: &str) -> String {
     if context.is_empty() { TOP_OF_FILE.to_owned() } else { context.to_owned() }
 }
 
-/// The comments as one message to the agent, each with where it's about and the code it quotes.
+/// The comments as one message to the agent, each with where it's about and the code it quotes; a
+/// finding says how bad it is and how it fails.
 #[must_use]
 pub fn message(comments: &[&Comment], findings: &[Finding]) -> String {
-    let quoted: Vec<akyba_core::git::review::Comment> = comments
+    let worded: Vec<Comment> = comments
         .iter()
         .map(|comment| {
-            let (path, lines, removed) = match &comment.anchor {
-                akyba_core::review::Anchor::Lines { path, start, end, removed } => {
-                    (path.clone(), (*start, *end), *removed)
-                }
-                akyba_core::review::Anchor::File { path } => (path.clone(), (1, 1), false),
-                _ => (String::new(), (0, 0), false),
-            };
-            let text = match &comment.author {
-                akyba_core::review::Author::Finding { id, .. } => {
-                    findings.iter().find(|finding| finding.id == *id).map_or_else(
-                        || comment.text.clone(),
-                        |finding| format!("{} {}", finding.headline, finding.scenario),
-                    )
-                }
-                akyba_core::review::Author::GitHub { login, .. } => format!("{login} on GitHub: {}", comment.text),
-                akyba_core::review::Author::You => comment.text.clone(),
-            };
-            akyba_core::git::review::Comment { path, lines, removed, code: comment.code.clone(), text }
+            let mut comment = (*comment).clone();
+            if let akyba_core::review::Author::Finding { id, .. } = &comment.author
+                && let Some(finding) = findings.iter().find(|finding| finding.id == *id)
+            {
+                let severity = match finding.severity {
+                    akyba_core::review::Severity::High => "High",
+                    akyba_core::review::Severity::Medium => "Medium",
+                    akyba_core::review::Severity::Low => "Low",
+                };
+                comment.text = format!("{severity} severity: {}\n{}", finding.headline.trim(), finding.scenario.trim());
+            }
+            comment
         })
         .collect();
-    akyba_core::git::review::message(&quoted)
+    akyba_core::review::delivery::message(&worded.iter().collect::<Vec<_>>())
 }
 
 /// Marks the comments sent, at `at`, to `target`.
@@ -355,25 +374,13 @@ fn pull_request_facts(checkout: &Path, number: u64) -> Option<PullRequestFacts> 
     Some(PullRequestFacts { number, title: pr.title, checks, checks_words })
 }
 
-/// How the repository lets pull requests be merged; squash alone when `gh` can't say.
+/// How the repository lets pull requests be merged, as `gh` says.
 fn merge_methods(checkout: &Path) -> Vec<MergeMethod> {
-    let Some(json) = crate::git::github::run(
+    let json = crate::git::github::run(
         checkout,
         &["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"],
-    ) else {
-        return vec![MergeMethod::Squash];
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) else { return vec![MergeMethod::Squash] };
-    let allowed = |key: &str| value.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false);
-    [
-        ("squashMergeAllowed", MergeMethod::Squash),
-        ("mergeCommitAllowed", MergeMethod::Merge),
-        ("rebaseMergeAllowed", MergeMethod::Rebase),
-    ]
-    .into_iter()
-    .filter(|(key, _)| allowed(key))
-    .map(|(_, method)| method)
-    .collect()
+    );
+    github::merge_methods(&json.unwrap_or_default())
 }
 
 /// Approves the pull request on GitHub, saying why when it can't.
@@ -381,8 +388,9 @@ pub fn approve(subject: &Subject) -> Result<(), String> {
     if crate::spike::fake_review() {
         return Ok(());
     }
-    let number = subject.pull_request.ok_or("There's no pull request to approve.")?.to_string();
-    crate::git::github::run(&subject.checkout, &["pr", "review", &number, "--approve"])
+    let number = subject.pull_request.ok_or("There's no pull request to approve.")?;
+    let args = github::approve_args(number);
+    crate::git::github::run(&subject.checkout, &args.iter().map(String::as_str).collect::<Vec<_>>())
         .map(|_| ())
         .ok_or_else(|| "GitHub didn't take the approval. You can't approve your own pull request.".to_owned())
 }
@@ -392,16 +400,56 @@ pub fn merge(subject: &Subject, method: MergeMethod) -> Result<(), String> {
     if crate::spike::fake_review() {
         return Ok(());
     }
-    let number = subject.pull_request.ok_or("There's no pull request to merge.")?.to_string();
-    crate::git::github::run(&subject.checkout, &["pr", "merge", &number, method.flag()])
+    let number = subject.pull_request.ok_or("There's no pull request to merge.")?;
+    let args = method.gh_args(number);
+    crate::git::github::run(&subject.checkout, &args.iter().map(String::as_str).collect::<Vec<_>>())
         .map(|_| ())
         .ok_or_else(|| format!("GitHub didn't merge #{number}. Its checks or reviews may not allow it yet."))
 }
 
-/// Has `agent` review the branch read-only and returns what it found.
-pub fn ask(agent: Agent, subject: &Subject) -> Result<Vec<Finding>, String> {
-    let _ = subject;
-    Err(format!("{} couldn't review this branch.", short_name(agent)))
+/// What a second agent's review brings back: its findings, and a guide through the branch when it
+/// wrote one.
+pub struct Asked {
+    pub findings: Vec<Finding>,
+    pub guide: Option<Guide>,
+}
+
+/// Has `agent` review what `shown` covers, read-only, in a worktree of its own: its findings and,
+/// at the same time, a guide through the branch. `dismissed` are the headlines already set aside.
+/// Blocks for as long as the agent takes.
+pub fn ask(agent: Agent, subject: &Subject, shown: &Shown, dismissed: &[String]) -> Result<Asked, String> {
+    if crate::spike::fake_review() {
+        return Ok(Asked { findings: super::fake::findings(), guide: Some(super::fake::guide()) });
+    }
+    let state = saved(subject);
+    let turns = turns::list(&subject.checkout, &subject.branch);
+    let range = scope::range(subject, shown, &turns, state.last_looked).ok_or("There's nothing to review here yet.")?;
+    let patch = scope::patch(&subject.checkout, &range);
+    if patch.trim().is_empty() {
+        return Err("There's nothing to review here yet.".to_owned());
+    }
+    let worktree = asking::worktree(&subject.checkout, &subject.branch)?;
+    let words = match shown {
+        Shown::Scope(scope) => scope.label().to_lowercase(),
+        Shown::Turn(number) => format!("turn {number}"),
+        Shown::Commit(hash) => format!("commit {}", hash.get(..7).unwrap_or(hash)),
+    };
+    let path_env = crate::awaited_login_path();
+    let paths: Vec<String> = files(&patch, |_| false).into_iter().map(|file| file.path).collect();
+    let head = akyba_core::git::head(&subject.checkout).unwrap_or_default();
+    // The guide is written beside the findings, by the same agent, so both are ready together.
+    let (findings, guide) = std::thread::scope(|threads| {
+        let guide = threads.spawn(|| {
+            let prompt = asking::prompt(asking::Purpose::Guide, subject, &words, &patch, &[]);
+            let answer = asking::run(agent, asking::Purpose::Guide, &worktree, &prompt, &path_env, None).ok()?;
+            akyba_core::review::guide::parse(&answer, &head, &paths).ok()
+        });
+        let prompt = asking::prompt(asking::Purpose::Findings, subject, &words, &patch, dismissed);
+        let findings = asking::run(agent, asking::Purpose::Findings, &worktree, &prompt, &path_env, None)
+            .and_then(|answer| found::parse(agent, &answer, &worktree));
+        (findings, guide.join().ok().flatten())
+    });
+    Ok(Asked { findings: findings?, guide })
 }
 
 /// A pull request's branch, fetched from GitHub and checked out in a worktree of its own, as
@@ -427,23 +475,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_patch_lists_its_files_with_a_rename_as_one_moved_file() {
-        let patch = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n keep\n\
-diff --git a/src/session.ts b/src/auth/session.ts\nsimilarity index 90%\nrename from src/session.ts\nrename to src/auth/session.ts\n\
---- a/src/session.ts\n+++ b/src/auth/session.ts\n@@ -1 +1,2 @@\n+// moved\n same\n\
-diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1 +1 @@\n-a\n+b\n";
-        let files = files(patch, |path| path == "src/a.ts");
-        let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
-        assert_eq!(paths, ["src/a.ts", "src/auth/session.ts", "pnpm-lock.yaml"]);
-        assert_eq!((files[0].added, files[0].removed, files[0].reviewed), (1, 1, true));
-        assert_eq!(files[1].moved_from.as_deref(), Some("src/session.ts"));
-        assert_eq!((files[1].status, files[1].added), (FileStatus::Moved, 1));
-        assert_eq!(files[2].kind, FileKind::Lockfile);
-        // The lock file isn't counted, and a ticked file is read: 1 line of 3 is left.
-        assert_eq!(lines_left(&files), (1, 3));
-    }
-
-    #[test]
     fn a_file_shown_whole_takes_its_place_in_the_patch() {
         let patch = "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/b b/b\n@@ -9 +9 @@\n-p\n+q\n";
         let whole = "diff --git a/a b/a\n@@ -1,3 +1,3 @@\n-x\n+y\n k\n k\n";
@@ -460,5 +491,22 @@ diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n--- a/pnpm-lock.yaml\n+++ b/pnpm-l
             "export async function afterSignIn(user) {"
         );
         assert_eq!(enclosing("@@ -1,3 +1,4 @@"), "Top of the file");
+    }
+
+    #[test]
+    fn a_change_git_couldnt_place_is_labelled_from_the_file() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        std::fs::write(
+            folder.path().join("cart.ts"),
+            "export function total(items) {\n  let sum = 0;\n  return sum;\n}\n",
+        )
+        .expect("the file is written");
+        let patch = "diff --git a/cart.ts b/cart.ts\n--- a/cart.ts\n+++ b/cart.ts\n@@ -2,2 +2,2 @@\n-  let sum = 1;\n+  let sum = 0;\n   return sum;\n";
+        let labelled = label_changes(folder.path(), patch);
+        let header = labelled.lines().find(|line| line.starts_with("@@")).expect("a hunk");
+        assert_eq!(enclosing(header), "export function total(items) {");
+        // Where git already found the function, its label stays.
+        let placed = "+++ b/cart.ts\n@@ -2,2 +2,2 @@ function other() {\n";
+        assert_eq!(label_changes(folder.path(), placed), placed);
     }
 }
